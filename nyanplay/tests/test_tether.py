@@ -9,6 +9,8 @@ env = dict(os.environ, JAVA_HOME='/opt/homebrew/opt/openjdk')
 env['PATH'] = env['JAVA_HOME']+'/bin:'+env['PATH']
 files = {
 'android/os/Handler.java': 'package android.os; public class Handler {}',
+'android/net/Network.java': 'package android.net; public class Network {}',
+'android/net/NetworkCapabilities.java': 'package android.net; public class NetworkCapabilities {}',
 'android/content/Context.java': '''package android.content;
 public class Context {
     public Object service;

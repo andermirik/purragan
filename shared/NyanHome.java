@@ -59,21 +59,22 @@ public final class NyanHome extends FrameLayout {
         sky.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         sky.setGradientCenter(menu?.22f:.5f,.32f);
         sky.setGradientRadius(px(560));
-        setBackground(sky);
         if (menu) {
+            setBackground(sky);
             message=null;
             action=null;
             return;
         }
+        // The launch window and both waiting screens use one drawable. Recreating
+        // its artwork with display-scaled ImageView bounds makes it jump in size
+        // during the handoff from the wrapper to the receiver.
+        setBackgroundResource(getResources().getIdentifier("nyan_splash","drawable",a.getPackageName()));
         LinearLayout column=new LinearLayout(a);
         column.setGravity(Gravity.CENTER);
         column.setOrientation(LinearLayout.VERTICAL);
-        LayoutParams box=new LayoutParams(-1,-2,Gravity.CENTER);
+        LayoutParams box=new LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        box.setMargins(px(32),0,px(32),px(118));
         addView(column,box);
-        ImageView avatar=artwork("purragan_brand",px(760),px(500));
-        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        avatar.setContentDescription("Purragan");
-        column.addView(avatar,px(760),px(500));
         message=label("",25,DIM);
         message.setVisibility(GONE);
         column.addView(message);

@@ -98,11 +98,13 @@ public class MenuTest {
   CarMenu missing=new CarMenu();missing.missingAll=true;missing.openPage(PlaySettings.class);
   assert !missing.finished;
   CarMenu back=new CarMenu();back.onBackPressed();assert back.finished && back.attempts.isEmpty();
-  android.content.Intent lc=SuperPurr.launchControlIntent();
-  assert lc.target.equals("dev.univ.nyanplay.LaunchControl");
-  assert lc.values.isEmpty() && lc.flags==android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP;
+  for(LaunchControl page:new LaunchControl[]{new SuperPurr(),new LaunchControl()}){
+   assert page.title().equals("Super Purr");
+   page.onBackPressed();
+   assert page.finished && page.attempts.isEmpty();
+  }
   dev.fio.livi.HostUiTest.verify();
-  System.out.println("OK menu: extras, Back, double tap, rejection, own Launch Control screen only; host UI, errors, old wrapper and permission boundary");
+  System.out.println("OK menu: extras, Back, double tap, rejection, both Super Purr entries return directly; host UI, errors, old wrapper and permission boundary");
  }
 }'''
 }

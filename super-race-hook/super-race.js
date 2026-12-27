@@ -154,7 +154,7 @@ function saveStatus(error = null) {
     const root = '/data/local/tmp/nyanplay-hook/control/';
     try {
         const status = JSON.stringify({
-            pid: Process.id, hookVersion: 6, ready: ready,
+            pid: Process.id, hookVersion: 8, ready: ready,
             enabled: enabled, transition: ownsTransition, error: error,
             raceSound: raceSound, toneState: toneState, toneError: toneError
         });
@@ -239,15 +239,39 @@ Java.perform(function () {
             'com.incall.apps.vehiclesetting.ui.activity.VehicleActivity';
     }
 
-    function exitWithoutActivity(controller) {
+    // The OEM caches a default colour at service connection, even if the
+    // cabin controller was not ready. Keep a snapshot for this transition only.
+    const exitColorKey = 'atmo_color_state_exit_track';
+    let entryColor = null;
+    function validColor(value) {
+        return Number.isInteger(value) && value >= 1 && value <= 64;
+    }
+    function captureColor(controller) {
+        try {
+            const value = controller.b.overload('int', 'int').call(controller,
+                131072, Cabin.ID_BODY_LIGHT_ATMO_COLOR_STATE.value);
+            return validColor(value) ? value : null;
+        } catch (_) { return null; }
+    }
+    function restoreColorKey(snapshot) {
+        if (snapshot === null) return;
+        try {
+            const resolver = application.getContentResolver();
+            if (Settings.getInt.overload('android.content.ContentResolver', 'java.lang.String', 'int')
+                    .call(Settings, resolver, exitColorKey, -1) !== snapshot)
+                Settings.putInt(resolver, exitColorKey, snapshot);
+        } catch (_) { /* A failed cache update must never block the OEM exit. */ }
+    }
+
+    function exitWithoutActivity(controller, snapshot) {
         // OEM exit dereferences w2 before checking null. Suppressing its entry
         // screen makes that path reproducible. Restore the OEM light values
         // and state directly when the Activity has never been created.
         controller.J2.value = false;
         const resolver = application.getContentResolver();
         const color = Settings.getInt.overload('android.content.ContentResolver', 'java.lang.String', 'int');
-        light.call(controller, Cabin.ID_BODY_LIGHT_ATMO_COLOR_STATE.value,
-            color.call(Settings, resolver, 'atmo_color_state_exit_track', -1));
+        const target = snapshot === null ? color.call(Settings, resolver, exitColorKey, -1) : snapshot;
+        if (validColor(target)) light.call(controller, Cabin.ID_BODY_LIGHT_ATMO_COLOR_STATE.value, target);
         if (color.call(Settings, resolver, 'atmo_bri_level_exit_track', -1) === 0)
             light.call(controller, Cabin.ID_BODY_LIGHT_ATMO_BRIGHT_LEVEL.value, 1);
         Settings.putString(resolver, 'is_track_mode', 'no');
@@ -294,9 +318,11 @@ Java.perform(function () {
             const entering = values !== null && values.length > 0 && values[0] === 6;
             const changed = values !== null && values.length > 0 && this.J2.value !== entering;
             if (changed && overlay !== null) overlay.stop('transition');
+            if (changed && !entering && ownsTransition) restoreColorKey(entryColor);
             if (changed && !entering && this.w2.value === null && ownsTransition) {
                 const sound = enabled;
-                exitWithoutActivity(this);
+                exitWithoutActivity(this, entryColor);
+                entryColor = null;
                 ownsTransition = false;
                 if (sound) playOverlay(false);
                 saveStatus();
@@ -315,12 +341,14 @@ Java.perform(function () {
                     send({event: 'launch-rejected', reason: String(error)});
                 }
             }
+            const snapshot = intercept && entering ? captureColor(this) : null;
             scopes.set(thread, previous === true || intercept);
             try {
                 if (changed) send({event: 'super-race', entering: entering, intercepted: intercept});
                 const result = trackMode.call(this);
                 if (changed && this.J2.value === entering) {
                     ownsTransition = intercept && entering;
+                    entryColor = ownsTransition ? snapshot : null;
                     if (intercept) playOverlay(entering);
                 }
                 if (changed) saveStatus();

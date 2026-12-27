@@ -258,7 +258,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
             }
             if(first){
                 parent=feature();
-                String heading=offer?"Purragan "+version:order==0&&!stale?"У вас последняя версия":"Версия "+version;
+                String heading=offer?"Purragan "+version:order==0&&!stale?"У вас последняя версия. Можно мурчать.":"Версия "+version;
                 line(parent,heading,31,NyanHome.WHITE,0);
                 line(parent,detail,20,NyanHome.DIM,4);
                 first=false;

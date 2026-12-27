@@ -70,6 +70,7 @@ public class WifiManager {
 import android.content.*;
 class InternetSession {static boolean held;static boolean active(Context c){return held;}static void request(Context c,boolean enter,boolean open){assert !enter;assert open==PlaySettings.boot;c.services++;}}
 class HfpGainService {static void sync(Context c){}}
+class IsgMemory {static int calls;static void sync(Context c){calls++;}}
 class SuperRaceService {static int calls;static void sync(Context c){calls++;}}
 class MainActivity {static boolean hotspot(){return false;}}
 class LocalWifiService {static String note; static void bootNote(Context c,String status){note=status;} static void boot(Context c){c.services++;if(c.denyService)throw new SecurityException();} static void watch(Context c){c.watches++;}}
@@ -88,11 +89,11 @@ public class BootTest {
         for(boolean phone:new boolean[]{false,true}) for(boolean boot:new boolean[]{false,true})
         for(boolean local:new boolean[]{false,true}) for(boolean wired:new boolean[]{false,true}) {
             Context c=new Context();
-            SuperRaceService.calls=0;
+            SuperRaceService.calls=0;IsgMemory.calls=0;
             android.provider.Settings.Global.state=wired?"active":"invalid";
             PlaySettings.local=local; PlaySettings.phone=phone; PlaySettings.boot=boot;
             receiver.onReceive(c,new Intent(c,MainActivity.class).setAction(action));
-            assert SuperRaceService.calls==1;
+            assert SuperRaceService.calls==1 && IsgMemory.calls==1;
             boolean adb=local&&!phone&&!wired;
             assert c.services==(adb?1:0);
             assert c.launches==(!wired&&boot?1:0);
@@ -113,10 +114,11 @@ public class BootTest {
             assert heldUpdate.services==0 && heldUpdate.launches==0 && heldUpdate.watches==1;
         }
         InternetSession.held=false;
+        int isgBefore=IsgMemory.calls;
         Context unrelated=new Context();
         receiver.onReceive(unrelated,new Intent(unrelated,MainActivity.class).setAction("other"));
         receiver.onReceive(unrelated,null);
-        assert unrelated.services==0 && unrelated.launches==0;
+        assert unrelated.services==0 && unrelated.launches==0 && IsgMemory.calls==isgBefore;
         PlaySettings.local=true;PlaySettings.phone=false;PlaySettings.boot=true;
         android.provider.Settings.Global.state="invalid";
         Context deniedWifi=new Context();deniedWifi.denyService=true;

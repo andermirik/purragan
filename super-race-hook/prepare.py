@@ -36,8 +36,10 @@ def main():
     (directory / "frida-inject").write_bytes(binary)
     source = Path(__file__).with_name("super-race.js").read_text()
     launch = Path(__file__).with_name("launch-control.js").read_text()
+    car = Path(__file__).with_name("car-bridge.js").read_text()
+    shutil.copyfile(BASE / "nyanplay/build/car-helper-dex/classes.dex", directory / "car-bridge.dex")
     (directory / "hook.js").write_text(
-        bridge + "globalThis.NYANPLAY_EMBEDDED = true;\n" + launch + "\n" + source
+        bridge + "globalThis.NYANPLAY_EMBEDDED = true;\n" + car + "\n" + launch + "\n" + source
     )
     (directory / "media-hook.js").write_text(bridge + Path(__file__).with_name("media-autoplay.js").read_text())
     shutil.copyfile(Path(__file__).with_name("launch.sh"), directory / "launch.sh")
@@ -47,7 +49,7 @@ def main():
         "source": "https://github.com/frida/frida/releases/download/" + VERSION + "/" + compressed.name,
         "audio": audio,
         "files": {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                  for p in directory.iterdir() if p.name in {"frida-inject", "hook.js", "media-hook.js", "launch.sh", "race-in.wav", "race-out.wav"}}
+                  for p in directory.iterdir() if p.name in {"frida-inject", "hook.js", "media-hook.js", "car-bridge.dex", "launch.sh", "race-in.wav", "race-out.wav"}}
     }
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print("Packaged Frida " + VERSION + " for Android ARM64")

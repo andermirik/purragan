@@ -7,7 +7,7 @@ APP_FILES1=/data/user/0/dev.univ.nyanplay/files
 APP_FILES2=/data/data/dev.univ.nyanplay/files
 PACKAGE=com.incall.apps.vehiclesetting
 EXPECTED=e769a32b28aaa460ef8a8ec70d665d6cfa5cbb211f1b2bd3f7236d3088f26eae
-VERSION=6
+VERSION=8
 umask 077
 exec 2>/dev/null
 finish() { printf 'NYAN_HOOK %s\n' "$1"; exit 0; }
@@ -39,7 +39,7 @@ case "$assets" in *'/../'*|*'/..'|*'/./'*|*'
 '*) finish BAD_ASSETS;; esac
 [ -d "$assets" ] && [ ! -L "$assets" ] || finish BAD_ASSETS
 files="frida-inject $payload"
-if [ "$target" = race ]; then files="$files race-in.wav race-out.wav"; fi
+if [ "$target" = race ]; then files="$files race-in.wav race-out.wav car-bridge.dex"; fi
 for f in $files; do
     [ -f "$assets/$f" ] && [ ! -L "$assets/$f" ] || finish BAD_ASSETS
 done
@@ -99,6 +99,23 @@ write_command() {
         chown 1000:1000 "$ROOT/command.$$" && chmod 0640 "$ROOT/command.$$" &&
         mv -f "$ROOT/command.$$" "$CONTROL/command"
 }
+if [ "$target" = race ]; then
+    token_source="${assets%/*}/car-broker.token"
+    token_target="$CONTROL/car-token"
+    [ ! -L "$token_target" ] || finish BAD_STATE
+    if [ -e "$token_source" ]; then
+        [ -f "$token_source" ] && [ ! -L "$token_source" ] || finish BAD_ASSETS
+        [ "$(stat -c %s "$token_source")" = 64 ] || finish BAD_ASSETS
+        LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$token_source" || finish BAD_ASSETS
+        if ! cmp -s "$token_source" "$token_target"; then
+            cp "$token_source" "$ROOT/car-token.$$" &&
+                chown 1000:1000 "$ROOT/car-token.$$" && chmod 0400 "$ROOT/car-token.$$" &&
+                mv -f "$ROOT/car-token.$$" "$token_target" || finish BAD_STATE
+        fi
+    elif [ -e "$token_target" ]; then
+        rm -f "$token_target" || finish BAD_STATE
+    fi
+fi
 # Disable immediately. Enable only after verifying the OEM build and resident version.
 if [ "$desired" = 0 ]; then write_command disabled || finish BAD_STATE; fi
 pids=$(pidof "$PACKAGE")
@@ -198,7 +215,7 @@ rm -f "$CONTROL/launch-request.json" "$CONTROL/launch-state.json"
 # Both sounds must be ready before any new hook can run. A partial copy cannot
 # acknowledge readiness or trigger injection; a fresh process retries the pair.
 audio_files=
-if [ "$target" = race ]; then audio_files="race-in.wav race-out.wav"; fi
+if [ "$target" = race ]; then audio_files="race-in.wav race-out.wav car-bridge.dex"; fi
 for f in $audio_files; do
     cp "$assets/$f" "$ROOT/$f.$$" && chmod 0640 "$ROOT/$f.$$" && chown 0:1000 "$ROOT/$f.$$" &&
         mv -f "$ROOT/$f.$$" "$ROOT/$f" || finish BAD_ASSETS

@@ -21,13 +21,13 @@ class LauncherTest(unittest.TestCase):
         self.assets = self.base / 'app-files' / 'hook'
         self.assets.mkdir(parents=True)
         (self.assets / 'hook.js').write_text('// bundled hook')
-        for name in ['race-in.wav', 'race-out.wav']:
+        for name in ['race-in.wav', 'race-out.wav', 'car-bridge.dex']:
             (self.assets / name).write_bytes(b'test audio')
         self.config = self.base / 'config.json'
         self.events = self.base / 'events'
         self.events.write_text('')
         self.settings = dict(uid=0, pid=4567, hash=EXPECTED, fingerprint='1:2:100:1000',
-                             fail=False, state=True, version=6)
+                             fail=False, state=True, version=8)
         self.config.write_text(json.dumps(self.settings))
         self.boot = '11111111-2222-3333-4444-555555555555'
         boot = self.proc / 'sys/kernel/random/boot_id'
@@ -99,9 +99,10 @@ if cfg['state']:
         self.settings.update(kw)
         self.config.write_text(json.dumps(self.settings))
 
-    def run_launcher(self, desired='1', assets=None, sound=None):
+    def run_launcher(self, desired='1', assets=None, sound=None, bridge=None):
         args=['sh', str(self.script), str(assets or self.assets), desired]
-        if sound is not None:args.append(sound)
+        if sound is not None or bridge is not None:args.append(sound or '0')
+        if bridge is not None:args.append(bridge)
         result = subprocess.run(args,
                                 env=self.env, text=True, capture_output=True, timeout=8)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -126,6 +127,34 @@ if cfg['state']:
         self.assertEqual(self.run_launcher(sound='0'), 'READY_ENABLED')
         self.assertEqual((self.root/'control'/'race_sound').read_text().strip(), 'off')
         self.assertEqual(self.run_launcher(sound='bad'), 'BAD_ARGS')
+
+    def test_car_broker_bootstrap_without_race_and_token_rotation(self):
+        token=self.assets.parent/'car-broker.token'
+        token.write_text('a'*64)
+        self.assertEqual(self.run_launcher(desired='0',bridge='1'), 'READY_DISABLED')
+        self.assertEqual(self.count('inject'),1)
+        self.assertEqual((self.root/'control/car-token').read_text(),'a'*64)
+        self.assertEqual((self.root/'car-bridge.dex').read_bytes(),b'test audio')
+        hashes=self.count('sha256sum');copies=self.count('cp')
+        self.assertEqual(self.run_launcher(desired='0',bridge='1'),'READY_DISABLED')
+        self.assertEqual(self.count('sha256sum'),hashes)
+        self.assertEqual(self.count('cp'),copies)
+        token.write_text('b'*64)
+        self.assertEqual(self.run_launcher(desired='0',bridge='1'),'READY_DISABLED')
+        self.assertEqual((self.root/'control/car-token').read_text(),'b'*64)
+        self.assertEqual(self.count('inject'),1)
+        token.unlink()
+        self.run_launcher(desired='0')
+        self.assertFalse((self.root/'control/car-token').exists())
+
+    def test_invalid_car_token_does_not_inject(self):
+        token=self.assets.parent/'car-broker.token'
+        token.write_text('bad')
+        self.assertEqual(self.run_launcher(bridge='1'),'BAD_ASSETS')
+        self.assertEqual(self.count('inject'),0)
+        token.unlink()
+        token.symlink_to(self.events)
+        self.assertEqual(self.run_launcher(bridge='1'),'BAD_ASSETS')
 
     def test_uid1000_is_rejected(self):
         self.change(uid=1000)
@@ -166,7 +195,7 @@ if cfg['state']:
         copied = self.count('cp')
         self.assertEqual((self.root / 'race-in.wav').read_bytes(), b'test audio')
         self.assertEqual((self.root / 'race-out.wav').read_bytes(), b'test audio')
-        for name in ['race-in.wav', 'race-out.wav']:
+        for name in ['race-in.wav', 'race-out.wav', 'car-bridge.dex']:
             self.assertEqual((self.root / name).stat().st_mode & 0o777, 0o640)
         self.assertEqual(self.root.stat().st_mode & 0o777, 0o751)
         self.assertEqual((self.root/'control').stat().st_mode & 0o777, 0o700)

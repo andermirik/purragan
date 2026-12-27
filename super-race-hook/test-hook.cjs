@@ -15,7 +15,13 @@ function method(name, original = () => {}) {
 function overload(handle) { return {overload() { return handle; }}; }
 const calls = {sound: 0, screen: 0, home: 0, tab: 0, launch: 0, state: null, lights: []};
 let launchFails = false;
-const controller = {A2: {value: [6]}, J2: {value: false}, w2: {value: null}};
+let actual=28, saved=3, readCount=0, savedOnExit;
+const controller = {A2: {value: [6]}, J2: {value: false}, w2: {value: null},
+    b: overload(method('read', (group, id)=>{
+        assert.equal(group,131072);assert.equal(id,557845027);readCount++;
+        if(actual===null)throw Error('offline');
+        return actual;
+    }))};
 const sound = method('sound', () => calls.sound++);
 const file = method('file', () => calls.sound++);
 const screen = method('screen', () => calls.screen++);
@@ -29,7 +35,7 @@ const track = method('track', function () {
     this.J2.value = active;
     sound.invoke(null, null, active);
     if (active) screen.invoke(null, intent);
-    else {home.invoke(null, 3); tab.invoke(null, 524288);}
+    else {savedOnExit=saved;home.invoke(null, 3); tab.invoke(null, 524288);}
     calls.state = active ? 'yes' : 'no';
 });
 const light = method('light', (key, value) => {
@@ -38,7 +44,8 @@ const light = method('light', (key, value) => {
     track.invoke(controller); // A synchronous repeated sensor notification is a no-op.
 });
 const settings = {
-    getInt: overload(method('getInt', () => 0)),
+    getInt: overload(method('getInt', (_,key) => key==='atmo_color_state_exit_track'?saved:0)),
+    putInt(_,key,n) {assert.equal(key,'atmo_color_state_exit_track');saved=n;return true;},
     putString(resolver, key, value) {calls.state = value;}
 };
 const app = {
@@ -75,6 +82,7 @@ rpc.setenabled(false); // Exit restoration remains available after disabling.
 controller.A2.value = [0]; track.invoke(controller);
 assert.equal(calls.state, 'no'); assert.equal(controller.J2.value, false);
 assert.equal(calls.lights.length, 2); assert.equal(rpc.status().transition, false);
+assert.deepEqual(calls.lights[0],[557845027,28]);assert.equal(saved,28);
 rpc.setenabled(true); launchFails = true; controller.A2.value = [6]; track.invoke(controller);
 assert.equal(calls.sound, 3); assert.equal(calls.screen, 3); // Rejected NyanPlay launch keeps OEM behavior.
 console.log('OK observe, scoped redirect, outside calls, null Activity exit, disable and rejected launch');
@@ -132,6 +140,27 @@ files.set(root + 'command', 'disabled');timers[0]();
 controller.A2.value = [0];track.invoke(controller);
 assert.deepEqual(played, [true, false]);
 const overlayState = JSON.parse(files.get(root + 'state.json'));
-assert.equal(overlayState.hookVersion, 6);
+assert.equal(overlayState.hookVersion, 8);
 assert.equal(overlayState.raceSound, 'off');
-console.log('OK overlay opt-in command, enter and null-Activity exit, replacement, disable and hook version 6');
+console.log('OK overlay opt-in command, enter and null-Activity exit, replacement, disable and hook version 8');
+files.set(root+'command','enabled');timers[0]();
+for (const color of [12,3,64,1,0,-2,65,null]) {
+    actual=color;
+    controller.w2.value={};
+    controller.A2.value=[6];track.invoke(controller);
+    const before=readCount;
+    actual=15;
+    track.invoke(controller);
+    assert.equal(readCount,before);
+    saved=21;
+    controller.A2.value=[0];track.invoke(controller);
+    assert.equal(savedOnExit,color>0 && color<=64?color:21);
+}
+controller.w2.value=null;
+for(const cache of [-1,0,65,12]){
+    actual=null;saved=cache;calls.lights=[];
+    controller.A2.value=[6];track.invoke(controller);
+    controller.A2.value=[0];track.invoke(controller);
+    assert.deepEqual(calls.lights.filter(x=>x[0]===557845027),cache===12?[[557845027,12]]:[]);
+}
+console.log('OK cabin colour per transition, duplicates, disabled, valid white, unavailable and invalid cache');

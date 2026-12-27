@@ -4,21 +4,22 @@ from tempfile import TemporaryDirectory
 import subprocess
 root=Path(__file__).resolve().parents[1]
 s=(root/'SuperRaceService.java').read_text()
-a=s.index('    private static boolean disablingDone(');b=s.index('\n    static void launchUi',a)
+a=s.index('    private static boolean disablingDone(');b=s.index('\n    static void carAdapter',a)
 released=s[a:b]
 a=s.index('    private final Runnable check =');b=s.index('\n    private File assets()',a)
 check=s[a:b]
 fixture='''package dev.univ.nyanplay;
 import java.io.File;
 class Log {static void i(String a,String b){}}
+class CarServiceAdapter {static boolean connected;static boolean transportConnected(){return connected;}}
 class PlaySettings {static final String PREFERENCES="nyanplay";}
 class SuperRaceService {
- boolean closed,launchUi,enabled,suppress,stopped;String previousCode,previousMusicCode,status;
- String raceResult="DISABLED",musicResult="DISABLED";final Worker worker=new Worker();final Prefs prefs=new Prefs();
+ boolean closed,launchUi,carAdapter,enabled,suppress,stopped;String previousCode,previousMusicCode,status;
+ int executions;String raceResult="DISABLED",musicResult="DISABLED";final Worker worker=new Worker();final Prefs prefs=new Prefs();
  static boolean enabled(SuperRaceService s){return s.enabled;}static boolean suppressAutoplay(SuperRaceService s){return s.suppress;}
  Prefs getSharedPreferences(String name,int flags){return prefs;}
  File assets(){return new File("/fixture");}
- String execute(File f,String desired){previousMusicCode=musicResult;return raceResult;}
+ String execute(File f,String desired){executions++;previousMusicCode=musicResult;return raceResult;}
  String describe(String result){return result;}void stopSelf(){stopped=true;}
  static class Worker {int posts;void postDelayed(Runnable r,int ms){assert ms==10000;posts++;}}
  static class Prefs {boolean pending=true;boolean getBoolean(String k,boolean fallback){assert k.equals("hook_requested");return pending;}Prefs edit(){return this;}Prefs putBoolean(String k,boolean v){assert k.equals("hook_requested");pending=v;return this;}void apply(){}}
@@ -36,6 +37,13 @@ public class SupervisorTest {
   }
   SuperRaceService guard=new SuperRaceService();guard.suppress=true;guard.musicResult="READY_ENABLED";guard.run();
   assert !guard.stopped&&guard.worker.posts==1&&guard.prefs.pending:"guard depended on Super Race toggle";
+  SuperRaceService adapter=new SuperRaceService();adapter.carAdapter=true;adapter.run();
+  assert !adapter.stopped&&adapter.worker.posts==1:"adapter depended on race toggle";
+  CarServiceAdapter.connected=true;adapter.prefs.pending=false;
+  for(int i=0;i<100;i++)adapter.run();
+  assert adapter.executions==1:"healthy adapter launched root reconciliation";
+  CarServiceAdapter.connected=false;adapter.run();
+  assert adapter.executions==2:"connection loss did not resume setup";
   SuperRaceService race=new SuperRaceService();race.enabled=true;race.raceResult="READY_ENABLED";race.run();
   assert !race.stopped&&race.worker.posts==1;
   System.out.println("OK production supervisor: independent toggles, disable confirmed for absent/incompatible target, uncertain cleanup retained");

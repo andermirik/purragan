@@ -24,6 +24,7 @@ public final class SuperRaceService extends Service {
     private static volatile String musicStatus="Автовоспроизведение штатного Bluetooth ещё не проверено";
     private static boolean running;
     private static volatile boolean launchUi;
+    private static volatile boolean carAdapter;
     private final HandlerThread thread = new HandlerThread("nyan-super-race");
     private Handler worker;
     private volatile boolean closed;
@@ -47,6 +48,16 @@ public final class SuperRaceService extends Service {
         // is absent or incompatible. LOCKED/ROOT_REQUIRED do not prove that.
         return "DISABLED".equals(result)||"READY_DISABLED".equals(result)||"WAIT_TARGET".equals(result)
                 ||"UPDATE_REBOOT".equals(result)||"WRONG_BUILD".equals(result);
+    }
+
+    static void carAdapter(Context context,boolean needed) {
+        carAdapter=needed;
+        if(!needed && !running)return;
+        try {context.startForegroundService(new Intent(context,SuperRaceService.class));}
+        catch(RuntimeException failure){
+            Log.w("Purragan","Car adapter supervisor "+failure.getClass().getSimpleName());
+            CarServiceAdapter.transportStatus("COMPONENT_MISSING");
+        }
     }
 
     static void launchUi(Context context,boolean visible) {
@@ -109,9 +120,17 @@ public final class SuperRaceService extends Service {
     private final Runnable check = new Runnable() {
         @Override public void run() {
             if (closed) return;
-            if(!enabled(SuperRaceService.this) && !suppressAutoplay(SuperRaceService.this) && !launchUi &&
+            if(!enabled(SuperRaceService.this) && !suppressAutoplay(SuperRaceService.this) && !launchUi && !carAdapter &&
                     !getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("hook_requested",false)) {
                 stopSelf();
+                return;
+            }
+            // The native Binder owns health and reconnection. With no other
+            // policy pending, a healthy adapter needs no root reconciliation.
+            if(carAdapter && CarServiceAdapter.transportConnected()
+                    && !enabled(SuperRaceService.this) && !suppressAutoplay(SuperRaceService.this)
+                    && !launchUi && !getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("hook_requested",false)) {
+                worker.postDelayed(this,10000);
                 return;
             }
             String code;
@@ -142,7 +161,7 @@ public final class SuperRaceService extends Service {
             }
             // These launcher results already persisted 'disabled', or found no target process.
             if (!enabled(SuperRaceService.this) && !suppressAutoplay(SuperRaceService.this)
-                    && !launchUi && disablingDone(code) && disablingDone(previousMusicCode)) stopSelf();
+                    && !launchUi && !carAdapter && disablingDone(code) && disablingDone(previousMusicCode)) stopSelf();
             else if (!"COMPONENT_MISSING".equals(code)) worker.postDelayed(this, 10000);
             else stopSelf();
         }
@@ -154,7 +173,7 @@ public final class SuperRaceService extends Service {
         long updated = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
         File marker = new File(directory, "installed-" + updated);
         if (marker.isFile()) return directory;
-        for (String name : new String[]{"frida-inject", "hook.js", "media-hook.js", "launch.sh", "race-in.wav", "race-out.wav"}) {
+        for (String name : new String[]{"frida-inject", "hook.js", "media-hook.js", "car-bridge.dex", "launch.sh", "race-in.wav", "race-out.wav"}) {
             File temporary = new File(directory, name + ".tmp");
             try (InputStream input = getAssets().open("frida/" + name);
                     FileOutputStream output = new FileOutputStream(temporary)) {
@@ -187,9 +206,11 @@ public final class SuperRaceService extends Service {
                 "Автовоспроизведение: защита не подтверждена ("+music+")";
         String command = launcher + " " + desired
                 + " " + (getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("super_race_sound",true)?"1":"0")
-                + " " + (launchUi?"1":"0");
-        if("0".equals(desired) && !launchUi && "DISABLED".equals(previousCode))return "DISABLED";
-        return DeviceShell.run(this, command, "NYAN_HOOK", 20, () -> !closed);
+                + " " + ((launchUi||carAdapter)?"1":"0");
+        if("0".equals(desired) && !launchUi && !carAdapter && "DISABLED".equals(previousCode))return "DISABLED";
+        String result=DeviceShell.run(this, command, "NYAN_HOOK", 20, () -> !closed);
+        if(carAdapter)CarServiceAdapter.transportStatus(result);
+        return result;
     }
 
     static String describe(String code) {

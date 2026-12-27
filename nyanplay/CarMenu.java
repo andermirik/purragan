@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
 import android.content.res.ColorStateList;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
@@ -22,22 +23,54 @@ public class CarMenu extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         screen=new NyanHome(this,true);
+        backdrop(screen);
         fullscreen=getWindow().getDecorView().getSystemUiVisibility();
         LinearLayout root=column();
         root.setPadding(px(56),px(28),px(56),px(24));
         screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=label(title(),32,WHITE);
+        TextView title=heading(screen,title());
         title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         header.addView(title,new LinearLayout.LayoutParams(0,px(64),1));
-        header.addView(screen.button("Назад",false,this::onBackPressed),new LinearLayout.LayoutParams(px(160),px(60)));
+        header.addView(backButton(screen,this::onBackPressed),new LinearLayout.LayoutParams(px(172),px(64)));
         root.addView(header);
         body=column();
         body.setGravity(Gravity.CENTER);
         root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         content();
         setContentView(screen);
+    }
+
+    static void backdrop(NyanHome screen) {
+        screen.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff122535,0xff0a131e,0xff090f19}));
+    }
+
+    static TextView heading(NyanHome screen,String title) {
+        TextView view=screen.label(title,38,WHITE);
+        view.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));
+        view.setLetterSpacing(-.025f);
+        return view;
+    }
+
+    static TextView backButton(NyanHome screen,Runnable back) {
+        TextView button=screen.button("Назад",false,back);
+        android.graphics.drawable.Drawable arrow=screen.getContext().getDrawable(
+                screen.getResources().getIdentifier("nav_back","drawable",screen.getContext().getPackageName())).mutate();
+        arrow.setTint(WHITE);
+        arrow.setBounds(0,0,screen.px(26),screen.px(26));
+        button.setCompoundDrawables(arrow,null,null,null);
+        button.setCompoundDrawablePadding(screen.px(10));
+        button.setPadding(screen.px(18),0,screen.px(20),0);
+        return button;
+    }
+
+    static RippleDrawable panel(NyanHome screen,int start,int end,int border,int radius) {
+        GradientDrawable surface=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{start,end});
+        surface.setCornerRadius(screen.px(radius));
+        surface.setStroke(Math.max(1,screen.px(1)),border);
+        return new RippleDrawable(ColorStateList.valueOf(0x4669efd5),surface,null);
     }
 
     protected String title() { return "Purragan"; }
@@ -93,34 +126,20 @@ public class CarMenu extends Activity {
         if(side<=0)return;
         LinearLayout tiles=new LinearLayout(this);
         tiles.setGravity(Gravity.CENTER);
-        tile(tiles,"Настройки","nyan_settings",side,()->openPage(PlaySettings.class));
-        tile(tiles,"Super Purr","super_purr",side,()->openPage(SuperPurr.class));
+        tile(tiles,"Настройки","purr_settings",side,0xff22525c,0xff142c3c,()->openPage(PlaySettings.class));
+        tile(tiles,"Super Purr","purr_race",side,0xff643831,0xff291e2a,()->openPage(SuperPurr.class));
         body.addView(tiles,new LinearLayout.LayoutParams(-2,side));
     }
 
-    private void tile(LinearLayout parent,String name,String icon,int side,Runnable action) {
+    private void tile(LinearLayout parent,String name,String icon,int side,int top,int bottom,Runnable action) {
         LinearLayout tile=column();
         tile.setGravity(Gravity.CENTER);
-        surface(tile);
-        FrameLayout art=new FrameLayout(this);
-        int artWidth=Math.round(side*.86f),artHeight=Math.round(side*.66f);
-        ImageView image;
-        if("super_purr".equals(icon)) {
-            image=screen.artwork(icon,artWidth,artHeight);
-            art.addView(image,new FrameLayout.LayoutParams(-1,-1));
-        } else {
-            image=new ImageView(this);
-            image.setImageResource(getResources().getIdentifier(icon,"drawable",getPackageName()));
-            image.setColorFilter(MINT);
-            int edge=Math.round(side*.4f);
-            art.addView(image,new FrameLayout.LayoutParams(edge,edge,Gravity.CENTER));
-        }
-        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        tile.addView(art,new LinearLayout.LayoutParams(artWidth,artHeight));
-        TextView title=label(name,32,WHITE);
-        LinearLayout.LayoutParams caption=new LinearLayout.LayoutParams(-1,Math.round(side*.14f));
-        caption.topMargin=Math.round(side*.02f);
-        tile.addView(title,caption);
+        tile.setBackground(panel(screen,top,bottom,0x33ffffff,40));
+        int edge=Math.round(side*.69f);
+        tile.addView(screen.artwork(icon,edge,edge),new LinearLayout.LayoutParams(edge,edge));
+        TextView caption=heading(screen,name);
+        caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,Math.min(px(38),side*.085f));
+        tile.addView(caption,new LinearLayout.LayoutParams(-1,Math.round(side*.17f)));
         tile.setFocusable(true);
         tile.setContentDescription(name);
         tile.setOnClickListener(v->action.run());
