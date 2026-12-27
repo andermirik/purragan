@@ -67,7 +67,7 @@ public final class PhoneJoin extends Activity {
         probeGeneration++;
         probing=false;
         checkedNetwork=null;
-        if(picker!=null) picker.close();
+        if(picker!=null){picker.close();picker=null;}
         timer.removeCallbacksAndMessages(null);
         dev.univ.nyanui.NyanHome.foreground(this,false);
         super.onPause();
@@ -82,6 +82,7 @@ public final class PhoneJoin extends Activity {
 
     private void begin() {
         if(!active || loading || dialog!=null || isFinishing()) return;
+        timer.removeCallbacksAndMessages(null);
         if(!edit && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
             if(!asked) {
                 asked=true;
@@ -119,48 +120,167 @@ public final class PhoneJoin extends Activity {
                 loading=false;
                 if(!active || isDestroyed() || isFinishing()) return;
                 profile=saved;
-                if(edit || saved==null || internet && PhoneNetwork.internetNetwork(this,saved[0])==null) form();
+                if(internet){
+                    displayNetworks();
+                    if(saved==null){
+                        status("Откройте на iPhone «Режим модема» и выберите сеть справа. Пароль понадобится только один раз.");
+                        primary("Обновить список",()->{if(picker!=null)picker.scan();else begin();});
+                    }else retry();
+                }else if(edit || saved==null)form();
                 else retry();
             });
         },"nyan-read").start();
     }
 
+    private LinearLayout networks;
+    private TextView savedTitle,editPassword;
+    private Signal signal;
+
+    private final class Signal extends android.view.View {
+        private final android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private boolean online;
+        Signal(){
+            super(PhoneJoin.this);
+            ink.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            ink.setStrokeWidth(home.px(5));
+        }
+        void connected(boolean state){online=state;invalidate();}
+        @Override protected void onDraw(android.graphics.Canvas c){
+            float x=getWidth()/2f,y=getHeight()/2f;
+            ink.setStyle(android.graphics.Paint.Style.FILL);
+            ink.setColor(online?0x2269efd5:0x18ffffff);
+            c.drawCircle(x,y,home.px(36),ink);
+            ink.setColor(online?NyanHome.MINT:NyanHome.DIM);
+            y+=home.px(13);
+            c.drawCircle(x,y,home.px(3),ink);
+            ink.setStyle(android.graphics.Paint.Style.STROKE);
+            for(int i=1;i<=3;i++){
+                float r=home.px(i*10);
+                c.drawArc(x-r,y-r,x+r,y+r,230,80,false,ink);
+            }
+        }
+    }
+
+    private TextView left(String text,int size,int color){
+        TextView v=home.label(text,size,color);
+        v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        return v;
+    }
+
     private void internetLayout() {
-        LinearLayout content=new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(home.px(56),home.px(36),home.px(56),home.px(28));
-        home.addView(content,new android.widget.FrameLayout.LayoutParams(-1,-1));
-        TextView title=home.label("Интернет через iPhone",38,NyanHome.WHITE);
-        title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        content.addView(title,new LinearLayout.LayoutParams(-1,home.px(72)));
-        TextView description=home.label("CarPlay приостановлен. Можно пользоваться интернетом и проверять GitHub.",23,NyanHome.DIM);
-        description.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        content.addView(description,new LinearLayout.LayoutParams(-1,home.px(76)));
-        internetStatus=home.label("",27,NyanHome.WHITE);
-        internetStatus.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        content.addView(internetStatus,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout actions=new LinearLayout(this);
+        LinearLayout root=new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(home.px(46),home.px(22),home.px(46),home.px(24));
+        home.addView(root,new android.widget.FrameLayout.LayoutParams(-1,-1));
+
+        LinearLayout bar=new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(bar,-1,home.px(80));
+        bar.addView(left("Wi-Fi iPhone",38,NyanHome.WHITE),new LinearLayout.LayoutParams(0,-1,1));
+        bar.addView(left("CarPlay на паузе     ",21,NyanHome.DIM));
+        bar.addView(home.button("Вернуться в CarPlay",false,this::returnToCarPlay),-2,home.px(64));
+
+        LinearLayout split=new LinearLayout(this);
+        split.setPadding(0,home.px(18),0,0);
+        root.addView(split,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout profilePanel=new LinearLayout(this);
+        profilePanel.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable surface=new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0xff18494c,0xff122a38,0xff101f2e});
+        surface.setCornerRadius(home.px(32));
+        surface.setStroke(home.px(1),0x2269efd5);
+        profilePanel.setBackground(surface);
+        int pad=home.px(28);
+        profilePanel.setPadding(pad,pad,pad,pad);
+        split.addView(profilePanel,new LinearLayout.LayoutParams(0,-1,0.43f));
+        LinearLayout identity=new LinearLayout(this);
+        identity.setGravity(Gravity.CENTER_VERTICAL);
+        signal=new Signal();
+        identity.addView(signal,home.px(74),home.px(74));
+        identity.addView(new android.widget.Space(this),new LinearLayout.LayoutParams(0,1,1));
+        editPassword=home.button("Изменить пароль",false,()->credentials(profile[0]));
+        editPassword.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,home.px(19));
+        editPassword.setVisibility(android.view.View.GONE);
+        identity.addView(editPassword,-2,home.px(58));
+        profilePanel.addView(identity);
+        savedTitle=left("Точка доступа",33,NyanHome.WHITE);
+        savedTitle.setSingleLine(true);
+        savedTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        profilePanel.addView(savedTitle,-1,home.px(72));
+        internetStatus=left("",22,NyanHome.DIM);
+        internetStatus.setGravity(Gravity.TOP|Gravity.START);
+        internetStatus.setLineSpacing(home.px(3),1f);
+        profilePanel.addView(internetStatus,new LinearLayout.LayoutParams(-1,0,1));
         internetAction=home.button("Подключиться",true,this::begin);
-        actions.addView(internetAction,new LinearLayout.LayoutParams(0,home.px(76),1));
-        TextView choose=home.button("Другая сеть",false,()->{timer.removeCallbacksAndMessages(null);probeGeneration++;checkedNetwork=null;probing=false;form();});
-        LinearLayout.LayoutParams other=new LinearLayout.LayoutParams(0,home.px(76),1);other.leftMargin=home.px(20);
-        actions.addView(choose,other);
-        LinearLayout.LayoutParams release=new LinearLayout.LayoutParams(0,home.px(76),1);release.leftMargin=home.px(20);
-        actions.addView(home.button("К обновлениям",false,()->{
+        profilePanel.addView(internetAction,-1,home.px(72));
+        TextView updates=home.button("К обновлениям",false,()->{
             try {startActivity(new Intent().setClassName("dev.univ.nyanplay","dev.univ.nyanplay.UpdateActivity"));}
             catch(RuntimeException missing){status("Откройте раздел «Обновления» в Purragan");}
-        }),release);
-        content.addView(actions);
-        TextView back=home.button("Вернуться в CarPlay",false,()->{
-            active=false;probeGeneration++;timer.removeCallbacksAndMessages(null);
-            try {
-                startForegroundService(new Intent().setClassName("dev.univ.nyanplay","dev.univ.nyanplay.LocalWifiService")
-                        .putExtra(NyanHome.INTERNET_ACTION,"exit").putExtra(NyanHome.INTERNET_RETURN,true));
-                finish();
-            } catch(RuntimeException denied){active=true;status("Не удалось вернуть CarPlay. Повторите ещё раз.");}
         });
-        LinearLayout.LayoutParams bottom=new LinearLayout.LayoutParams(-1,home.px(72));bottom.topMargin=home.px(22);
-        content.addView(back,bottom);
+        LinearLayout.LayoutParams below=new LinearLayout.LayoutParams(-1,home.px(64));
+        below.topMargin=home.px(12);
+        profilePanel.addView(updates,below);
+
+        LinearLayout right=new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setPadding(home.px(42),0,0,0);
+        split.addView(right,new LinearLayout.LayoutParams(0,-1,0.57f));
+        LinearLayout heading=new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(left("Доступные сети",29,NyanHome.WHITE),new LinearLayout.LayoutParams(0,-1,1));
+        heading.addView(home.button("Обновить",false,()->{
+            if(picker!=null)picker.scan();else begin();
+        }),-2,home.px(60));
+        right.addView(heading,-1,home.px(68));
+        networks=new LinearLayout(this);
+        networks.setOrientation(LinearLayout.VERTICAL);
+        right.addView(networks,new LinearLayout.LayoutParams(-1,0,1));
+        right.addView(home.button("Ввести имя сети",false,()->credentials("")),-1,home.px(64));
+    }
+
+    private void returnToCarPlay(){
+        active=false;probeGeneration++;timer.removeCallbacksAndMessages(null);
+        try {
+            startForegroundService(new Intent().setClassName("dev.univ.nyanplay","dev.univ.nyanplay.LocalWifiService")
+                    .putExtra(NyanHome.INTERNET_ACTION,"exit").putExtra(NyanHome.INTERNET_RETURN,true));
+            finish();
+        } catch(RuntimeException denied){active=true;status("Не удалось вернуть CarPlay. Повторите ещё раз.");}
+    }
+
+    private void displayNetworks(){
+        if(picker!=null){picker.close();picker=null;}
+        networks.removeAllViews();
+        signal.connected(false);
+        savedTitle.setText(profile==null?"Режим модема":profile[0]);
+        editPassword.setVisibility(profile==null?android.view.View.GONE:android.view.View.VISIBLE);
+        android.location.LocationManager location=getSystemService(android.location.LocationManager.class);
+        if(location==null || !location.isLocationEnabled()){
+            networks.addView(left("Для поиска сетей Android нужна геопозиция.",21,NyanHome.DIM),-1,home.px(94));
+            networks.addView(home.button("Настройки геопозиции",false,()->startActivity(
+                    new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))),-1,home.px(68));
+        }else{
+            picker=new WifiNetworkPicker(this,wifi,null);
+            picker.attach(networks,profile==null?null:profile[0],this::credentials);
+        }
+    }
+
+    private void credentials(String ssid){
+        if(!active || loading || dialog!=null)return;
+        timer.removeCallbacksAndMessages(null);
+        probeGeneration++;
+        checkedNetwork=null;
+        probing=false;
+        form(ssid);
+    }
+
+    private void reconnect(){
+        if(!active || loading || dialog!=null || profile==null)return;
+        setupTicks=0;
+        if(wifi==null || !wifi.isWifiEnabled()){begin();return;}
+        try{
+            if(PhoneNetwork.internetNetwork(this,profile[0])!=null)wifi.reassociate();
+            retry();
+        }catch(SecurityException denied){status("Android запретил подключение к Wi-Fi.");}
     }
 
     private void status(String text){if(internet)internetStatus.setText(text);else home.status(text);}
@@ -181,15 +301,16 @@ public final class PhoneJoin extends Activity {
                 if(generation!=probeGeneration || !active || isDestroyed() || isFinishing())return;
                 probing=false;
                 if(profile==null || !network.equals(PhoneNetwork.internetNetwork(this,profile[0])))return;
-                status(result.message()+"\nСеть: "+profile[0]);
-                primary("Проверить ещё раз",()->probe(network));
+                status(result.github()?"Интернет подключён":result.message());
+                signal.connected(result.internet());
+                primary("Переподключиться",this::reconnect);
             });
         },"nyan-internet-check").start();
     }
 
     @Override public void onBackPressed(){
         if(!internet){super.onBackPressed();return;}
-        startActivity(NyanHome.settingsIntent().putExtra("updates",true));
+        startActivity(NyanHome.settingsIntent().putExtra(NyanHome.INTERNET_ONLY,true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
         finish();
     }
 
@@ -231,25 +352,30 @@ public final class PhoneJoin extends Activity {
         picker.show();
     }
 
-    private void form() {
-        dialog=new NyanDialog(this,internet?"Подключить интернет":"Точка iPhone",
-            "Выберите сеть iPhone из списка или введите имя, затем пароль режима модема. Purragan сохранит их на ГУ.");
+    private void form(){form(profile==null?"":profile[0]);}
+    private void form(String initial) {
+        dialog=new NyanDialog(this,internet?"Подключение к Wi-Fi":"Точка iPhone",
+            internet?"Введите пароль точки доступа. Purragan запомнит сеть.":"Выберите сеть iPhone из списка или введите имя и пароль.");
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         EditText name=CarHotspot.field(this,"Имя iPhone",false);
-        if(profile!=null) name.setText(profile[0]);
+        name.setText(initial);
         EditText pass=CarHotspot.field(this,"Пароль точки доступа",true);
         dialog.field(name);
-        if(profile!=null){pass.setText(profile[1]);pass.setHint("Сохранённый пароль iPhone");}
+        if(!internet && profile!=null)pass.setHint("Оставьте пустым, чтобы сохранить пароль");
         dialog.field(pass);
-        dialog.setOnCancelListener(d->{if(internet)onBackPressed();else finish();});
+        dialog.setOnCancelListener(d->{
+            dialog=null;
+            if(!internet)finish();
+            else if(profile!=null)retry();
+        });
         dialog.setOnDismissListener(d->pass.getText().clear());
         dialog.action("Отмена",false,dialog::cancel);
-        dialog.action("Выбрать сеть",false,()->chooseNetwork(name));
+        if(!internet)dialog.action("Выбрать сеть",false,()->chooseNetwork(name));
         if(edit && profile!=null) dialog.action("Забыть",false,()->store(null));
-        dialog.action("Сохранить",true,()->{
+        dialog.action(internet?"Подключиться":"Сохранить",true,()->{
             String ssid=name.getText().toString();
             String key=pass.getText().toString();
-            if(key.isEmpty() && profile!=null && ssid.equals(profile[0]))key=profile[1];
+            if(!internet && key.isEmpty() && profile!=null && ssid.equals(profile[0]))key=profile[1];
             if(ssid.isEmpty() || ssid.getBytes(StandardCharsets.UTF_8).length>32) {
                 name.setError("Проверьте имя сети");
             } else if(key.length()<8 || key.length()>63) {
@@ -257,7 +383,7 @@ public final class PhoneJoin extends Activity {
             } else store(new String[]{ssid,key});
         });
         dialog.show();
-        if(internet)chooseNetwork(name);
+
     }
 
     private void store(String[] pair) {
@@ -278,6 +404,7 @@ public final class PhoneJoin extends Activity {
                 } else if(edit) finish();
                 else if(active) {
                     profile=pair;
+                    if(internet)displayNetworks();
                     retry();
                 }
             });
@@ -308,7 +435,7 @@ public final class PhoneJoin extends Activity {
                     timer.postDelayed(this::check,3000);
                     return;
                 }
-                if(checkedNetwork!=null){checkedNetwork=null;probeGeneration++;probing=false;tick=0;nextRequest=0;}
+                if(checkedNetwork!=null){signal.connected(false);checkedNetwork=null;probeGeneration++;probing=false;tick=0;nextRequest=0;}
             }
             if(!internet && PhoneNetwork.ready(this,profile[0])) {
                 startActivity(new Intent(this,LiviActivity.class)
@@ -334,10 +461,11 @@ public final class PhoneJoin extends Activity {
                     }
                 }
                 status(internet?"Не удалось подключиться. Откройте режим модема на iPhone и проверьте пароль.":"Нет сети 5 ГГц. Проверьте режим модема и пароль в настройках Wi-Fi");
-                primary("Повторить",this::retry);
+                if(internet)primary("Переподключиться",this::reconnect);else primary("Повторить",this::retry);
                 return;
             }
-            primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+            if(internet)primary("Переподключиться",this::reconnect);
+            else primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
             if(CarHotspot.present()) status("Выключите точку доступа ГУ");
             else if(!auto) status(internet?"Подключите ГУ к точке iPhone":"Подключите ГУ к точке iPhone на 5 ГГц");
             else if(!wifi.isWifiEnabled()) {

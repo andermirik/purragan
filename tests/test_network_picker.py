@@ -25,6 +25,12 @@ public class PickerTest {
    new ScanResult("Phone",-90,2412));
   List<WifiNetworkPicker.Network> rows=WifiNetworkPicker.networks(scans);
   assert rows.size()==4;
+  assert WifiNetworkPicker.nearby(scans,null).size()==4;
+  assert WifiNetworkPicker.nearby(scans,"phone").size()==3;
+  assert WifiNetworkPicker.nearby(scans,"phone").get(2).ssid.equals("Phone");
+  assert WifiNetworkPicker.nearby(scans,"iPhone Алекс").size()==3;
+  assert WifiNetworkPicker.nearby(scans,"missing").size()==4;
+  assert WifiNetworkPicker.nearby(null,"phone").isEmpty();
   assert rows.get(0).ssid.equals("O'Phone");
   assert rows.get(1).ssid.equals("iPhone Алекс");
   assert rows.get(1).level==-40 && rows.get(1).low && rows.get(1).high;

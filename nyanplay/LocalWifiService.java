@@ -468,7 +468,7 @@ public final class LocalWifiService extends Service {
                         }
                     } else {
                         InternetSession.status(this,error);
-                        if(open)startActivity(new Intent(this,PlaySettings.class).putExtra("updates",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                        if(open)startActivity(new Intent(this,PlaySettings.class).putExtra(dev.univ.nyanui.NyanHome.INTERNET_ONLY,true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
                     }
                     } catch(RuntimeException unavailable) {
                         InternetSession.status(this,"Не удалось открыть экран подключения. Откройте настройки Purragan.");

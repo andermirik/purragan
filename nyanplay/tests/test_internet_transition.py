@@ -32,7 +32,7 @@ public class Intent {
 'android/net/ConnectivityManager.java':'''package android.net; public class ConnectivityManager {
  public void stopTethering(int n){dev.univ.nyanplay.TransitionTest.ap=false;dev.univ.nyanplay.TransitionTest.events.add("ap-off");}
 }''',
-'dev/univ/nyanui/NyanHome.java':'package dev.univ.nyanui;public class NyanHome {public static String INTERNET_ACTION="action",INTERNET_RETURN="return";}',
+'dev/univ/nyanui/NyanHome.java':'package dev.univ.nyanui;public class NyanHome {public static String INTERNET_ACTION="action",INTERNET_RETURN="return",INTERNET_ONLY="only";}',
 'dev/univ/nyanplay/TransitionTest.java':'''package dev.univ.nyanplay;
 import android.content.Intent;import android.os.*;import java.util.*;
 class LocalWifiService {

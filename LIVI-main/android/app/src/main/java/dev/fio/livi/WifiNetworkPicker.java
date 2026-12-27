@@ -6,6 +6,9 @@ import android.content.*;
 import android.net.wifi.*;
 import android.os.Handler;
 import android.widget.*;
+import android.view.*;
+import android.util.TypedValue;
+import java.util.function.Consumer;
 import java.util.*;
 
 final class WifiNetworkPicker {
@@ -20,7 +23,10 @@ final class WifiNetworkPicker {
             high|=scan.frequency>=4900 && scan.frequency<5900;
         }
         String label() {
-            return ssid+(low && high?" · 2,4 / 5 ГГц":high?" · 5 ГГц":low?" · 2,4 ГГц":"");
+            return ssid+(band().isEmpty()?"":" · "+band());
+        }
+        String band(){
+            return low && high?"2,4 / 5 ГГц":high?"5 ГГц":low?"2,4 ГГц":"";
         }
     }
 
@@ -43,66 +49,144 @@ final class WifiNetworkPicker {
     private final Handler handler=new Handler();
     private AlertDialog dialog;
     private TextView status;
-    private ArrayAdapter<String> adapter;
+    private BaseAdapter inline;
+    private String saved;
+    private boolean registered,scanning;
+    private final Runnable secondPass=()->{if(registered && !scanning)scan();};
     private List<Network> entries=Collections.emptyList();
-    private boolean registered;
-    private final Runnable timeout=()->refresh("Новых результатов пока нет. Показаны последние доступные сети.");
+    private final Runnable timeout=()->{
+        scanning=false;
+        refresh(false);
+    };
 
     WifiNetworkPicker(Activity host,WifiManager wifi,EditText name) {
         this.host=host;this.wifi=wifi;this.name=name;
     }
 
+    private int px(int size){
+        android.util.DisplayMetrics m=host.getResources().getDisplayMetrics();
+        return Math.round(size*Math.min(m.widthPixels/1280f,m.heightPixels/640f));
+    }
+
+    private TextView label(String value,int size,int color){
+        TextView v=new TextView(host);
+        v.setText(value);
+        v.setTextColor(color);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(size));
+        v.setGravity(Gravity.CENTER_VERTICAL);
+        return v;
+    }
+
+    void attach(LinearLayout panel,String profile,Consumer<String> select){
+        saved=profile;
+        status=label("",19,0xffacbed0);
+        panel.addView(status,-1,px(64));
+        ListView list=new ListView(host);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(0x24ffffff));
+        list.setDividerHeight(px(1));
+        inline=new BaseAdapter(){
+            public int getCount(){return entries.size();}
+            public Network getItem(int position){return entries.get(position);}
+            public long getItemId(int position){return position;}
+            public View getView(int position,View recycled,ViewGroup parent){
+                Network n=getItem(position);
+                LinearLayout row;
+                if(recycled==null){
+                    row=new LinearLayout(host);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(px(12),0,px(12),0);
+                    row.setMinimumHeight(px(84));
+                    TextView title=label("",24,0xfff6f9ff);
+                    title.setSingleLine(true);
+                    title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+                    row.addView(label("",18,0xffacbed0));
+                    LinearLayout meter=new LinearLayout(host);
+                    meter.setGravity(Gravity.BOTTOM);
+                    for(int i=0;i<4;i++){
+                        View bar=new View(host);
+                        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(px(5),px(7+5*i));
+                        lp.leftMargin=px(i==0?18:4);
+                        meter.addView(bar,lp);
+                    }
+                    row.addView(meter);
+                }else row=(LinearLayout)recycled;
+                ((TextView)row.getChildAt(0)).setText(n.ssid);
+                ((TextView)row.getChildAt(1)).setText(n.band());
+                LinearLayout meter=(LinearLayout)row.getChildAt(2);
+                int bars=n.level>=-55?4:n.level>=-67?3:n.level>=-78?2:1;
+                for(int i=0;i<4;i++)meter.getChildAt(i).setBackgroundColor(i<bars?0xff69efd5:0xff435767);
+                row.setContentDescription(n.label()+", сигнал "+bars+" из 4");
+                return row;
+            }
+        };
+        list.setAdapter(inline);
+        list.setOnItemClickListener((parent,view,position,id)->{
+            if(position<entries.size())select.accept(entries.get(position).ssid);
+        });
+        panel.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        try{
+            host.registerReceiver(receiver,new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
+            registered=true;
+            scan();
+            handler.postDelayed(secondPass,15000);
+        }catch(SecurityException denied){status.setText("Разрешите доступ к геопозиции для поиска сетей.");}
+    }
+
     void show() {
         LinearLayout content=new LinearLayout(host);
         content.setOrientation(LinearLayout.VERTICAL);
-        int padding=(int)(20*host.getResources().getDisplayMetrics().density);
+        int padding=px(26);
         content.setPadding(padding,0,padding,0);
-        status=new TextView(host);
-        content.addView(status);
-        ListView list=new ListView(host);
-        adapter=new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,new ArrayList<>());
-        list.setAdapter(adapter);
-        list.setOnItemClickListener((parent,view,position,id)->{
-            if(position<0 || position>=entries.size())return;
-            name.setText(entries.get(position).ssid);
-            name.setSelection(name.length());
-            dialog.dismiss();
-        });
-        content.addView(list,new LinearLayout.LayoutParams(-1,(int)(260*host.getResources().getDisplayMetrics().density)));
-        dialog=new AlertDialog.Builder(host).setTitle("Доступные сети Wi-Fi").setView(content)
+        content.setLayoutParams(new LinearLayout.LayoutParams(-1,px(360)));
+        dialog=new AlertDialog.Builder(host,android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Доступные сети").setView(content)
                 .setPositiveButton("Ввести вручную",(d,w)->name.requestFocus())
                 .setNegativeButton("Закрыть",null).setNeutralButton("Обновить",null).create();
         dialog.setOnDismissListener(d->close());
         dialog.show();
+        dialog.getWindow().setLayout(px(830),px(540));
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->scan());
-        try {
-            host.registerReceiver(receiver,new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
-            registered=true;
-            scan();
-        } catch(SecurityException denied) {
-            status.setText("Android запретил сканирование. Проверьте разрешение на геопозицию.");
-        }
+        attach(content,null,ssid->{
+            name.setText(ssid);
+            name.setSelection(name.length());
+            dialog.dismiss();
+        });
     }
 
-    private void scan() {
+    void scan() {
+        if(scanning)return;
         handler.removeCallbacks(timeout);
         try {
-            refresh("Последние доступные сети. Ищем обновления…");
-            if(wifi.startScan()) handler.postDelayed(timeout,12000);
-            else refresh("Android не запустил новое сканирование. Показаны последние доступные сети.");
+            scanning=wifi.startScan();
+            if(scanning){
+                refresh(false);
+                handler.postDelayed(timeout,12000);
+            }
+            else refresh(false);
         } catch(SecurityException denied) {
+            scanning=false;
             status.setText("Android запретил сканирование. Проверьте разрешение на геопозицию.");
         }
     }
 
-    private void refresh(String message) {
-        if(dialog==null || !dialog.isShowing())return;
+    static List<Network> nearby(List<ScanResult> scans,String saved){
+        List<Network> all=networks(scans);
+        all.removeIf(n->n.ssid.equals(saved));
+        return all;
+    }
+
+    private void refresh(boolean fresh) {
+        if(!registered)return;
         try {
-            entries=networks(wifi.getScanResults());
-            adapter.clear();
-            for(Network n:entries)adapter.add(n.label());
-            adapter.notifyDataSetChanged();
-            status.setText(entries.isEmpty()?"Сетей с именем пока нет. Включите режим модема на iPhone и обновите список. Скрытую сеть можно ввести вручную.":message);
+            if(fresh || entries.isEmpty()){
+                entries=nearby(wifi.getScanResults(),saved);
+                inline.notifyDataSetChanged();
+            }
+            status.setText(scanning?"Ищем сети…":!fresh?
+                    (entries.isEmpty()?"Поиск недоступен. Попробуйте позже.":"Показаны прошлые результаты."):
+                    entries.isEmpty()?(saved==null?"Сетей не видно. Откройте «Режим модема» на iPhone.":"Других сетей не видно."):
+                    "Выберите сеть для подключения");
         } catch(SecurityException denied) {
             status.setText("Android запретил чтение списка сетей. Проверьте разрешения.");
         }
@@ -112,13 +196,14 @@ final class WifiNetworkPicker {
         @Override public void onReceive(Context c,Intent intent) {
             if(!WifiManager.SCAN_RESULTS_AVAILABLE_ACTION.equals(intent.getAction()))return;
             handler.removeCallbacks(timeout);
-            refresh(intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED,false)?
-                    "Нажмите на сеть. Пароль вводится в основной форме.":
-                    "Сканирование не обновилось. Показаны последние доступные сети.");
+            scanning=false;
+            refresh(intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED,false));
         }
     };
 
     void close() {
+        handler.removeCallbacks(secondPass);
+        scanning=false;
         handler.removeCallbacks(timeout);
         if(registered) {
             host.unregisterReceiver(receiver);
