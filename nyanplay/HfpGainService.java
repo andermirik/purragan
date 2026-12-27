@@ -1,0 +1,192 @@
+package dev.univ.nyanplay;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothProfile;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.util.Log;
+
+// The car restores the preamps on SCO open. Listen for that edge, never poll in idle.
+public final class HfpGainService extends Service {
+    static final String KEY="hfp_boost";
+    private static final String AUDIO="android.bluetooth.headsetclient.profile.action.AUDIO_STATE_CHANGED";
+    private static volatile boolean running;
+    private static volatile String status="Служба не запущена";
+    private final HandlerThread thread=new HandlerThread("nyan-hfp-gain");
+    private Handler worker;
+    private volatile int generation;
+    private static volatile int owned;
+    private static final String MASK="pga_owned", BOOT="pga_boot";
+    private static int boot(Context c) {
+        return android.provider.Settings.Global.getInt(c.getContentResolver(),"boot_count",-1);
+    }
+    private static void remember(Context c,int mask) {
+        if(owned==mask)return;
+        owned=mask;
+        c.getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE).edit()
+                .putInt(MASK,mask).putInt(BOOT,boot(c)).apply();
+    }
+    static String manual(Context c,int channel,int before,int value,java.util.function.BooleanSupplier ready) {
+        synchronized(AdbProbe.class) {
+            String result=AdbProbe.microphone(channel,before,value,new ShellPassword(c)::read,ready);
+            if(channel==0 || channel==1) {
+                int[] actual=MicControls.parse(result);
+                if(actual!=null && actual[channel]==value && result.startsWith("NYAN_MIC ok ")) {
+                    remember(c,owned & ~(1<<channel));
+                    status="Ручная настройка до следующего открытия HFP";
+                }
+            }
+            return result;
+        }
+    }
+    private boolean registered;
+    private volatile int last=-1;
+
+    private static boolean boost(Context c) {
+        return c.getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE).getBoolean(KEY,true);
+    }
+    private static boolean enabled(Context c) {return boost(c) || HfpDsp.choice(c)!=0;}
+    private static volatile boolean boosting;
+    static void sync(Context c) {
+        if(enabled(c)==running && (running?boosting==boost(c):!HfpDsp.pending(c)))return;
+        try { c.startForegroundService(new Intent(c,HfpGainService.class)); }
+        catch(RuntimeException e) {
+            status="Не удалось запустить службу HFP";
+            Log.w("Purragan","HFP service "+e.getClass().getSimpleName());
+        }
+    }
+    static String label(Context c) {
+        return boost(c) || owned!=0?status:"При открытии голосового канала ГУ сбрасывает усиление до +24 дБ.";
+    }
+    private final BroadcastReceiver receiver=new BroadcastReceiver() {
+        public void onReceive(Context c,Intent intent) {
+            if(!enabled(c))return;
+            int state=intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1);
+            if(BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) {
+                if(intent.getIntExtra(BluetoothAdapter.EXTRA_STATE,-1)!=BluetoothAdapter.STATE_OFF)return;
+                state=0;
+            }
+            if((state==0 || state==2) && last!=state) {
+                last=state;
+                schedule(state==2,false,0);
+            }
+        }
+    };
+    public IBinder onBind(Intent intent){return null;}
+    @Override public void onCreate() {
+        super.onCreate();
+        android.content.SharedPreferences prefs=getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE);
+        int session=boot(this);
+        owned=session>=0 && session==prefs.getInt(BOOT,-1)?prefs.getInt(MASK,0)&3:0;
+        thread.start();
+        worker=new Handler(thread.getLooper());
+        String id="hfp_gain";
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(id,"Микрофон Bluetooth",NotificationManager.IMPORTANCE_LOW));
+        startForeground(62,new Notification.Builder(this,id).setSmallIcon(getApplicationInfo().icon)
+                .setContentTitle("Purragan").setContentText("Обработка микрофона Bluetooth").build());
+        IntentFilter filter=new IntentFilter(AUDIO);
+        filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+        registerReceiver(receiver,filter,android.Manifest.permission.BLUETOOTH,null);
+        registered=true;
+    }
+    @Override public int onStartCommand(Intent intent,int flags,int id) {
+        boolean on=enabled(this);
+        if(on && running && boosting==boost(this))return START_STICKY;
+        if(on && !running && last==-1 && HfpDsp.choice(this)!=0)probeVoiceChannel();
+        boosting=boost(this);
+        running=on;
+        schedule(on && last!=0,!on,id);
+        return on?START_STICKY:START_NOT_STICKY;
+    }
+    // A sticky restart can happen halfway through a call, with no new SCO edge.
+    private void probeVoiceChannel() {
+        BluetoothAdapter adapter=BluetoothAdapter.getDefaultAdapter();
+        if(adapter==null || !adapter.isEnabled())return;
+        try {
+            adapter.getProfileProxy(getApplicationContext(),new BluetoothProfile.ServiceListener(){
+                public void onServiceDisconnected(int profile){}
+                public void onServiceConnected(int profile,BluetoothProfile proxy){
+                    try {
+                        java.util.List<android.bluetooth.BluetoothDevice> devices=proxy.getConnectedDevices();
+                        if(!running || last!=-1 || devices.size()!=1)return;
+                        int state=(Integer)proxy.getClass().getMethod("getAudioState",android.bluetooth.BluetoothDevice.class)
+                                .invoke(proxy,devices.get(0));
+                        if(state==2 && last==-1){last=2;schedule(true,false,0);}
+                    } catch(ReflectiveOperationException|RuntimeException unavailable){
+                        Log.w("Purragan","HFP state unavailable");
+                    } finally {adapter.closeProfileProxy(profile,proxy);}
+                }
+            },16);
+        } catch(RuntimeException unavailable){Log.w("Purragan","HFP profile unavailable");}
+    }
+    private void schedule(boolean opening,boolean disabling,int id) {
+        int token=++generation;
+        if(opening)status="Проверяем голосовой канал…";
+        worker.postDelayed(()->{
+            if(token!=generation)return;
+            boolean gain=opening && boost(this);
+            boolean voice=opening && last==2;
+            HfpDsp.update(this,voice,()->token==generation);
+            if(!voice && token==generation && HfpDsp.pending(this)) {
+                android.os.SystemClock.sleep(350);
+                if(token==generation)HfpDsp.update(this,false,()->token==generation);
+            }
+            if(token!=generation)return;
+            if(gain || owned!=0)adjust(token,gain,disabling || !boost(this));
+            else status="Ожидаем голосовой канал Bluetooth";
+            if(disabling && token==generation)stopSelf(id);
+        },opening?600:disabling?0:350);
+    }
+    private void adjust(int token,boolean opening,boolean disabling) {
+        for(int attempt=0;attempt<3 && token==generation;attempt++) {
+            String result;
+            synchronized(AdbProbe.class) {
+                result=AdbProbe.hfpGain(opening,owned,disabling,new ShellPassword(this)::read,
+                    ()->token==generation && (disabling || enabled(this)));
+                if(result.matches("NYAN_MIC gain (ok|idle|busy|fail|other|mute) [0-3]"))
+                    remember(this,result.charAt(result.length()-1)-'0');
+                else result=null;
+            }
+            if(result==null) {
+                if(!opening && attempt<2 && token==generation) {
+                    android.os.SystemClock.sleep(600*(attempt+1));
+                    continue;
+                }
+                if(token==generation)status=opening?"Нет подтверждения усиления. Проверьте локальный ADB.":"Возврат усиления не подтверждён. Проверьте ADB.";
+                Log.w("Purragan","HFP gain not confirmed");
+                return;
+            }
+            String[] fields=result.split(" ");
+            String code=fields[2];
+            Log.i("Purragan","HFP gain "+(opening?"open ":"close ")+code+" mask="+owned);
+            if(token!=generation)return;
+            if(attempt<2 && (("idle".equals(code) && last==2) || "busy".equals(code) || (!opening && owned!=0))) {
+                android.os.SystemClock.sleep(opening?350:900*(attempt+1));
+                continue;
+            }
+            if("ok".equals(code))status=opening?"ГУ подтвердило +30 дБ на обоих каналах":"Голосовой канал закрыт. Настройки восстановлены.";
+            else if("idle".equals(code))status=last==2?"ГУ не открыло оба голосовых канала":"Ожидаем голосовой канал Bluetooth";
+            else if("other".equals(code))status="Сохранён ручной уровень микшера";
+            else status=opening?"ГУ не подтвердило +30 дБ":"Возврат усиления не подтверждён";
+            return;
+        }
+    }
+    @Override public void onDestroy() {
+        generation++;
+        running=false;
+        if(registered)unregisterReceiver(receiver);
+        worker.post(()->HfpDsp.update(this,false,()->true));
+        thread.quitSafely();
+        super.onDestroy();
+    }
+}

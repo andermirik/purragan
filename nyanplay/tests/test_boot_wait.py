@@ -1,0 +1,89 @@
+"""Exercise the production startup wait while ADB preparation exceeds the UI's former 50 s limit."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
+
+root=Path(__file__).resolve().parents[1]
+tools=Path('/opt/homebrew/opt/openjdk/bin')
+source=(root/'MainActivity.java').read_text()
+a=source.index('    private final Runnable waitForAp=')
+b=source.index('    static boolean hotspot()',a)
+wait=source[a:b]
+wake_source=(root/'LocalWifiService.java').read_text()
+a=wake_source.index('    private final BroadcastReceiver wakeReceiver=')
+b=wake_source.index('    private final SharedPreferences.OnSharedPreferenceChangeListener',a)
+wake=wake_source[a:b]
+fixture='''package dev.univ.nyanplay;
+class MainActivity extends Context {
+ boolean active=true,leaving,localRequested=true,failed;
+ int checks,failures,connections,begins;
+ void begin(){begins++;}
+ static boolean ap;
+ boolean isFinishing(){return false;} boolean isDestroyed(){return false;}
+ final Home home=new Home(); final Timer timer=new Timer();
+ final Input input=new Input(); Input getIntent(){return input;}
+ void networkFailure(){failures++;} void connect(boolean system){assert system;connections++;}
+ void showOptions(String message){throw new AssertionError(message);}
+ void tick(){waitForAp.run();}
+ static boolean hotspot(){return ap;}
+ static class Home {void status(String s){}}
+ static class Timer {int posts;void postDelayed(Runnable r,int ms){assert ms==500;posts++;}}
+ static class Input {Input putExtra(String key,boolean val){assert key.equals("startup_failed")&&val;return this;}}
+'''+wait+'''}
+class NetworkUi {static final int ERROR=4;}
+class LocalWifiService extends Context {
+ static final String SHUTDOWN_HU="android.intent.action.ACTION_SHUTDOWN_HU";
+ boolean awake=false;
+ void deliver(String action){wakeReceiver.onReceive(this,new Intent(action));}
+'''+wake+'''
+ static boolean busy=true;
+ static int state;
+ static boolean isBusy(){return busy;}
+ static int phase(MainActivity c){return state;}
+ static String last(MainActivity c){return "waiting for ADB";}
+}
+class InternetSession {static boolean held;static boolean active(Context c){return held;}}
+class Context {}
+class Intent {String action;Intent(String a){action=a;}String getAction(){return action;}}
+abstract class BroadcastReceiver {public abstract void onReceive(Context c,Intent i);}
+class PlaySettings {static boolean enabled=true;static boolean boot(Context c){return enabled;}}
+class BootReceiver {
+ static final String ACTION_BOOT_HU="android.intent.action.ACTION_BOOT_HU";
+ static int launches;
+ void onReceive(Context c,Intent i){assert i.getAction().equals(ACTION_BOOT_HU);launches++;}
+}
+public class WaitTest {
+ public static void main(String[] args) {
+  MainActivity waiting=new MainActivity();
+  for(int i=0;i<150;i++)waiting.tick();
+  assert waiting.failures==0 && waiting.connections==0 && waiting.timer.posts==150;
+  LocalWifiService.busy=false;MainActivity.ap=true;waiting.tick();
+  assert waiting.failures==0 && waiting.connections==1;
+  MainActivity failure=new MainActivity();LocalWifiService.state=NetworkUi.ERROR;
+  failure.tick();assert failure.failures==1 && failure.connections==0;
+  MainActivity hidden=new MainActivity();hidden.active=false;hidden.tick();
+  assert hidden.failures==0 && hidden.connections==0 && hidden.timer.posts==0;
+  InternetSession.held=true;MainActivity held=new MainActivity();held.tick();
+  assert held.begins==1 && held.connections==0 && held.timer.posts==0;InternetSession.held=false;
+  LocalWifiService power=new LocalWifiService();
+  power.deliver(BootReceiver.ACTION_BOOT_HU);assert BootReceiver.launches==1;
+  power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
+  power.deliver(BootReceiver.ACTION_BOOT_HU);assert BootReceiver.launches==2;
+  PlaySettings.enabled=false;
+  power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
+  assert BootReceiver.launches==2;
+  InternetSession.held=true;
+  power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
+  assert BootReceiver.launches==3;
+  InternetSession.held=false;PlaySettings.enabled=true;
+  power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
+  assert BootReceiver.launches==4;
+  System.out.println("OK startup wait: slow preparation, completion, failure, hidden activity and wake deduplication");
+ }
+}
+'''
+with TemporaryDirectory() as d:
+    path=Path(d)/'WaitTest.java'
+    path.write_text(fixture)
+    subprocess.run([tools/'javac','-d',d,path],check=True)
+    subprocess.run([tools/'java','-ea','-cp',d,'dev.univ.nyanplay.WaitTest'],check=True)

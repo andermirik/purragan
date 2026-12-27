@@ -1,0 +1,7 @@
+libdir=${pcfiledir}/..
+
+Name: glib-2.0
+Description: glib-2.0, linked into libgstreamer_android.so
+Version: 2.82.4
+Libs: -L${libdir} -lgstreamer_android
+Cflags:

@@ -1,0 +1,982 @@
+package dev.univ.nyanplay;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.*;
+import android.widget.*;
+import dev.univ.nyanui.NyanDialog;
+import dev.univ.nyanui.NyanHome;
+import static dev.univ.nyanui.NyanHome.*;
+
+public final class PlaySettings extends Activity {
+    static final String PREFERENCES="nyanplay";
+    static final String WIFI_AUDIO="carplay", BLUETOOTH_AUDIO="bluetooth", HYBRID="hybrid";
+    private static final int PANEL=0xff162534, INK=0xff06252a, ACTIVE=0xff194442, GOLD=0xffffc476;
+    private static final String[] TABS={"Подключение","Звук и запуск","Экран CarPlay","Диагностика","Микрофон","Обновления"};
+    private static final String[] ICONS={"wifi","audio","display","pulse","mic","update"};
+    private final TextView[] tabs=new TextView[TABS.length];
+    private NyanHome screen;
+    private int fullscreenFlags;
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(focused && fullscreenFlags!=0)getWindow().getDecorView().setSystemUiVisibility(fullscreenFlags);
+    }
+    private LinearLayout list,phoneOptions,modeControls;
+    private TextView internetConnect,internetReturn,internetHint;
+    private boolean installingInternet;
+    private final LinearLayout[] pages=new LinearLayout[TABS.length];
+    private LinearLayout failureBanner;
+    private FrameLayout content;
+    private TextView applyButton,connectionTitle,connectionDetail,networkWarning,wifiStatus,displaySave,displayHint,autoplayStatus;
+    private SharedPreferences prefs;
+    private int page,pendingMode,dock,fps;
+    private boolean settingsActive,hadPassword,saving,ap,observed;
+    private HandlerThread worker;
+    private Handler background;
+    private int generation;
+    private boolean checkNeeded,backAfterSave;
+
+    private static boolean flag(Context c,String key,boolean fallback) {
+        return c.getSharedPreferences(PREFERENCES,MODE_PRIVATE).getBoolean(key,fallback);
+    }
+    static String audioRoute(Context c) { return flag(c,"wifi_audio",false)?WIFI_AUDIO:flag(c,"carplay_voice",true)?HYBRID:BLUETOOTH_AUDIO; }
+    static boolean phoneHotspotTest(Context c) { return flag(c,"iphone_hotspot_test",false); }
+    static boolean boot(Context c) { return flag(c,"boot",true); }
+    static boolean localWifi(Context c) { return flag(c,"local_wifi",true); }
+    static boolean join(Context c) { return flag(c,"auto_wifi",true); }
+    private int selectedMode() {return phoneHotspotTest(this)?2:localWifi(this)?1:0;}
+
+    static Intent receiverOptions(Context c,Intent intent) {
+        SharedPreferences p=c.getSharedPreferences(PREFERENCES,MODE_PRIVATE);
+        return intent.putExtra("audio_route",audioRoute(c)).putExtra("auto_wifi",join(c))
+                .putExtra("bt_on_open",p.getBoolean("bt_on_open",false))
+                .putExtra("dock",p.getInt("dock",0)).putExtra("fps",p.getInt("fps",0));
+    }
+
+    private int px(int n) {return screen.px(n);}
+    private LinearLayout box(boolean column) {
+        LinearLayout v=new LinearLayout(this);
+        v.setOrientation(column?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+        v.setGravity(Gravity.CENTER_VERTICAL);
+        return v;
+    }
+    private GradientDrawable tile(int color,int radius) {
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(px(radius));
+        return bg;
+    }
+    private void add(LinearLayout parent,View child,int height,int gap) {
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?-2:px(height));
+        lp.topMargin=px(gap);
+        parent.addView(child,lp);
+    }
+    private TextView text(String value,int size,int color) {
+        TextView v=screen.label(value,size,color);
+        v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        return v;
+    }
+    private void icon(TextView v,String name,int color) {
+        int id=getResources().getIdentifier("nav_"+name,"drawable",getPackageName());
+        android.graphics.drawable.Drawable d=getDrawable(id).mutate();
+        d.setTint(color);
+        d.setBounds(0,0,px(30),px(30));
+        v.setCompoundDrawables(d,null,null,null);
+        v.setCompoundDrawablePadding(px(19));
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs=getSharedPreferences(PREFERENCES,MODE_PRIVATE);
+        pendingMode=selectedMode();
+        if(getIntent().getBooleanExtra("updates",false))page=5;
+        dock=prefs.getInt("dock",0);
+        fps=prefs.getInt("fps",0);
+        if(state!=null) {
+            pendingMode=state.getInt("mode",pendingMode);
+            dock=state.getInt("dock",dock);
+            fps=state.getInt("fps",fps);
+            page=state.getInt("page");
+        }
+        worker=new HandlerThread("nyan-network-state");
+        worker.start();
+        background=new Handler(worker.getLooper());
+        screen=new NyanHome(this,true);
+        fullscreenFlags=getWindow().getDecorView().getSystemUiVisibility();
+        LinearLayout root=box(false);
+        screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout rail=box(true);
+        rail.setBackgroundColor(0x70081521);
+        rail.setPadding(px(24),px(24),px(24),px(24));
+        root.addView(rail,new LinearLayout.LayoutParams(px(368),-1));
+        LinearLayout brand=box(false);
+        brand.setPadding(px(16),0,0,0);
+        ImageView logo=new ImageView(this);
+        logo.setImageResource(getApplicationInfo().icon);
+        brand.addView(logo,px(62),px(62));
+        TextView title=text("Purragan",32,WHITE);
+        title.setPadding(px(16),0,0,0);
+        brand.addView(title);
+        add(rail,brand,76,0);
+        for(int i:new int[]{0,1,MIC,2,5,3}) {
+            final int index=i;
+            TextView tab=tabs[i]=text(TABS[i],24,WHITE);
+            tab.setPadding(px(20),0,0,0);
+            tab.setFocusable(true);
+            tab.setOnClickListener(v->{if(page!=index){if(page==MIC)leaveMic();page=index;render();if(index==MIC && !bluetoothPanel)showMicPanel(true);}});
+            add(rail,tab,68,i==0?22:6);
+        }
+        rail.addView(new Space(this),new LinearLayout.LayoutParams(-1,0,1));
+        TextView back=text("Назад",24,WHITE);
+        back.setPadding(px(20),0,0,0);
+        icon(back,"back",WHITE);
+        back.setOnClickListener(v->onBackPressed());
+        back.setFocusable(true);
+        back.setBackground(tile(0x15ffffff,20));
+        add(rail,back,72,8);
+        content=new FrameLayout(this);
+        root.addView(content,new LinearLayout.LayoutParams(0,-1,1));
+        setContentView(screen);
+        render();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("mode",pendingMode);
+        state.putInt("dock",dock);
+        state.putInt("fps",fps);
+        state.putInt("page",page);
+    }
+
+    private void render() {
+        for(int i=0;i<tabs.length;i++) {
+            if(tabs[i].getCompoundDrawables()[0]!=null && tabs[i].isSelected()==(i==page)) continue;
+            int color=i==page?MINT:DIM;
+            tabs[i].setTextColor(color);
+            tabs[i].setSelected(i==page);
+            tabs[i].setBackground(i==page?tile(ACTIVE,20):null);
+            icon(tabs[i],ICONS[i],color);
+        }
+        for(int i=0;i<pages.length;i++) {
+            if(pages[i]!=null) ((View)pages[i].getParent()).setVisibility(i==page?View.VISIBLE:View.GONE);
+        }
+        list=pages[page];
+        if(list!=null) {
+            if(page==5)refreshUpdates();
+            if(page==MIC)enterMic();
+            if(page==0) { startCheck(); updateNetworkUi(); }
+            return;
+        }
+        list=pages[page]=box(true);
+        list.setGravity(Gravity.TOP);
+        list.setPadding(px(52),px(32),px(52),px(28));
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(list);
+        content.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        add(list,text(TABS[page],38,WHITE),56,0);
+        switch(page) {
+            case 0: network(); break;
+            case 1: sound(); break;
+            case 2: display(); break;
+            case 3: diagnostics(); break;
+            case MIC: microphone(); break;
+            case 5: updates(); break;
+        }
+    }
+
+    private TextView note(String value) {
+        TextView v=text(value,21,DIM);
+        add(list,v,-1,12);
+        return v;
+    }
+    private TextView row(String name,String value,Runnable tap) {
+        LinearLayout row=box(false);
+        row.setBackground(tile(PANEL,18));
+        row.setPadding(px(24),0,px(24),0);
+        row.addView(text(name,24,WHITE),new LinearLayout.LayoutParams(0,-1,1));
+        TextView tail=text(value,23,MINT);
+        row.addView(tail);
+        row.setFocusable(true);
+        row.setOnClickListener(v->tap.run());
+        add(list,row,74,12);
+        return tail;
+    }
+    private void toggle(String title,String key,boolean fallback) {
+        boolean current=prefs.getBoolean(key,fallback);
+        LinearLayout row=box(false);
+        row.setPadding(px(24),0,px(24),0);
+        row.setBackground(tile(PANEL,18));
+        row.addView(text(title,24,WHITE),new LinearLayout.LayoutParams(0,-1,1));
+        Switch control=new Switch(this);
+        control.setChecked(current);
+        control.setFocusable(false);
+        control.setClickable(false);
+        control.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        control.setSwitchMinWidth(px(65));
+        row.addView(control);
+        row.setFocusable(true);
+        row.setContentDescription(title+(current?", включено":", выключено"));
+        row.setOnClickListener(v->{
+            control.toggle();
+            prefs.edit().putBoolean(key,control.isChecked()).apply();
+            if("boot".equals(key)) LocalWifiService.watch(this);
+            if(SuperRaceService.KEY.equals(key) || "super_race_sound".equals(key) || "bt_on_open".equals(key)) SuperRaceService.sync(this);
+            if(HfpGainService.KEY.equals(key)) {
+                HfpGainService.sync(this);
+                gainNote.setText(HfpGainService.label(this));
+            }
+            row.setContentDescription(title+(control.isChecked()?", включено":", выключено"));
+        });
+        add(list,row,80,10);
+    }
+
+    private interface Choice {void pick(int index);}
+    private void segments(String[] options,int selected,Choice change) {
+        LinearLayout track=box(false);
+        track.setBackground(tile(PANEL,21));
+        track.setPadding(px(6),px(6),px(6),px(6));
+        TextView[] items=new TextView[options.length];
+        Choice choose=index->{
+            if(items[index].isSelected())return;
+            highlight(items,index);
+            change.pick(index);
+        };
+        for(int i=0;i<items.length;i++) {
+            final int index=i;
+            TextView item=items[i]=screen.label(options[i],24,WHITE);
+            item.setFocusable(true);
+            item.setOnClickListener(v->choose.pick(index));
+            item.setOnTouchListener((v,e)->{
+                if(e.getActionMasked()==MotionEvent.ACTION_MOVE) {
+                    int x=(int)e.getX()+v.getLeft()-track.getPaddingLeft();
+                    choose.pick(Math.max(0,Math.min(items.length-1,x/Math.max(1,v.getWidth()))));
+                }
+                return false;
+            });
+            track.addView(item,new LinearLayout.LayoutParams(0,-1,1));
+        }
+        highlight(items,selected);
+        add(list,track,86,14);
+    }
+    private void highlight(TextView[] items,int selected) {
+        for(int i=0;i<items.length;i++) {
+            items[i].setSelected(i==selected);
+            items[i].setTextColor(i==selected?INK:WHITE);
+            items[i].setBackground(i==selected?tile(MINT,16):null);
+        }
+    }
+
+    private void startCheck() {
+        if(!settingsActive || !checkNeeded)return;
+        checkNeeded=false;
+        background.post(()->LocalWifiService.check(getApplicationContext()));
+    }
+
+    private void network() {
+        startCheck();
+        String failure=getIntent().getStringExtra("connection_failure");
+        if(failure!=null) {
+            failureBanner=box(true);
+            failureBanner.setBackground(tile(0xff382d23,18));
+            failureBanner.setPadding(px(22),px(12),px(22),px(12));
+            String reason="receiver".equals(failure)?"Приёмник недоступен. Проверьте установку приёмника в Purragan.":
+                    "permission".equals(failure)?"Для запуска точки разрешите изменение системных настроек.":
+                    "bluetooth".equals(failure)?"Bluetooth недоступен. Проверьте разрешения приёмника.":
+                    "video".equals(failure)?"CarPlay отключился до появления изображения. Повторите подключение.":
+                    "phone".equals(failure)?"Не удалось подключиться к точке iPhone. Проверьте сеть и пароль.":
+                    "Не удалось запустить точку ГУ.";
+            add(failureBanner,text(reason,21,GOLD),-1,0);
+            if("permission".equals(failure)) {
+                TextView allow=screen.button("Дать разрешение",false,()->open(new Intent(
+                        android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))));
+                add(failureBanner,allow,64,10);
+            }
+            if("network".equals(failure)) {
+                TextView retry=screen.button("Варианты запуска",false,()->open(new Intent(this,MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("show_options",true)));
+                add(failureBanner,retry,64,10);
+            }
+            add(list,failureBanner,-1,12);
+        }
+        LinearLayout status=box(false);
+        status.setBackground(tile(0xff102d35,22));
+        status.setPadding(px(26),px(18),px(26),px(18));
+        TextView signal=text("",22,MINT);
+        icon(signal,"wifi",MINT);
+        status.addView(signal);
+        LinearLayout body=box(true);
+        connectionTitle=text("",27,WHITE);
+        connectionDetail=text("",21,DIM);
+        add(body,connectionTitle,-1,0);
+        add(body,connectionDetail,-1,4);
+        status.addView(body,new LinearLayout.LayoutParams(0,-2,1));
+        add(list,status,-1,18);
+        add(list,text("Источник Wi-Fi",24,WHITE),36,26);
+        LinearLayout connectionList=list;
+        modeControls=box(true);
+        list=modeControls;
+        segments(new String[]{"ГУ  ·  2,4 ГГц","ГУ  ·  5 ГГц","Точка iPhone"},pendingMode,i->{
+            pendingMode=i;
+            updateNetworkUi();
+        });
+        phoneOptions=box(true);
+        LinearLayout parent=list;
+        list=phoneOptions;
+        row("Сеть iPhone и пароль","Выбрать  ›",()->open(new Intent().setClassName(
+                "dev.fio.livi","dev.fio.livi.PhoneJoin").putExtra("edit_profile",true)));
+        toggle("Подключаться автоматически","auto_wifi",true);
+        list=parent;
+        add(list,phoneOptions,-1,0);
+        networkWarning=note("");
+        applyButton=screen.button("Применить",true,this::applyMode);
+        add(list,applyButton,76,18);
+        list=connectionList;
+        add(list,modeControls,-1,0);
+        updateNetworkUi();
+    }
+
+    private void updates() {
+        try { note("Установлен Purragan "+getPackageManager().getPackageInfo(getPackageName(),0).versionName); }
+        catch(android.content.pm.PackageManager.NameNotFoundException impossible){throw new IllegalStateException(impossible);}
+        add(list,text("Интернет через iPhone",26,WHITE),44,24);
+        internetHint=note("Подключите ГУ к режиму модема iPhone. CarPlay временно отключится, настройки его подключения сохранятся.");
+        internetConnect=screen.button("Подключить интернет",true,this::connectInternet);
+        add(list,internetConnect,76,16);
+        internetReturn=screen.button("Вернуться в CarPlay",false,()->InternetSession.request(this,false,true));
+        add(list,screen.button("Релизы GitHub",false,()->open(new Intent(this,UpdateActivity.class))),76,14);
+        add(list,internetReturn,72,10);
+        refreshUpdates();
+    }
+
+    private void refreshUpdates(){
+        boolean held=InternetSession.active(this),busy=saving || LocalWifiService.isBusy();
+        internetReturn.setVisibility(held?View.VISIBLE:View.GONE);
+        internetReturn.setEnabled(!busy && !installingInternet);
+        internetConnect.setEnabled(!busy && !installingInternet);
+        internetConnect.setAlpha(internetConnect.isEnabled()?1f:.6f);
+        putText(internetConnect,installingInternet?"Подготавливаем…":LocalWifiService.internetSwitching()?"Переключаем Wi-Fi…":held?"Подключение и проверка":"Подключить интернет");
+        putText(internetHint,held && InternetSession.ready(this)?"CarPlay приостановлен. Откройте релизы или смените сеть.":held?InternetSession.status(this):"Подключите ГУ к режиму модема iPhone. CarPlay временно отключится, настройки его подключения сохранятся.");
+
+    }
+
+    private void connectInternet() {
+        if(installingInternet || LocalWifiService.isBusy() || saving)return;
+        installingInternet=true;
+        refreshUpdates();
+        ReceiverInstaller.ensure(this,error->{
+            installingInternet=false;
+            if(!settingsActive || isFinishing() || isDestroyed())return;
+            if(error!=null)Toast.makeText(this,error,Toast.LENGTH_LONG).show();
+            else if(InternetSession.ready(this) && !MainActivity.hotspot())InternetSession.open(this);
+            else InternetSession.request(this,true,true);
+            if(settingsActive && page==5)refreshUpdates();
+        });
+    }
+
+    private void applyMode() {
+        if(saving || LocalWifiService.isBusy() || InternetSession.active(this) || !observed)return;
+        if(failureBanner!=null)failureBanner.setVisibility(View.GONE);
+        int target=pendingMode;
+        if(target==selectedMode() && target==2) {
+            open(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            return;
+        }
+        saving=true;
+        updateNetworkUi();
+        background.post(()->{
+            boolean saved=target==selectedMode() || prefs.edit().putBoolean("iphone_hotspot_test",target==2)
+                    .putBoolean("local_wifi",target==1).commit();
+            runOnUiThread(()->{
+                saving=false;
+                if(!saved) Toast.makeText(this,"Не удалось сохранить режим",Toast.LENGTH_LONG).show();
+                else if(target!=2) LocalWifiService.prepare(getApplicationContext(),target);
+                else if(settingsActive) open(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                if(settingsActive && page==0) updateNetworkUi();
+                if(backAfterSave) {
+                    backAfterSave=false;
+                    if(saved && settingsActive && target!=2)onBackPressed();
+                }
+            });
+        });
+    }
+
+    private static void putText(TextView view,String value) {
+        if(!value.contentEquals(view.getText()))view.setText(value);
+    }
+
+    private static void setControlsEnabled(View view,boolean enabled) {
+        view.setEnabled(enabled);
+        if(view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)setControlsEnabled(group.getChildAt(i),enabled);
+        }
+    }
+
+    private void updateNetworkUi() {
+        boolean held=InternetSession.active(this);
+        boolean busy=saving || LocalWifiService.isBusy();
+        modeControls.setAlpha(held?.45f:1f);
+        setControlsEnabled(modeControls,!held);
+        if(held) {
+            putText(connectionTitle,"CarPlay приостановлен");
+            connectionTitle.setTextColor(WHITE);
+            putText(connectionDetail,"Интернет через точку iPhone · обычный режим сохранён");
+            putText(applyButton,"Сначала вернитесь в CarPlay");
+            applyButton.setEnabled(false);
+            phoneOptions.setVisibility(View.GONE);
+            putText(networkWarning,"Вернуться в CarPlay можно в разделе «Обновления».");
+            return;
+        }
+        int saved=selectedMode();
+        NetworkUi state=NetworkUi.view(pendingMode,saved,LocalWifiService.checkedBand(this),
+                LocalWifiService.phase(this),busy,ap,LocalWifiService.last(this));
+        phoneOptions.setVisibility(pendingMode==2?View.VISIBLE:View.GONE);
+        boolean waiting=!observed && !busy;
+        boolean enabled=!waiting && state.enabled;
+        putText(applyButton,waiting?"Проверяем…":state.button);
+        if(applyButton.isEnabled()!=enabled) {
+            applyButton.setEnabled(enabled);
+            applyButton.setAlpha(enabled?1f:.6f);
+        }
+        putText(connectionTitle,waiting?"Проверяем сеть…":state.title);
+        int color=waiting || busy?WHITE:state.good?MINT:state.enabled && pendingMode!=saved?GOLD:WHITE;
+        if(connectionTitle.getCurrentTextColor()!=color) connectionTitle.setTextColor(color);
+        putText(connectionDetail,waiting?"Сохранено · "+NetworkUi.name(saved):state.detail);
+        boolean warn=enabled && ap && (pendingMode!=saved || saved!=2);
+        String hint=warn?"При переключении устройства временно потеряют связь.":
+                pendingMode==2?"ГУ подключится к сети iPhone.":
+                pendingMode==1?"Для 5 ГГц используется регион RU. Точка iPhone не нужна.":
+                "Для устройств с поддержкой 2,4 ГГц. Точка iPhone не нужна.";
+        putText(networkWarning,hint);
+    }
+
+    private void sound() {
+        add(list,text("Звук с iPhone",26,WHITE),40,26);
+        String route=audioRoute(this);
+        int selected=HYBRID.equals(route)?1:WIFI_AUDIO.equals(route)?2:0;
+        String[] hints={"Музыка и голос по Bluetooth.",
+                "Музыка по Bluetooth. Микрофон CarPlay, если его выберет iPhone.",
+                "Музыка и голос через CarPlay по Wi-Fi."};
+        TextView hint=text(hints[selected],21,DIM);
+        segments(new String[]{"Bluetooth","Bluetooth + микрофон CarPlay","CarPlay по Wi-Fi"},selected,i->{
+            prefs.edit().putBoolean("wifi_audio",i==2).putBoolean("carplay_voice",i==1).apply();
+            hint.setText(hints[i]+" Применится при возврате в CarPlay.");
+        });
+        add(list,hint,-1,12);
+        toggle("Запускать музыку iPhone при старте","bt_on_open",false);
+        toggle("Свой экран Super Race",SuperRaceService.KEY,true);
+        toggle("Звук Super Race","super_race_sound",true);
+        final TextView raceStatus=note(SuperRaceService.label());
+        Runnable refreshRace=new Runnable() {
+            public void run() {
+                if(!settingsActive || !raceStatus.isAttachedToWindow())return;
+                putText(raceStatus,SuperRaceService.label());
+                raceStatus.postDelayed(this,1000);
+            }
+        };
+        raceStatus.post(refreshRace);
+        add(list,text("При включении ГУ",26,WHITE),40,30);
+        toggle("Открывать CarPlay","boot",true);
+        row("Громкость на руле","Службы Android  ›",()->open(
+                new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+    }
+
+    private static final int MIC=4, MIC_PERMISSION=71;
+    private volatile int micSession;
+    private int micChannel, micChoice, meterId;
+    private int[] currentMic;
+    private final int[] originalMic={-1,-1,-1,-1};
+    private final int[] writtenMic={-1,-1,-1,-1};
+    private boolean micBusy;
+    private TextView micState,micTitle,micApply,micUndo,micLevel,micStart;
+    private LinearLayout micValues;
+    private MicMeter meter;
+    private ProgressBar micBar;
+
+    private HfpMic hfp;
+    private LinearLayout btPanel,mixerPanel;
+    private TextView gainNote,dspNote,hfpTitle;
+    private boolean bluetoothPanel=true;
+
+    private void enterMic() {
+        if(!settingsActive)return;
+        if(!bluetoothPanel){readMic();return;}
+        HfpGainService.sync(this);
+        if(hfp==null)hfp=new HfpMic(this,state->{
+            putText(gainNote,HfpGainService.label(this));
+            putText(dspNote,HfpDsp.label());
+            putText(hfpTitle,state);
+        });
+    }
+    private void showMicPanel(boolean normal) {
+        leaveMic();
+        bluetoothPanel=normal;
+        btPanel.setVisibility(normal?View.VISIBLE:View.GONE);
+        mixerPanel.setVisibility(normal?View.GONE:View.VISIBLE);
+        enterMic();
+    }
+    private void microphone() {
+        LinearLayout outer=list;
+        btPanel=box(true);
+        mixerPanel=box(true);
+        add(outer,btPanel,-1,0);
+        add(outer,mixerPanel,-1,0);
+        mixerPanel.setVisibility(View.GONE);
+        list=btPanel;
+        toggle("Усиление микрофона",HfpGainService.KEY,true);
+        gainNote=note(HfpGainService.label(this));
+        add(list,text("Обработка голоса",24,WHITE),40,24);
+        segments(new String[]{"Штатная","Эхоподавление","Направленная запись"},HfpDsp.choice(this),i->{
+            prefs.edit().putInt(HfpDsp.KEY,i).apply();
+            HfpGainService.sync(this);
+        });
+        dspNote=note(HfpDsp.label());
+        hfpTitle=note("Проверяем Bluetooth…");
+        list=mixerPanel;
+        row("Диагностика микрофона","Закрыть",()->showMicPanel(true));
+        mixerControls();
+        list=outer;
+        enterMic();
+    }
+
+    private void mixerControls() {
+
+        note("Уровень входа Android. Громкость на телефоне может отличаться.");
+        micLevel=row("Уровень на ГУ","Нет замера",this::toggleMeter);
+        micBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        micBar.setMax(72);
+        micBar.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));
+        add(list,micBar,18,4);
+        micStart=screen.button("Измерить  ·  15 с",false,this::toggleMeter);
+        add(list,micStart,68,6);
+        segments(MicControls.LABELS,micChannel,i->{micChannel=i;showMic();});
+        micTitle=note("");
+        micValues=box(true);
+        add(list,micValues,-1,0);
+        micState=note("Читаем параметры ГУ…");
+        LinearLayout actions=box(false);
+        micUndo=screen.button("Вернуть",false,()->changeMic(originalMic[micChannel]));
+        micApply=screen.button("Обновить",true,()->{
+            if(currentMic==null || currentMic[micChannel]==micChoice) readMic();
+            else changeMic(micChoice);
+        });
+        actions.addView(micUndo,new LinearLayout.LayoutParams(0,-1,1));
+        actions.addView(new Space(this),px(16),1);
+        actions.addView(micApply,new LinearLayout.LayoutParams(0,-1,2));
+        add(list,actions,76,15);
+        showMic();
+
+    }
+
+    private void showMic() {
+        micValues.removeAllViews();
+        micTitle.setText(currentMic==null?"Параметры микшера":micChannel<2?
+                "Усиление, дБ   ·   сейчас "+MicControls.GAIN[currentMic[micChannel]]:
+                micChannel==2?"Источник первого канала   ·   сейчас "+MicControls.INPUT[currentMic[2]]:
+                "Маршрут каналов 1 и 2   ·   "+MicControls.PAIR[currentMic[3]]);
+        if(currentMic!=null && !micBusy) {
+            micChoice=currentMic[micChannel];
+            LinearLayout parent=list;
+            list=micValues;
+            segments(MicControls.OPTIONS[micChannel],micChoice,i->{micChoice=i;micButtons();});
+            list=parent;
+        }
+        micButtons();
+    }
+    private void micButtons() {
+        boolean undo=currentMic!=null && writtenMic[micChannel]==currentMic[micChannel]
+                && currentMic[micChannel]!=originalMic[micChannel];
+        micUndo.setEnabled(undo&&!micBusy);
+        micUndo.setAlpha(micUndo.isEnabled()?1f:.45f);
+        micApply.setEnabled(!micBusy);
+        micApply.setText(micBusy?"Подождите…":currentMic==null || currentMic[micChannel]==micChoice?"Обновить":"Применить");
+    }
+    private void readMic(){requestMic(-1,-1,-1);}
+    private void changeMic(int value) {
+        if(currentMic!=null && value!=currentMic[micChannel])requestMic(micChannel,currentMic[micChannel],value);
+    }
+    private void requestMic(int channel,int expected,int value) {
+        if(micBusy || !settingsActive || page!=MIC)return;
+        final int session=micSession;
+        micBusy=true;
+        micState.setText(channel<0?"Читаем параметры ГУ…":"Проверяем изменение на ГУ…");
+        showMic();
+        background.post(()->{
+            if(session!=micSession)return;
+            String result=HfpGainService.manual(this,channel,expected,value,()->session==micSession);
+            runOnUiThread(()->{
+                int[] snapshot=MicControls.parse(result);
+                boolean applied=channel>=0 && snapshot!=null && result.startsWith("NYAN_MIC ok ") && snapshot[channel]==value;
+                if(applied) {
+                    if(writtenMic[channel]!=expected)originalMic[channel]=expected;
+                    writtenMic[channel]=value==originalMic[channel]?-1:value;
+                }
+                if(session!=micSession)return;
+                micBusy=false;
+                currentMic=snapshot;
+                if(currentMic==null) {
+                    micState.setText("Нет подтверждения. Проверьте локальный ADB в диагностике.");
+                } else {
+                    for(int i=0;i<currentMic.length;i++) if(writtenMic[i]!=currentMic[i])writtenMic[i]=-1;
+                    if(channel<0)micState.setText("Текущие параметры ГУ");
+                    else if(applied) {
+                        micState.setText(MicControls.LABELS[channel]+"  ·  "+MicControls.OPTIONS[channel][value]+"  ·  подтверждено ГУ");
+                    } else micState.setText("Изменение не подтверждено. Показаны фактические значения.");
+                }
+                showMic();
+            });
+        });
+    }
+    private void leaveMic() {
+        if(hfp!=null){hfp.close();hfp=null;}
+        micSession++;
+        micBusy=false;
+        currentMic=null;
+        stopMeter();
+    }
+    private void stopMeter() {
+        meterId++;
+        if(meter!=null) {
+            meter.cancel();
+            meter=null;
+            micStart.setText("Измерить  ·  15 с");
+            micLevel.setText("Замер остановлен");
+            micBar.setProgress(0);
+        }
+    }
+    private void toggleMeter() {
+        if(meter!=null){stopMeter();return;}
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);
+            return;
+        }
+        int id=++meterId;
+        micStart.setText("Остановить");
+        micLevel.setText("Слушаем…");
+        meter=new MicMeter((db,clip,end)->runOnUiThread(()->{
+            if(id!=meterId)return;
+            if(end!=null) {
+                stopMeter();
+                micLevel.setText(end);
+            } else {
+                micBar.setProgress(Math.max(0,72+db));
+                micLevel.setText(clip?"Перегрузка":db<=-96?"Тишина":db+" dBFS");
+            }
+        }));
+        new Thread(meter,"nyan-mic-level").start();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants) {
+        super.onRequestPermissionsResult(code,names,grants);
+        if(code!=MIC_PERMISSION || page!=MIC)return;
+        if(grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)
+            screen.post(()->{if(settingsActive && page==MIC && !bluetoothPanel && meter==null)toggleMeter();});
+        else micLevel.setText("Нет доступа к микрофону");
+    }
+
+    private void display() {
+        add(list,text("Панель приложений",25,WHITE),40,24);
+        segments(new String[]{"Авто","Сбоку","Снизу"},dock-1,i->{dock=i+1; displayStatus();});
+        add(list,text("Частота кадров",25,WHITE),40,28);
+        segments(new String[]{"30 кадр/с","60 кадр/с"},fps==0?-1:fps==30?0:1,
+                i->{fps=i==0?30:60;displayStatus();});
+        note("30 кадров снижают нагрузку на ГУ. В режиме 60 кадров прокрутка плавнее.");
+        displayHint=note("");
+        displaySave=screen.button("",true,()->{
+            prefs.edit().putInt("dock",dock).putInt("fps",fps).apply();
+            displayStatus();
+        });
+        add(list,displaySave,76,20);
+        displayStatus();
+    }
+
+    private void displayStatus() {
+        boolean dirty=dock!=prefs.getInt("dock",0) || fps!=prefs.getInt("fps",0);
+        displaySave.setEnabled(dirty);
+        displaySave.setAlpha(dirty?1f:.55f);
+        displaySave.setText(dirty?"Сохранить":dock==0 && fps==0?"Текущие параметры":"Сохранено");
+        displayHint.setText(dirty?"При возврате или запуске CarPlay может переподключиться.":
+                dock==0 || fps==0?"Без выбора сохраняется прежнее значение.":"Настройки передаются при открытии CarPlay.");
+    }
+
+    private void resetDiagnostics() {
+        if(pages[3]!=null) {
+            content.removeView((View)pages[3].getParent());
+            pages[3]=null;
+        }
+        if(page==3)render();
+    }
+
+    private void diagnostics() {
+        row("Микрофон","Проверить  ›",()->{
+            page=MIC;
+            render();
+            showMicPanel(false);
+        });
+        wifiStatus=note("При запуске ГУ · "+LocalWifiService.bootStatus(this));
+        autoplayStatus=note(SuperRaceService.musicLabel());
+        row("Проверить сеть","Обновить  ›",()->{
+            if(phoneHotspotTest(this)) {
+                open(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));
+                return;
+            }
+            page=0;
+            observed=false;
+            checkNeeded=false;
+            render();
+            background.post(()->LocalWifiService.refreshState(getApplicationContext()));
+        });
+        row("Настройки Wi-Fi на ГУ","Android  ›",()->open(new Intent(
+                phoneHotspotTest(this)?android.provider.Settings.ACTION_WIFI_SETTINGS:"com.android.settings.WIFI_TETHER_SETTINGS")
+                .setPackage("com.android.settings")));
+        AdbStartup startup=new AdbStartup(prefs);
+        row("ADB после перезагрузки",startup.label(),()->adbStartup(startup,prefs));
+        row("Права и состояние ADB","Отчёт  ›",this::adbReport);
+        row("Проверка входа ADB","Открыть  ›",this::adbDiagnostic);
+        ShellPassword password=new ShellPassword(this);
+        hadPassword=password.saved();
+        if(hadPassword) row("Пароль ADB shell","Забыть",()->{
+            password.forget();
+            LocalWifiService.invalidate(this,"Для проверки нужен пароль ADB");
+            resetDiagnostics();
+        });
+        TextView version=note("Purragan   ·   1.12.1");
+        version.setGravity(Gravity.CENTER);
+        version.setPadding(0,px(22),0,px(22));
+        version.setOnLongClickListener(v->{
+            NyanDialog dialog=new NyanDialog(this,"Сервисное меню","Открыть исходный интерфейс приёмника вне активного CarPlay?");
+            dialog.action("Отмена",false,dialog::dismiss);
+            dialog.action("Открыть",true,()->{
+                dialog.dismiss();
+                open(receiverOptions(this,new Intent().setClassName("dev.fio.livi","dev.fio.livi.LiviActivity"))
+                    .putExtra("original_ui",true).putExtra("iphone_hotspot_test",phoneHotspotTest(this)));
+            });
+            dialog.show();
+            return true;
+        });
+    }
+
+    private android.app.AlertDialog passwordDialog;
+    private ShellLogin displayed;
+
+    @Override protected void onResume() {
+        super.onResume();
+        dev.univ.nyanui.NyanHome.foreground(this,true);
+        settingsActive=true;
+        if(page==MIC)enterMic();
+        observed=false;
+        checkNeeded=true;
+        resetDiagnostics();
+        if(failureBanner!=null && "permission".equals(getIntent().getStringExtra("connection_failure"))
+                && android.provider.Settings.System.canWrite(this)) failureBanner.setVisibility(View.GONE);
+        if(page==0) {
+            startCheck();
+            updateNetworkUi();
+        }
+        screen.post(refresh);
+    }
+
+    private final Runnable refresh=new Runnable() {
+        public void run() {
+            if(!settingsActive)return;
+            ShellLogin request=LocalWifiService.pending;
+            if(request!=displayed) {
+                if(passwordDialog!=null) passwordDialog.dismiss();
+                displayed=request;
+                if(request!=null) askPassword(request);
+            }
+            if(page==3) {
+                if(hadPassword!=new ShellPassword(PlaySettings.this).saved()) resetDiagnostics();
+                putText(wifiStatus,"При запуске ГУ · "+LocalWifiService.bootStatus(PlaySettings.this));
+                putText(autoplayStatus,SuperRaceService.musicLabel());
+            }
+            if(page==5)refreshUpdates();
+            if(page!=0) {
+                screen.postDelayed(this,500);
+                return;
+            }
+            int token=generation;
+            background.post(()->{
+                boolean up=MainActivity.hotspot();
+                runOnUiThread(()->{
+                    if(token!=generation || !settingsActive)return;
+                    if(page==0) {
+                        ap=up;
+                        observed=true;
+                        LocalWifiService.observe(PlaySettings.this,ap,saving || LocalWifiService.isBusy());
+                        updateNetworkUi();
+                    }
+                    screen.postDelayed(this,LocalWifiService.isBusy()?400:1500);
+                });
+            });
+        }
+    };
+
+    @Override protected void onDestroy() {
+        worker.quitSafely();
+        super.onDestroy();
+    }
+    private void askPassword(ShellLogin request) {
+        EditText field=new EditText(this);
+        field.setSingleLine(true);
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        passwordDialog=new android.app.AlertDialog.Builder(this).setTitle("Пароль ADB shell магнитолы")
+            .setMessage("После подтверждения выбранного диапазона Purragan сохранит пароль на этом ГУ для автозапуска.").setView(field)
+            .setNegativeButton("Отмена",null).setPositiveButton("Войти",null).create();
+        passwordDialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        passwordDialog.setOnDismissListener(d->{field.getText().clear(); request.submit(null);});
+        passwordDialog.show();
+        passwordDialog.getButton(-1).setOnClickListener(v->{
+            android.text.Editable value=field.getText();
+            if(value.length()==0) return;
+            for(int i=0;i<value.length();i++) if(Character.isISOControl(value.charAt(i))) {
+                field.setError("Уберите управляющие символы");
+                return;
+            }
+            java.nio.ByteBuffer encoded=java.nio.charset.StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(value));
+            byte[] line=new byte[encoded.remaining()+1];
+            encoded.get(line,0,line.length-1);
+            encoded.clear();
+            while(encoded.hasRemaining()) encoded.put((byte)0);
+            line[line.length-1]='\n';
+            field.getText().clear();
+            request.submit(line);
+            passwordDialog.dismiss();
+        });
+    }
+
+    @Override protected void onPause() {
+        settingsActive=false;
+        if(page==MIC)leaveMic();
+        generation++;
+        displayed=null;
+        if(screen!=null) screen.removeCallbacks(refresh);
+        if(passwordDialog!=null) passwordDialog.dismiss();
+        dev.univ.nyanui.NyanHome.foreground(this,false);
+        super.onPause();
+    }
+
+    private boolean adbBusy;
+
+    private void adbStartup(AdbStartup startup,SharedPreferences prefs) {
+        if(adbBusy) return;
+        String title="ADB после перезагрузки";
+        String message=startup.problem!=null?startup.problem:startup.managed?
+                "Вернуть прежнюю настройку порта? Текущий сеанс ADB может остаться доступным до перезагрузки.":
+                "После перезагрузки порт "+AdbStartup.DEFAULT_PORT+" может быть доступен другим устройствам сети. "
+                +"Если проверка ключа отключена прошивкой, другие устройства сети могут подключиться без подтверждения. Используйте только в доверенной сети.";
+        NyanDialog dialog=new NyanDialog(this,title,message);
+        dialog.action("Закрыть",false,dialog::dismiss);
+        if(startup.problem!=null) dialog.action("Отчёт",true,()->{dialog.dismiss();adbReport();});
+        else dialog.action(startup.managed?"Восстановить":"Включить",true,()->{
+            dialog.dismiss();
+            adbBusy=true;
+            new Thread(()->{
+                String status=startup.change(prefs);
+                AdbReport.remember(this,prefs,startup.managed,status);
+                runOnUiThread(()->{
+                    adbBusy=false;
+                    if(isDestroyed() || isFinishing()) return;
+                    resetDiagnostics();
+                    NyanDialog done=new NyanDialog(this,title,status);
+                    done.action("Отчёт",false,()->{done.dismiss();adbReport();});
+                    done.action("Закрыть",true,done::dismiss);
+                    done.show();
+                });
+            },"nyan-adb-settings").start();
+        });
+        dialog.show();
+    }
+
+    private void adbReport() {
+        if(adbBusy) return;
+        adbBusy=true;
+        String title="Права и состояние ADB";
+        NyanDialog progress=new NyanDialog(this,title,"Проверяем права, порт и ключ без ввода пароля.");
+        progress.waiting();
+        progress.show();
+        new Thread(()->{
+            String report=AdbReport.collect(this,getSharedPreferences(PREFERENCES,MODE_PRIVATE));
+            runOnUiThread(()->{
+                adbBusy=false;
+                if(isDestroyed() || isFinishing() || !progress.isShowing()) return;
+                progress.dismiss();
+                NyanDialog done=new NyanDialog(this,title,report);
+                done.action("Обновить",true,()->{done.dismiss();adbReport();});
+                done.action("Закрыть",false,done::dismiss);
+                done.show();
+            });
+        },"nyan-adb-report").start();
+    }
+
+    private void adbDiagnostic() {
+        dev.univ.nyanui.NyanDialog dialog=new dev.univ.nyanui.NyanDialog(this,"Локальный ADB",
+                "Сначала подтвердите ключ на ГУ. После перезагрузки выберите проверку ключа. "
+                +"Тест не отправляет команды и не вводит пароль.");
+        dialog.action("Подтвердить ключ",false,()->{dialog.dismiss();probe(true);});
+        dialog.action("Проверить ключ",true,()->{dialog.dismiss();probe(false);});
+        dialog.show();
+    }
+
+    private void probe(boolean enroll) {
+        if(adbBusy) return;
+        adbBusy=true;
+        dev.univ.nyanui.NyanDialog pending=new dev.univ.nyanui.NyanDialog(this,"Локальный ADB",
+            enroll?"Если Android покажет отпечаток ключа Purragan, выберите «Всегда разрешать»."
+                :"Проверяем TCP, сохранённый ключ и приглашение оболочки.");
+        pending.waiting();
+        pending.show();
+        new Thread(()->{
+            String result=AdbProbe.run(enroll);
+            runOnUiThread(()->{
+                adbBusy=false;
+                if(isDestroyed() || isFinishing()) return;
+                pending.dismiss();
+                int boot=android.provider.Settings.Global.getInt(getContentResolver(),"boot_count",-1);
+                String title=boot<0?"Локальный ADB":"Локальный ADB · загрузка "+boot;
+                dev.univ.nyanui.NyanDialog done=new dev.univ.nyanui.NyanDialog(this,title,result);
+                done.action("Закрыть",true,done::dismiss);
+                done.show();
+            });
+        },"nyan-adb-probe").start();
+    }
+
+    @Override public void onBackPressed() {
+        if(saving){backAfterSave=true;return;}
+        if(InternetSession.active(this)){finish();return;}
+        Intent source=getIntent();
+        SharedPreferences saved=getSharedPreferences(PREFERENCES,MODE_PRIVATE);
+        if (source.getBooleanExtra("from_carplay",false)
+                && source.getBooleanExtra("iphone_hotspot_test",false)==phoneHotspotTest(this)) {
+            // Keep the receiver underneath us. A change to boot alone needs no receiver intent.
+            if (!audioRoute(this).equals(source.getStringExtra("audio_route"))
+                    || source.getBooleanExtra("auto_wifi",true)!=join(this)
+                    || source.getBooleanExtra("bt_on_open",false)!=saved.getBoolean("bt_on_open",false)
+                    || source.getIntExtra("dock",0)!=saved.getInt("dock",0)
+                    || source.getIntExtra("fps",0)!=saved.getInt("fps",0)) {
+                open(receiverOptions(this,new Intent().setClassName("dev.fio.livi","dev.fio.livi.LiviActivity"))
+                        .putExtra("iphone_hotspot_test",phoneHotspotTest(this)));
+            }
+        } else if (source.getBooleanExtra("from_home",false)
+                || source.getBooleanExtra("from_carplay",false)) {
+            startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        }
+        finish();
+    }
+
+    private void open(Intent intent) {
+        try { startActivity(intent); }
+        catch (ActivityNotFoundException | SecurityException unavailable) {
+            Toast.makeText(this,"Экран недоступен. Проверьте версию приёмника.",Toast.LENGTH_LONG).show();
+        }
+    }
+}

@@ -1,0 +1,7 @@
+libdir=${pcfiledir}/..
+
+Name: gio-2.0
+Description: gio-2.0, linked into libgstreamer_android.so
+Version: 2.82.4
+Libs: -L${libdir} -lgstreamer_android
+Cflags:

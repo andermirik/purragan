@@ -1,0 +1,7 @@
+libdir=${pcfiledir}/..
+
+Name: gstreamer-app-1.0
+Description: gstreamer-app-1.0, linked into libgstreamer_android.so
+Version: 1.28.10
+Libs: -L${libdir} -lgstreamer_android
+Cflags:

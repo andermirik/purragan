@@ -1,0 +1,11 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient android:type="radial" android:gradientRadius="88%p" android:centerY="0.32"
+                android:startColor="#123E46" android:centerColor="#0A1926" android:endColor="#050911"/>
+        </shape>
+    </item>
+    <item android:gravity="center" android:width="600dp" android:height="600dp">
+        <bitmap android:src="@drawable/purragan_brand" android:gravity="fill" android:filter="true" android:dither="true"/>
+    </item>
+</layer-list>

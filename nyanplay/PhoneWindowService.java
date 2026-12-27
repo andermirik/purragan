@@ -1,0 +1,166 @@
+package dev.univ.nyanplay;
+
+import android.app.Service;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Binder;
+import android.os.IBinder;
+import android.provider.Settings;
+import android.util.Log;
+
+// This process outlives the receiver if its native renderer dies. The binding is
+// the lifetime of the visible projection, not the lifetime of the audio service.
+public final class PhoneWindowService extends Service {
+    private static final java.util.concurrent.ExecutorService priorityWorker=
+            java.util.concurrent.Executors.newSingleThreadExecutor(task->{
+                Thread thread=new Thread(task,"nyan-bt-priority");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final Binder token = new Binder();
+    private static final String BT_SOURCE_STATE="system.ca.btsource.state";
+    private static final String BT_OWNED="bt_priority_owned", BT_PREVIOUS="bt_priority_previous";
+    private boolean projecting,bluetoothSession,legacyProjection;
+    private volatile boolean ownsBtPriority;
+    private volatile String previousBtPriority;
+    private SharedPreferences preferences;
+    private final SharedPreferences.OnSharedPreferenceChangeListener routeListener=(prefs,key)->{
+        if(legacyProjection && ("wifi_audio".equals(key) || "carplay_voice".equals(key))) bluetoothPriority();
+    };
+
+    @Override public void onCreate() {
+        super.onCreate();
+        preferences=getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE);
+        // Wait for the first binding to establish the actual session. Restoring
+        // here and immediately reacquiring onBind can pause an active BT stream.
+        preferences.registerOnSharedPreferenceChangeListener(routeListener);
+    }
+
+    private void forgetBtPriority() {
+        ownsBtPriority=false;
+        previousBtPriority=null;
+        if(!preferences.edit().remove(BT_OWNED).remove(BT_PREVIOUS).commit())
+            Log.w("Purragan","Bluetooth music priority recovery state was not cleared");
+    }
+
+    private void bluetoothPriority() {
+        String route=PlaySettings.audioRoute(this);
+        boolean needed=bluetoothSession || (projecting && legacyProjection &&
+                (PlaySettings.BLUETOOTH_AUDIO.equals(route) || PlaySettings.HYBRID.equals(route)));
+        // A shared queue orders cleanup and acquisition across service instances.
+        // Root access must never block Activity/Binder callbacks on the UI thread.
+        priorityWorker.execute(()->applyBluetoothPriority(needed));
+    }
+
+    private String writePriority(String value,String expected) {
+        try {Settings.System.putString(getContentResolver(),BT_SOURCE_STATE,value);}
+        catch(RuntimeException denied) { /* Exact-key root fallback below. No permission grants. */ }
+        String actual=Settings.System.getString(getContentResolver(),BT_SOURCE_STATE);
+        if(java.util.Objects.equals(actual,value))return "OK";
+        if(!java.util.Objects.equals(actual,expected))return "CONFLICT";
+        // Prefixing distinguishes a missing setting from the literal string null.
+        String before=expected==null?"":"VALUE:"+expected;
+        String after=value==null?"":"VALUE:"+value;
+        String query="read_current() { all=$(/system/bin/settings list system 2>/dev/null) || return 1; "
+                +"printf '%s\\n' \"$all\" | /system/bin/sed -n 's/^system[.]ca[.]btsource[.]state=/VALUE:/p'; }\n";
+        String change=value==null?"/system/bin/settings delete system "+BT_SOURCE_STATE:
+                "/system/bin/settings put system "+BT_SOURCE_STATE+" "+DeviceShell.quote(value);
+        String command=query+"current=$(read_current) || { printf 'NYAN_BT_PRIORITY {\"status\":\"UNCERTAIN\"}\\n'; exit 0; }\n"+
+                "if [ \"$current\" = "+DeviceShell.quote(after)+" ]; then result=OK\n"+
+                "elif [ \"$current\" != "+DeviceShell.quote(before)+" ]; then result=CONFLICT\n"+
+                "else "+change+" >/dev/null 2>&1\n"+
+                "if current=$(read_current) && [ \"$current\" = "+DeviceShell.quote(after)+" ]; then result=OK; else result=UNCERTAIN; fi\nfi\n"+
+                "printf 'NYAN_BT_PRIORITY {\"status\":\"%s\"}\\n' \"$result\"";
+        try {
+            // Data mode does not repeat an already launched mutation via ADB.
+            String result=DeviceShell.readData(this,command,"NYAN_BT_PRIORITY",20,()->true);
+            if("{\"status\":\"CONFLICT\"}".equals(result))return "CONFLICT";
+            if("{\"status\":\"OK\"}".equals(result) &&
+                    java.util.Objects.equals(value,Settings.System.getString(getContentResolver(),BT_SOURCE_STATE)))return "OK";
+        } catch(Exception unavailable) {Log.w("Purragan","Bluetooth priority root write unavailable");}
+        return "UNCERTAIN";
+    }
+
+    private void applyBluetoothPriority(boolean needed) {
+        ownsBtPriority=preferences.getBoolean(BT_OWNED,false);
+        previousBtPriority=preferences.getString(BT_PREVIOUS,null);
+        try {
+            if(needed) {
+                String previous=Settings.System.getString(getContentResolver(),BT_SOURCE_STATE);
+                if(ownsBtPriority) {
+                    if("1".equals(previous))return;
+                    if(!java.util.Objects.equals(previous,previousBtPriority)){forgetBtPriority();return;}
+                } else if("1".equals(previous))return; // Another source already owns this setting.
+                if(!ownsBtPriority && !preferences.edit().putString(BT_PREVIOUS,previous).putBoolean(BT_OWNED,true).commit()) {
+                    Log.w("Purragan","Bluetooth music priority original state was not saved");
+                    return;
+                }
+                if(!ownsBtPriority)previousBtPriority=previous;
+                // Keep the original even if the provider fails after accepting the write.
+                ownsBtPriority=true;
+                String result=writePriority("1",previous);
+                if("CONFLICT".equals(result))forgetBtPriority();
+                if(!"OK".equals(result)) {
+                    Log.w("Purragan","Bluetooth music priority was not confirmed");
+                }
+            } else if(ownsBtPriority) {
+                if(!"1".equals(Settings.System.getString(getContentResolver(),BT_SOURCE_STATE))) {
+                    forgetBtPriority(); // Preserve a later change by the stock source owner.
+                    return;
+                }
+                if("OK".equals(writePriority(previousBtPriority,"1"))) {
+                    forgetBtPriority();
+                } else Log.w("Purragan","Bluetooth music priority restore was not confirmed");
+            }
+        } catch(RuntimeException denied) {
+            Log.w("Purragan","Bluetooth music priority "+denied.getClass().getSimpleName());
+        }
+    }
+
+    private void projection(boolean visible) {
+        if(projecting!=visible) {
+            // UNI-V GlobalDataReceiver shares this flag across phone and pairing windows.
+            // Restrict delivery to the stock window owner. No call control or audio events.
+            sendBroadcast(new Intent("com.njda.aauto.broadcast")
+                    .setPackage("com.incall.apps.commonservice")
+                    .putExtra("notification",visible?"foreground":"background"));
+            projecting=visible;
+        }
+    }
+
+    private void binding(Intent intent,boolean active) {
+        String action=intent==null?null:intent.getAction();
+        if(dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION.equals(action)) {
+            bluetoothSession=active;
+            bluetoothPriority();
+        } else {
+            legacyProjection=action==null;
+            projection(active);
+            // Explicit window bindings never infer the absence of a BT session:
+            // Android may reconnect these two bindings in either order.
+            if(legacyProjection)bluetoothPriority();
+        }
+    }
+
+    @Override public IBinder onBind(Intent intent) {
+        binding(intent,true);
+        return token;
+    }
+
+    @Override public boolean onUnbind(Intent intent) {
+        binding(intent,false);
+        return true;
+    }
+
+    @Override public void onRebind(Intent intent) {
+        binding(intent,true);
+    }
+
+    @Override public void onDestroy() {
+        bluetoothSession=false;
+        projection(false);
+        bluetoothPriority();
+        preferences.unregisterOnSharedPreferenceChangeListener(routeListener);
+        super.onDestroy();
+    }
+}

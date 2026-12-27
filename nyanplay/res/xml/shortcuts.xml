@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="settings" android:enabled="true"
+        android:icon="@drawable/icon" android:shortcutShortLabel="@string/settings">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.univ.nyanplay"
+            android:targetClass="dev.univ.nyanplay.PlaySettings" />
+    </shortcut>
+</shortcuts>
