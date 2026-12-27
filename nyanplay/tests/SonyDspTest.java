@@ -42,6 +42,10 @@ public final class SonyDspTest {
         int changed=car.reads;
         car.run(2);
         assert car.writes.isEmpty() && car.reads==5 && car.backups==0;
+        int[] live=SonyDsp.read(car);
+        assert SonyDsp.describe(live,ProEq.Profile.PURR.eq).contains("совпадает");
+        assert SonyDsp.describe(live,ProEq.Profile.GALLOP.eq).contains("отличается");
+        assert car.writes.isEmpty() && car.reads==10 && car.backups==0;
         car.run(4);
         assert car.writes.equals(Arrays.asList("0=4"));
         int effectReads=car.reads;

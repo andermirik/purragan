@@ -77,6 +77,7 @@ class EqPage {
  void enable(View v,boolean b){v.setEnabled(b);}
 }
 class BluetoothEqService {
+ static String override(){return "";}
  static boolean on,bt=true;
  static ProEq profile,manual;
  static int writes;

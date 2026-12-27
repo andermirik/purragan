@@ -13,8 +13,8 @@ final class SonyDsp {
         return config!=null && config.length>33 && (config[8]&128)!=0 && (config[33]&16)!=0;
     }
 
-    interface Port {
-        int read(int area)throws Exception;
+    interface Reader {int read(int area)throws Exception;}
+    interface Port extends Reader {
         void write(int area,int value)throws Exception;
         void waitForCallback()throws Exception;
         void remember(String state)throws Exception;
@@ -27,7 +27,7 @@ final class SonyDsp {
         if(area==EQ)return value>=1 && value<=SoundEq.CUSTOM;
         return value>=1 && value<=15;
     }
-    private static int[] read(Port port)throws Exception{
+    static int[] read(Reader port)throws Exception{
         int[] values=new int[5];
         for(int i=0;i<values.length;i++){
             values[i]=port.read(i);
@@ -35,6 +35,18 @@ final class SonyDsp {
         }
         return values;
     }
+    static String describe(int[] state,ProEq target){
+        String effect="";
+        for(ProEq.Mode mode:ProEq.Mode.values())if(mode.code==state[EFFECT])effect=mode.label;
+        boolean manual=state[EQ]==SoundEq.CUSTOM;
+        boolean managed=target!=null && target.mode!=null;
+        boolean match=managed && target.mode.code==state[EFFECT] && manual
+                && state[LOW]==NEUTRAL && state[MID]==NEUTRAL && state[HIGH]==NEUTRAL;
+        String bands=manual?"Бас / середина / верх   "+(state[LOW]-NEUTRAL)+" / "+
+                (state[MID]-NEUTRAL)+" / "+(state[HIGH]-NEUTRAL):"Штатный пресет № "+state[EQ];
+        return "Sony DSP  ·  "+effect+(managed?(match?"  ·  совпадает":"  ·  отличается"):"")+"\n"+bands;
+    }
+
     private static int[] decode(String text){
         String[] parts=text.split(",",-1);
         if(parts.length!=7)throw new IllegalArgumentException();

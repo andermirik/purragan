@@ -36,12 +36,18 @@ final class ProEq {
     }
     enum Profile {
         PURR("На каждый день",Mode.STEREO,0,5,2,-3,-1,0,2,1,1,1),
-        GALLOP("Тыгыдык",Mode.SURGE,0,2,1,-2,0,0,1,0,0,0),
+        GALLOP("Драйв",Mode.SURGE,0,2,1,-2,0,0,1,0,0,0),
         CONCERT("Концерт",Mode.SURROUND,0,2,1,-1,0,0,1,1,0,1),
         EVENING("Вечер",Mode.STEREO,0,3,2,0,0,0,0,-1,-2,-2);
         final String label;
         final ProEq eq;
         Profile(String label,Mode mode,int... halfDb){this.label=label;eq=new ProEq(mode,halfDb);}
+    }
+
+    static ProEq race(String choice,ProEq custom){
+        if("CUSTOM".equals(choice))return custom;
+        for(Profile profile:Profile.values())if(profile.name().equals(choice))return profile.eq;
+        return null;
     }
 
     // Only the canonical objects are presets. A hand edited curve can have the same values.

@@ -178,8 +178,6 @@ public final class PlaySettings extends PhoneWindowActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs=getSharedPreferences(PREFERENCES,MODE_PRIVATE);
-        // Settings can be the first entry after installation, without MainActivity.
-        if(BluetoothEqService.enabled(this))BluetoothEqService.sync(this,false);
         pendingMode=selectedMode();
         if(getIntent().getBooleanExtra("updates",false))page=5;
         if(getIntent().getBooleanExtra(INTERNET_ONLY,false))page=INTERNET;
@@ -693,13 +691,15 @@ public final class PlaySettings extends PhoneWindowActivity {
         TextView hint=text(hints[selected],21,DIM);
         LinearLayout routes=optionTrack(new String[]{"Bluetooth","Гибрид","CarPlay по Wi-Fi"},selected,i->{
             prefs.edit().putBoolean("wifi_audio",i==2).putBoolean("carplay_voice",i==1).apply();
-            BluetoothEqService.sync(this,false);
+            BluetoothEqService.sync(this,false,"Смена источника");
             bluetoothEq.refresh();
             hint.setText(hints[i]+" Применится при возврате в CarPlay.");
         },true);
         source.addView(routes,new LinearLayout.LayoutParams(0,-1,1));
         add(list,source,68,14);
         add(list,hint,-1,8);
+        raceMusic();
+        audioCheck();
         section("При запуске");
         toggle("Запускать музыку iPhone при старте","bt_on_open",false);
         toggle("Открывать CarPlay","boot",true);
@@ -988,7 +988,36 @@ public final class PlaySettings extends PhoneWindowActivity {
         if(page==3)render();
     }
 
+    private void raceMusic(){
+        section("Музыка в Super Race");
+        ProEq.Profile[] presets=ProEq.Profile.values();
+        String[] names=new String[presets.length+2],keys=new String[names.length];
+        names[0]="Без смены";
+        keys[0]="";
+        for(int i=0;i<presets.length;i++){
+            names[i+1]=presets[i].label;
+            keys[i+1]=presets[i].name();
+        }
+        int custom=names.length-1,selected=0;
+        names[custom]="Свой";
+        keys[custom]="CUSTOM";
+        String saved=BluetoothEqService.raceChoice(this);
+        for(int i=1;i<keys.length;i++)if(saved.equals(keys[i]))selected=i;
+        LinearLayout track=options(names,selected,i->{
+            BluetoothEqService.chooseRace(this,keys[i]);
+            bluetoothEq.refresh();
+        },false);
+        for(int i=0;i<names.length;i++)
+            ((TextView)track.getChildAt(i)).setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(20));
+        note("Для 10 полос Purragan по Bluetooth. «Свой» использует сохранённую ручную настройку. При выходе вернётся основной профиль.");
+    }
+
+    private void audioCheck(){
+        row("Диагностика звука","Проверить без изменений",()->AudioCheck.show(this));
+    }
+
     private void diagnostics() {
+        audioCheck();
         row("Микрофон","Проверить  ›",()->{
             page=MIC;
             render();

@@ -10,9 +10,9 @@ public final class ProEqTest {
     private static BtSession session(String row){
         return BtSession.parse("{\"bt\":\"142|H "+row+" |142\"}");
     }
-    private static final class Fake implements ProBinding.Engine,ProBinding.Host,ProEq.Writer {
+    private static class Fake implements ProBinding.Engine,ProBinding.Host,ProEq.Writer {
         final List<String> operations=new ArrayList<>();
-        int creates,reads,closed;
+        int creates,reads,closed,checks;
         boolean active,failed;
         BtSession before=session(TRACK),after=session(TRACK+" E:49:1");
         public BtSession read(){return reads++==0?before:after;}
@@ -21,6 +21,7 @@ public final class ProEqTest {
         }
         public void enable(){active=true;}
         public boolean controlled(){return active;}
+        public int matchedBands(ProEq target){checks++;return failed?9:10;}
         public void input(float value){operations.add("in"+value);}
         public void band(int band,float value){
             if(failed)throw new IllegalStateException();
@@ -72,7 +73,24 @@ public final class ProEqTest {
         Fake f=new Fake();
         assert b.attach(f,flat,()->true)==Status.READY && f.reads==2 && f.active;
         assert b.attach(f,flat,()->true)==Status.READY && f.operations.isEmpty() && f.creates==1;
+        assert f.checks==0;
+        assert b.attach(f,flat,()->true,true)==Status.READY && f.checks==1 && f.creates==1;
+        ProBinding wake=new ProBinding();
+        Fake reset=new Fake(){
+            public BtSession read(){return reads++==0 || closed==1 && creates==1?before:after;}
+        };
+        assert wake.attach(reset,flat,()->true)==Status.READY;
+        reset.failed=true;
+        assert wake.attach(reset,flat,()->true,true)==Status.READY;
+        assert reset.closed==1 && reset.creates==2 && reset.checks==1 && reset.reads==5;
         int checkpoint=f.reads;
+        assert b.inspect(f.after,flat).contains("10 из 10");
+        f.failed=true;
+        assert b.inspect(f.after,flat).contains("9 из 10");
+        f.failed=false;
+        assert !b.inspect(f.before,flat).contains("10 из 10");
+        assert !b.inspect(session(TRACK.replace(":49:",":51:")),flat).contains("10 из 10");
+        assert f.reads==checkpoint && f.operations.isEmpty() && f.closed==0 && f.creates==1 && f.active;
         assert b.attach(f,flat,()->f.reads==checkpoint)==Status.IDLE && f.active && f.closed==0;
         assert b.attach(f,flat,()->false)==Status.IDLE && f.active && f.reads==checkpoint+1;
         ProEq boost=new ProEq(0,0,0,0,0,0,0,0,0,5);

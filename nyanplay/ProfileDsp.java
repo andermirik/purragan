@@ -22,6 +22,8 @@ final class ProfileDsp {
     private final Context app;
     private final SharedPreferences prefs;
     private final int effect;
+    private AudioHistory history;
+    private int changes;
     private CarServiceAdapter adapter;
     private boolean started;
     private int retries;
@@ -42,15 +44,23 @@ final class ProfileDsp {
     static void cancel(){
         ProfileDsp pending=current;
         current=null;
-        if(pending!=null)pending.close();
+        if(pending!=null){
+            pending.close();
+            if(pending.history!=null)pending.history.dsp("Проверка DSP прервана");
+        }
         confirmed=false;
         status="";
     }
 
-    static void schedule(Context context,int effect){
+    static void schedule(Context context,int effect){schedule(context,effect,null);}
+    static void schedule(Context context,int effect,AudioHistory history){
         cancel();
         ProfileDsp task=new ProfileDsp(context,effect);
-        if(effect==0 && !hasBackup(context))return;
+        task.history=history;
+        if(effect==0 && !hasBackup(context)){
+            if(history!=null)history.dsp("DSP без управления");
+            return;
+        }
         status=effect==0?"Возвращаем звук ГУ…":"Настраиваем DSP…";
         current=task;
         MAIN.postDelayed(task::connect,effect==0?0:280);
@@ -97,6 +107,8 @@ final class ProfileDsp {
         close();
         confirmed=success;
         status=message;
+        if(history!=null)history.dsp(!success?(message.isEmpty()?"Возврат DSP завершён":message):
+                changes==0?"DSP совпал без записи":"DSP подтверждён  ·  записано параметров "+changes);
         finished++;
     }
 
@@ -128,6 +140,26 @@ final class ProfileDsp {
         }
     }
 
+    static String inspect(Context context,CarServiceAdapter car,long generation,ProEq target)throws Exception{
+        synchronized(SoundEq.class){
+            if(current!=null)return "DSP ещё настраивается";
+            if(Settings.Global.getInt(context.getContentResolver(),"car.vehicle.hard.part",-1)!=0)
+                return "Нет данных внешнего усилителя";
+            if(!SonyDsp.supported(readValue(car,generation,byte[].class,SonyDsp.CONFIG,0)))
+                return "Sony DSP недоступен";
+            int[] values=SonyDsp.read(area->readValue(car,generation,Integer.class,SonyDsp.PROPERTY,area));
+            return current==null?SonyDsp.describe(values,target):"Во время проверки DSP изменился";
+        }
+    }
+
+    private static <T>T readValue(CarServiceAdapter car,long generation,Class<T> type,int property,int area)throws Exception{
+        if(!car.isConnected() || generation!=car.generation())throw new SonyDsp.NotReady();
+        android.car.hardware.CarPropertyValue<T> v=car.read(type,property,area);
+        if(!car.isConnected() || generation!=car.generation() || v==null || v.getPropertyId()!=property
+                || v.getAreaId()!=area || v.getStatus()!=0 || v.getValue()==null)throw new SonyDsp.NotReady();
+        return v.getValue();
+    }
+
     private final class Device implements SonyDsp.Port {
         final CarServiceAdapter car;
         final long generation;
@@ -139,17 +171,16 @@ final class ProfileDsp {
         }
         <T>T value(Class<T> type,int property,int area)throws Exception{
             check();
-            android.car.hardware.CarPropertyValue<T> v=car.read(type,property,area);
+            T result=readValue(car,generation,type,property,area);
             check();
-            if(v==null || v.getPropertyId()!=property || v.getAreaId()!=area ||
-                    v.getStatus()!=0 || v.getValue()==null)throw new SonyDsp.NotReady();
-            return v.getValue();
+            return result;
         }
         public int read(int area)throws Exception{return value(Integer.class,SonyDsp.PROPERTY,area);}
         public void write(int area,int value)throws Exception{
             check();
             sent=true;
             car.set(Integer.class,SonyDsp.PROPERTY,area,value);
+            changes++;
         }
         public void waitForCallback()throws Exception{Thread.sleep(60);}
         public void remember(String state){

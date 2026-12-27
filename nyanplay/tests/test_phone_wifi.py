@@ -47,6 +47,7 @@ public class WifiManager {
 'android/content/Intent': '''public class Intent {
     public static String ACTION_BOOT_COMPLETED="boot",ACTION_MY_PACKAGE_REPLACED="replaced";
     public static int FLAG_ACTIVITY_NEW_TASK=1;
+    public boolean getBooleanExtra(String key,boolean def){return def;}
     public int flags; public String action=ACTION_BOOT_COMPLETED;
     public Intent(Context c,Class<?> k){}
     public Intent putExtra(String name,boolean value){assert name.equals("boot") && value;return this;}
@@ -69,7 +70,7 @@ public class WifiManager {
 'dev/univ/nyanplay/BootTest':'''
 import android.content.*;
 class InternetSession {static boolean held;static boolean active(Context c){return held;}static void request(Context c,boolean enter,boolean open){assert !enter;assert open==PlaySettings.boot;c.services++;}}
-class BluetoothEqService {static void sync(Context c,boolean wake){}}
+class BluetoothEqService {static String BOOT="boot",WAKE="wake";static void sync(Context c,boolean wake,String reason){}}
 class HfpGainService {static boolean refresh;static void sync(Context c,boolean wake){refresh=wake;}}
 class IsgMemory {static int calls;static void sync(Context c){calls++;}}
 class SuperRaceService {static int calls;static void sync(Context c){calls++;}}

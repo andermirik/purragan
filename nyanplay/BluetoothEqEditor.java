@@ -6,7 +6,7 @@ import static dev.univ.nyanui.NyanHome.*;
 final class BluetoothEqEditor extends EqPage {
     private final ProEq.Profile[] presets=ProEq.Profile.values();
     private ProEq draft,saved,manual;
-    private String last,lastDsp;
+    private String last,lastDsp,lastRace;
     private boolean lastBluetooth,lastOn;
 
     BluetoothEqEditor(PlaySettings host,NyanHome screen){
@@ -62,11 +62,14 @@ final class BluetoothEqEditor extends EqPage {
         last=BluetoothEqService.label(host);
         lastBluetooth=BluetoothEqService.bluetooth(host);
         lastDsp=ProfileDsp.label();
+        lastRace=BluetoothEqService.override();
         active.setText(lastOn?last:"Сейчас · штатный эквалайзер");
-        boolean ready=confirmed && (draft.mode==null || ProfileDsp.confirmed());
+        boolean ready=confirmed && ((lastRace.isEmpty() && draft.mode==null) || ProfileDsp.confirmed());
         active.setTextColor(ready && !changed?MINT:WHITE);
         String hint;
         if(!lastBluetooth)hint=lastDsp.isEmpty()?"Профиль для музыки по Bluetooth":lastDsp;
+        else if(!lastRace.isEmpty())hint="Super Race · "+lastRace+"   /   "+(!ProfileDsp.confirmed()?lastDsp:
+                changed?"Основной профиль не сохранён":"После выхода · "+saved.name());
         else if(changed && lastOn)hint=draft.name()+"  ·  Изменения не применены";
         else if(!lastOn)hint=lastDsp.isEmpty()?"Нажми «Включить», чтобы услышать профиль":lastDsp;
         else if(draft.mode==null)hint="Выбери режим салона для управления DSP";
@@ -74,12 +77,13 @@ final class BluetoothEqEditor extends EqPage {
         status.setText(hint);
         undo.setVisibility(lastOn?android.view.View.VISIBLE:android.view.View.GONE);
         enable(reload,!draft.sameChoice(saved!=null?saved:ProEq.Profile.PURR.eq));
-        apply.setText(!lastBluetooth?"Сохранить":!lastOn?"Включить":changed?"Применить":ready?"Проверить":"Повторить");
+        apply.setText(!lastBluetooth?"Сохранить":!lastOn?"Включить":changed?"Применить":ready?"Применить снова":"Повторить");
         enable(apply,lastBluetooth || changed || !lastOn);
     }
 
     void refresh(){
         if(lastOn!=BluetoothEqService.enabled(host) || lastBluetooth!=BluetoothEqService.bluetooth(host)
+                || !BluetoothEqService.override().equals(lastRace)
                 || !BluetoothEqService.label(host).equals(last) || !ProfileDsp.label().equals(lastDsp))render();
     }
 }

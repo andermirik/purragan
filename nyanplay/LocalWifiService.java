@@ -464,7 +464,7 @@ public final class LocalWifiService extends Service {
                         } else {
                             if(!InternetSession.active(this,false))throw new IllegalStateException();
                             if(open)startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                            else new BootReceiver().onReceive(this,new Intent(BootReceiver.ACTION_BOOT_HU));
+                            else new BootReceiver().onReceive(this,new Intent(BootReceiver.ACTION_BOOT_HU).putExtra("internet_return",true));
                         }
                     } else {
                         InternetSession.status(this,error);

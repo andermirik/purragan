@@ -65,9 +65,32 @@ final class MusicProcessor implements ProBinding.Engine,ProEq.Writer {
         require(Math.abs(effect.getInputGainByChannelIndex(ch)-gain)<.01f);
     }
     private static void verifyBand(EqBand actual,int i,float gain){
-        require(actual.isEnabled() && Math.abs(actual.getGain()-gain)<.01f
-                && Math.abs(actual.getCutoffFrequency()-ProEq.UPPER_HZ[i])<1);
+        require(matches(actual,i,gain));
     }
+    private static boolean matches(EqBand actual,int i,float gain){
+        return actual.isEnabled() && near(actual.getGain(),gain)
+                && Math.abs(actual.getCutoffFrequency()-ProEq.UPPER_HZ[i])<1;
+    }
+    public int matchedBands(ProEq target){
+        if(!controlled() || effect.getChannelCount()!=2)return -1;
+        int matched=(1<<ProEq.COUNT)-1;
+        for(int ch=0;ch<2;ch++){
+            if(!near(effect.getInputGainByChannelIndex(ch),target.input()))return -1;
+            Eq eq=effect.getPreEqByChannelIndex(ch);
+            Limiter l=effect.getLimiterByChannelIndex(ch);
+            if(!eq.isInUse() || !eq.isEnabled() || eq.getBandCount()!=ProEq.COUNT
+                    || !l.isEnabled() || !l.isInUse() || l.getLinkGroup()!=0
+                    || !near(l.getAttackTime(),ATTACK) || !near(l.getReleaseTime(),RELEASE)
+                    || !near(l.getRatio(),RATIO) || !near(l.getThreshold(),THRESHOLD)
+                    || !near(l.getPostGain(),0))return -1;
+            for(int i=0;i<ProEq.COUNT;i++){
+                EqBand band=eq.getBand(i);
+                if(!matches(band,i,target.gain(i)))matched&=~(1<<i);
+            }
+        }
+        return controlled()?Integer.bitCount(matched):-1;
+    }
+    private static boolean near(float actual,float expected){return Math.abs(actual-expected)<.01f;}
     public boolean controlled(){return !lost && effect.hasControl() && effect.getEnabled();}
     public void enable(){require(!lost && effect.hasControl() && effect.setEnabled(true)==AudioEffect.SUCCESS);}
     public void update(ProEq previous,ProEq next){next.update(previous,this);}
