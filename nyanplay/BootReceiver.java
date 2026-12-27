@@ -20,6 +20,7 @@ public final class BootReceiver extends BroadcastReceiver {
         Context app=c.getApplicationContext();
         SuperRaceService.sync(app);
         HfpGainService.sync(app,!updated);
+        BluetoothEqService.sync(app,!updated);
         IsgMemory.sync(app);
         LocalWifiService.watch(app);
         // Package replacement kills the old registered wake receiver. Re-arm it

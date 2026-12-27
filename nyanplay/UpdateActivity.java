@@ -102,19 +102,43 @@ final class UpdatePanel extends android.content.ContextWrapper {
     private File archive;
     private static class Problem extends IOException {Problem(String message){super(message);}}
 
+    private static final class NoWifi extends Problem {
+        NoWifi(){super("Нет подключения к Wi-Fi.");}
+    }
+
+    private static boolean offerConnection(Exception error){
+        return error instanceof NoWifi || error instanceof java.net.UnknownHostException
+                || error instanceof java.net.SocketTimeoutException || error instanceof java.net.SocketException;
+    }
+
+    private void connectionOffer(Exception error,boolean cached){
+        if(!offerConnection(error))return;
+        boolean held=InternetSession.active(host);
+        String reason=error instanceof NoWifi?"Нет Wi-Fi":"Нет связи с GitHub";
+        status.setText(reason+(cached?"    ·    Список сохранён ранее":""));
+        LinearLayout prompt=new LinearLayout(host);
+        prompt.setOrientation(LinearLayout.VERTICAL);
+        rows.addView(prompt,0,new LinearLayout.LayoutParams(-1,-2));
+        line(prompt,held?"Включите режим модема на iPhone и повторите подключение.":
+                "Включите режим модема на iPhone. При подключении CarPlay временно отключится.",21,NyanHome.WHITE,10);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,screen.px(72));
+        lp.topMargin=screen.px(14);
+        prompt.addView(screen.button(held?"Переподключиться к iPhone":"Подключиться к iPhone",
+                true,host::connectForUpdates),lp);
+    }
+
     private Network wifi() throws Problem {
         ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
         Network found=null;
-        if(!LocalWifiService.internetSwitching()){
-            for(Network n:cm.getAllNetworks()){
-                NetworkCapabilities c=cm.getNetworkCapabilities(n);
-                if(c!=null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)){
-                    if(found!=null)throw new Problem("Выберите одну сеть Wi-Fi и повторите проверку.");
-                    found=n;
-                }
+        if(LocalWifiService.internetSwitching())throw new Problem("Переключаем Wi-Fi. Обновите список через несколько секунд.");
+        for(Network n:cm.getAllNetworks()){
+            NetworkCapabilities c=cm.getNetworkCapabilities(n);
+            if(c!=null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)){
+                if(found!=null)throw new Problem("Выберите одну сеть Wi-Fi и повторите проверку.");
+                found=n;
             }
         }
-        if(found==null)throw new Problem("Нет подключения к Wi-Fi.");
+        if(found==null)throw new NoWifi();
         return found;
     }
     private void check(Network n) throws IOException {
@@ -149,9 +173,10 @@ final class UpdatePanel extends android.content.ContextWrapper {
     private void failed(Exception e){
         post(()->{
             loading=false;
-            show(catalog,false);
+            show(catalog,offerConnection(e));
             offline=true;
             status.setText((e instanceof Problem || e instanceof ReleaseDownload.Problem)?e.getMessage():"Загрузка прервалась. Проверьте Wi-Fi и попробуйте снова.");
+            connectionOffer(e,catalog!=null);
         });
     }
     void refresh(){
@@ -184,7 +209,10 @@ final class UpdatePanel extends android.content.ContextWrapper {
                 final JSONArray fallback=saved;
                 post(()->{
                     show(fallback,true);
-                    if(fallback==null && (e instanceof Problem || e instanceof ReleaseDownload.Problem))status.setText(e.getMessage());
+                    String reason=e instanceof Problem || e instanceof ReleaseDownload.Problem?
+                            e.getMessage():"Не удалось обновить список версий.";
+                    status.setText(reason+(fallback!=null?"    ·    Список сохранён ранее":""));
+                    connectionOffer(e,fallback!=null);
                 });
             }
         });
@@ -223,7 +251,6 @@ final class UpdatePanel extends android.content.ContextWrapper {
         if(list==null){
             status.setText("Не удалось загрузить список версий");
             installed();
-            line(rows,"Подключитесь к интернету, чтобы увидеть доступные обновления.",21,NyanHome.DIM,18);
             return;
         }
         boolean first=true;
@@ -303,7 +330,6 @@ final class UpdatePanel extends android.content.ContextWrapper {
             }
         }
         if(first){installed();line(rows,"Доступных версий пока нет",22,NyanHome.DIM,16);}
-        if(stale)line(rows,"Для установки подключитесь к интернету и обновите список.",21,NyanHome.DIM,12);
     }
     private void download(String url,long size,String digest){
         if(loading || installing)return;

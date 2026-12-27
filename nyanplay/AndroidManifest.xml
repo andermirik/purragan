@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.univ.nyanplay" android:versionCode="64" android:versionName="1.15.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.univ.nyanplay" android:versionCode="66" android:versionName="1.15.8">
  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28"/>
  <uses-feature android:name="android.hardware.wifi" android:required="false"/>
  <uses-permission android:name="android.car.permission.CAR_SPEED"/>
@@ -28,6 +28,8 @@
   <activity android:name=".UpdateActivity" android:launchMode="singleTask" android:permission="dev.fio.livi.NYAN_CONTROL" android:exported="true"/>
   <activity android:name=".CarMenu" android:permission="dev.fio.livi.NYAN_CONTROL" android:exported="true" android:excludeFromRecents="true"/>
   <activity android:name=".SuperPurr" android:exported="false" android:excludeFromRecents="true"/>
+  <service android:name=".BluetoothEqService" android:exported="false"/>
+  <activity android:name=".BluetoothEqActivity" android:exported="false" android:excludeFromRecents="true"/>
   <activity android:name=".EqualizerActivity" android:exported="false" android:excludeFromRecents="true"/>
   <activity android:name=".LaunchControl" android:exported="false" android:excludeFromRecents="true" android:launchMode="singleTop"/>
   <service android:name=".PhoneWindowService" android:permission="dev.fio.livi.NYAN_CONTROL" android:exported="true"/>

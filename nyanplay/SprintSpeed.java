@@ -95,7 +95,9 @@ final class SprintSpeed implements AutoCloseable {
     private void failure(Subscription source,int id,boolean denied){
         main.post(()->{
             if(!current(source))return;
-            if(id==SPEED)sprint.unavailable(denied?"ГУ запретило доступ к скорости":"Скорость недоступна");
+            if(denied)sprint.stop("ГУ запретило доступ к данным замера");
+            if(id==SPEED)sprint.missed(denied?"ГУ запретило доступ к скорости":"Скорость недоступна",
+                    SystemClock.elapsedRealtimeNanos());
             if(id==GEAR){sprint.gear(-1);if(denied)sprint.gearIssue="Нет доступа к передаче";}
             if(id==VALID){sprint.validity(false);if(denied)sprint.validIssue="Нет доступа к статусу скорости";}
         });

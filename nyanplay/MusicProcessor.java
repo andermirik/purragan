@@ -1,0 +1,91 @@
+package dev.univ.nyanplay;
+
+import android.media.audiofx.AudioEffect;
+import android.media.audiofx.DynamicsProcessing;
+import android.media.audiofx.DynamicsProcessing.Eq;
+import android.media.audiofx.DynamicsProcessing.EqBand;
+import android.media.audiofx.DynamicsProcessing.Limiter;
+import java.util.function.Consumer;
+
+/** Stereo processing only on the active Bluetooth music track. No global session or audio focus. */
+final class MusicProcessor implements ProBinding.Engine,ProEq.Writer {
+    private static final float ATTACK=2,RELEASE=100,RATIO=20,THRESHOLD=-1;
+    private final DynamicsProcessing effect;
+    private volatile boolean lost;
+
+    static boolean available(){
+        AudioEffect.Descriptor[] list=AudioEffect.queryEffects();
+        if(list!=null)for(AudioEffect.Descriptor d:list)
+            if(AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING.equals(d.type))return true;
+        return false;
+    }
+
+    private static EqBand filter(int index,float gain){
+        return new EqBand(true,ProEq.UPPER_HZ[index],gain);
+    }
+
+    MusicProcessor(int id,ProEq curve,Consumer<MusicProcessor> onLost){
+        if(id<=0)throw new IllegalArgumentException();
+        Eq eq=new Eq(true,true,ProEq.COUNT);
+        for(int i=0;i<ProEq.COUNT;i++)eq.setBand(i,filter(i,curve.gain(i)));
+        Limiter linked=new Limiter(true,true,0,ATTACK,RELEASE,RATIO,THRESHOLD,0);
+        DynamicsProcessing.Config config=new DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,2,
+                true,ProEq.COUNT,false,0,false,0,true)
+                .setPreferredFrameDuration(ProEq.FRAME_MS)
+                .setInputGainAllChannelsTo(curve.input())
+                .setPreEqByChannelIndex(0,eq).setPreEqByChannelIndex(1,eq)
+                .setLimiterAllChannelsTo(linked).build();
+        effect=new DynamicsProcessing(0,id,config);
+        try{
+            effect.setControlStatusListener((e,control)->{
+                if(!control){lost=true;onLost.accept(this);}
+            });
+            require(effect.hasControl() && !effect.getEnabled() && effect.getChannelCount()==2);
+            for(int ch=0;ch<2;ch++){
+                verifyGain(ch,curve.input());
+                Eq actual=effect.getPreEqByChannelIndex(ch);
+                require(actual.isInUse() && actual.isEnabled() && actual.getBandCount()==ProEq.COUNT);
+                for(int i=0;i<ProEq.COUNT;i++)verifyBand(actual.getBand(i),i,curve.gain(i));
+                Limiter l=effect.getLimiterByChannelIndex(ch);
+                require(l.isEnabled() && l.isInUse() && l.getLinkGroup()==0 && l.getThreshold()==THRESHOLD
+                        && l.getRatio()==RATIO && l.getAttackTime()==ATTACK && l.getReleaseTime()==RELEASE
+                        && l.getPostGain()==0);
+            }
+        }catch(RuntimeException | LinkageError failure){
+            close();
+            throw failure;
+        }
+    }
+
+    private static void require(boolean success){
+        if(!success)throw new IllegalStateException("Music processing not confirmed");
+    }
+    private void verifyGain(int ch,float gain){
+        require(Math.abs(effect.getInputGainByChannelIndex(ch)-gain)<.01f);
+    }
+    private static void verifyBand(EqBand actual,int i,float gain){
+        require(actual.isEnabled() && Math.abs(actual.getGain()-gain)<.01f
+                && Math.abs(actual.getCutoffFrequency()-ProEq.UPPER_HZ[i])<1);
+    }
+    public boolean controlled(){return !lost && effect.hasControl() && effect.getEnabled();}
+    public void enable(){require(!lost && effect.hasControl() && effect.setEnabled(true)==AudioEffect.SUCCESS);}
+    public void update(ProEq previous,ProEq next){next.update(previous,this);}
+    public void input(float value){
+        require(controlled());
+        effect.setInputGainAllChannelsTo(value);
+        for(int ch=0;ch<2;ch++)verifyGain(ch,value);
+    }
+    public void band(int i,float value){
+        require(controlled());
+        effect.setPreEqBandAllChannelsTo(i,filter(i,value));
+        for(int ch=0;ch<2;ch++)verifyBand(effect.getPreEqBandByChannelIndex(ch,i),i,value);
+    }
+    public void close(){
+        try{
+            effect.setControlStatusListener(null);
+            if(!lost && effect.hasControl())effect.setEnabled(false);
+        }catch(RuntimeException ignored){/* Session may already be gone. */}
+        finally{effect.release();}
+    }
+}

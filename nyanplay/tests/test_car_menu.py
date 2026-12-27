@@ -15,8 +15,9 @@ files = {
 'android/content/Intent.java': '''package android.content;
 public class Intent {
  public static final int FLAG_ACTIVITY_SINGLE_TOP=0x20000000;
- public String target; public int flags; public java.util.Map<String,Object> values=new java.util.HashMap<>();
+ public String target,action; public int flags; public java.util.Map<String,Object> values=new java.util.HashMap<>();
  public Intent(){} public Intent(Context c,Class<?> p){target=p.getName();}
+ public Intent setAction(String s){action=s;return this;}
  public Intent setClassName(String p,String c){target=c;return this;}
  public Intent putExtras(Intent i){values.putAll(i.values);return this;}
  public Intent putExtra(String k,boolean v){values.put(k,v);return this;}
@@ -29,8 +30,25 @@ public class Intent {
 }''',
 'android/content/ActivityNotFoundException.java': '''package android.content;
 public class ActivityNotFoundException extends RuntimeException {}''',
+'android/util/Log.java': 'package android.util; public class Log { public static int w(String t,String s){return 0;} }',
 'android/app/Activity.java': '''package android.app;
 public class Activity extends android.content.Context {
+ public static int clients;
+ public android.content.ServiceConnection connection;
+ public boolean reject;
+ protected void onStart(){}
+ protected void onStop(){}
+ public boolean bindService(android.content.Intent i,android.content.ServiceConnection c,int flags){
+  assert i.target.equals("dev.univ.nyanplay.PhoneWindowService");
+  assert "dev.univ.nyanplay.PHONE_WINDOWS".equals(i.action) && flags==1;
+  assert connection==null;
+  if(security)throw new SecurityException();
+  if(reject)return false;
+  connection=c;clients++;return true;
+ }
+ public void unbindService(android.content.ServiceConnection c){
+  assert connection!=null && connection==c;connection=null;clients--;
+ }
  public android.content.Intent incoming=new android.content.Intent();
  public java.util.List<android.content.Intent> attempts=new java.util.ArrayList<>();
  public boolean finished,destroyed,missingMenu,security,missingAll;
@@ -103,6 +121,20 @@ public class MenuTest {
    page.onBackPressed();
    assert page.finished && page.attempts.isEmpty();
   }
+  for(Class<?> type:new Class<?>[]{PlaySettings.class,SuperPurr.class,LaunchControl.class,
+                                     BluetoothEqActivity.class,EqualizerActivity.class}){
+   assert PhoneWindowActivity.class.isAssignableFrom(type);
+  }
+  CarMenu home=new CarMenu();
+  SuperPurr race=new SuperPurr();
+  home.onStart();race.onStart();assert CarMenu.clients==2;
+  home.onStop();assert CarMenu.clients==1;
+  android.content.ServiceConnection c=race.connection;
+  c.onBindingDied(null);assert CarMenu.clients==1;
+  race.onStop();c.onBindingDied(null);assert CarMenu.clients==0;
+  home.reject=true;home.onStart();home.onStop();
+  home.security=true;home.onStart();home.onStop();assert CarMenu.clients==0;
+  System.out.println("OK phone window bindings: settings, EQ, Super Purr, overlap, reconnect, late callback and denial");
   dev.fio.livi.HostUiTest.verify();
   System.out.println("OK menu: extras, Back, double tap, rejection, both Super Purr entries return directly; host UI, errors, old wrapper and permission boundary");
  }

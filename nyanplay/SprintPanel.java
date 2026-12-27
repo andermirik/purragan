@@ -25,7 +25,11 @@ final class SprintPanel {
     private double oldFirst,oldFinish,oldExit,oldRolling;
     private int oldSwitch,attempt;
     private boolean savedFirst,savedFinish,savedRolling,active,showControls;
-    private double lastSpeed=-1;
+    private SprintReadout readout=new SprintReadout();
+    private long nextMetrics;
+    private String speedText="—";
+    private boolean lastWarning;
+    private boolean comparisonChanged;
     private Sprint.Phase lastPhase;
     private String lastBlock,lastReason;
     private boolean lastRolling;
@@ -35,7 +39,7 @@ final class SprintPanel {
             if(!active)return;
             run.expire(SystemClock.elapsedRealtimeNanos());
             refresh();
-            display.postDelayed(this,100);
+            display.postDelayed(this,readout.moving?33:100);
         }
     };
 
@@ -76,9 +80,12 @@ final class SprintPanel {
     }
 
     void open(){
+        readout=new SprintReadout();
+        speedText="—";
         active=true;
         connect();
         tick.run();
+        display.invalidate();
     }
 
     private void connect(){
@@ -98,7 +105,6 @@ final class SprintPanel {
         active=false;
         display.removeCallbacks(tick);
         run.stop("Экран закрыт");
-        refresh();
         disconnect();
     }
 
@@ -109,6 +115,7 @@ final class SprintPanel {
 
     private void recordSplits(){
         if(run.attempt!=attempt){
+            comparisonChanged=true;
             attempt=run.attempt;
             load();
             savedFirst=savedRolling=savedFinish=showControls=false;
@@ -116,38 +123,48 @@ final class SprintPanel {
         // Each split compares with its last completed counterpart, even after a partial run.
         if(run.hundred>0 && !savedFirst){
             history.edit().putFloat("hundred",(float)run.hundred).apply();
-            savedFirst=true;
+            comparisonChanged=savedFirst=true;
         }
         if(done() && !savedFinish){
             history.edit().putFloat("finish",(float)run.elapsed).putFloat("exit",(float)run.exitKmh)
                     .putInt("switch",run.launchSwitch).apply();
-            savedFinish=true;
+            comparisonChanged=savedFinish=true;
         }
         if(run.twoHundred>0 && !savedRolling){
             history.edit().putFloat("rolling",(float)run.twoHundred).apply();
-            savedRolling=true;
+            comparisonChanged=savedRolling=true;
         }
     }
 
     private void refresh(){
+        if(!active)return;
+        int previous=readout.tenths;
+        long now=SystemClock.elapsedRealtime();
+        readout.update(now,run.kmh,run.retry());
+        int v=readout.tenths;
+        if(v!=previous)speedText=v<0?"—":v/10+","+v%10;
         boolean compare=run.measuring() || (attempt!=0 && !showControls);
         toggle.setVisibility(attempt!=0 && !run.measuring()?View.VISIBLE:View.GONE);
         String action=showControls?"Сравнение":"Launch Control";
         if(!action.contentEquals(toggle.getText()))toggle.setText(action);
         comparison.setVisibility(compare?View.VISIBLE:View.GONE);
         controls.setVisibility(compare?View.GONE:View.VISIBLE);
-        button.setVisibility(run.retry()?View.VISIBLE:View.GONE);
-        if(run.measuring() || lastPhase!=run.phase || Double.compare(lastSpeed,run.kmh)!=0
+        button.setVisibility(readout.warning?View.VISIBLE:View.GONE);
+        if((run.measuring() && now>=nextMetrics) || comparisonChanged || lastPhase!=run.phase || v!=previous || lastWarning!=readout.warning
                 || !run.blocked().equals(lastBlock) || lastAttempt!=attempt || lastRolling!=run.rolling()
                 || !run.reason.equals(lastReason)){
+            nextMetrics=now+100;
             lastReason=run.reason;
             lastAttempt=attempt;
             lastRolling=run.rolling();
             lastPhase=run.phase;
-            lastSpeed=run.kmh;
+            lastWarning=readout.warning;
             lastBlock=run.blocked();
             display.invalidate();
-            if(compare)comparison.invalidate();
+        }
+        if(compare && comparisonChanged){
+            comparisonChanged=false;
+            comparison.invalidate();
         }
     }
 
@@ -207,7 +224,7 @@ final class SprintPanel {
             }else{
                 float col=w*.23f;
                 String timer=running()?seconds(run.elapsed):"—";
-                metric(c,0,col,"Скорость",Double.isNaN(run.kmh)?"—":speed(run.kmh),run.measuring()?"Идёт замер":"",MINT);
+                metric(c,0,col,"Скорость, км/ч",speedText,run.measuring()?"Идёт замер":"",MINT);
                 metric(c,w*.27f,col,"0–100 км/ч",run.hundred>0?seconds(run.hundred):done()?"Не достигнуто":timer,
                         delta(run.hundred,oldFirst),run.hundred>0?MINT:DIM);
                 metric(c,w*.52f,col,"100–200 км/ч",run.rolling()?seconds(run.rollingTime):result(run.twoHundred),
@@ -216,7 +233,7 @@ final class SprintPanel {
                         delta(done()?run.elapsed:0,oldFinish),done()?MINT:DIM);
                 boolean rollingScale=run.fromRoll || (done() && (run.rolling() || run.twoHundred>0));
                 float end=w-24,mark=(float)(end*(rollingScale?(run.twoHundred>0?1:run.rolling()?
-                        Math.max(0,Math.min(1,(run.kmh-100)/100)):0):run.metres/400));
+                        Math.max(0,Math.min(1,(readout.tenths-1000)/1000.)):0):run.metres/400));
                 c.save();
                 c.translate(0,314);
                 c.skew(-.3f,0);
@@ -237,13 +254,13 @@ final class SprintPanel {
                 int left=Math.round(Math.max(0,Math.min(w-200,mark-74)));
                 car.setBounds(left,213,left+150,363);
                 car.draw(c);
-                String info=run.retry()?run.blocked():run.rolling()?"Замер 100–200 км/ч":
+                String info=readout.warning?run.blocked():run.rolling()?"Замер 100–200 км/ч":
                         run.twoHundred>0?"100–200 за "+seconds(run.twoHundred):
                         !run.reason.isEmpty()?run.reason:done()?"Финиш  "+speed(run.exitKmh):
-                        running()?"Замер с места":!run.blocked().isEmpty()?run.blocked():
-                        run.kmh>0?"Замер с хода при пересечении 100 км/ч":"Автозамер с начала движения";
-                float available=run.retry()?w-button.getWidth()/scale-18:w;
-                text(c,info,0,442,available,32,run.retry()?CORAL:WHITE,false);
+                        running()?"Замер с места":!run.retry() && !run.blocked().isEmpty()?run.blocked():
+                        readout.tenths<0?"Ждём данные ГУ":readout.tenths>0?"Замер с хода при пересечении 100 км/ч":"Автозамер с начала движения";
+                float available=readout.warning?w-button.getWidth()/scale-18:w;
+                text(c,info,0,442,available,32,readout.warning?CORAL:WHITE,false);
                 String distance=run.fromRoll?"С хода":(int)run.metres+" / 400 м";
                 text(c,distance+"   ·   Оценка по скорости ГУ   ·   Только на закрытой трассе",0,483,available,20,DIM,false);
             }
@@ -251,7 +268,13 @@ final class SprintPanel {
         }
         private void metric(Canvas c,float x,float width,String caption,String value,String note,int color){
             text(c,caption,x,42,width,25,DIM,false);
-            text(c,value,x,143,width,68,WHITE,false);
+            if(x==0){
+                p.setTypeface(bold);
+                p.setTextSize(68);
+                // Keep one size across 9,9 → 10,0 → 100,0.
+                float size=Math.min(68,68*width/p.measureText("888,8"));
+                text(c,value,x,143,width,size,WHITE,false);
+            }else text(c,value,x,143,width,68,WHITE,false);
             text(c,note,x,186,width,21,color,false);
         }
     }

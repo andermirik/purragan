@@ -15,7 +15,7 @@ import dev.univ.nyanui.NyanHome;
 import static dev.univ.nyanui.NyanHome.*;
 
 /** Local home screen reached through CarPlay's existing vehicle icon. */
-public class CarMenu extends Activity {
+public class CarMenu extends PhoneWindowActivity {
     protected NyanHome screen;
     protected LinearLayout body,header;
     private int fullscreen;

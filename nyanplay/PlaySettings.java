@@ -1,6 +1,5 @@
 package dev.univ.nyanplay;
 
-import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -16,7 +15,7 @@ import dev.univ.nyanui.NyanDialog;
 import dev.univ.nyanui.NyanHome;
 import static dev.univ.nyanui.NyanHome.*;
 
-public final class PlaySettings extends Activity {
+public final class PlaySettings extends PhoneWindowActivity {
     static final String PREFERENCES="nyanplay";
     static final String WIFI_AUDIO="carplay", BLUETOOTH_AUDIO="bluetooth", HYBRID="hybrid";
     private static final int PANEL=0xff192938, INK=0xff06252a, GOLD=0xffffc476;
@@ -489,7 +488,12 @@ public final class PlaySettings extends Activity {
 
         releases.attachHistory(list);
         if(settingsActive)releases.resume();
-        add(list,screen.button("Wi-Fi iPhone",false,()->tabs[INTERNET].performClick()),68,22);
+    }
+
+    void connectForUpdates(){
+        if(!updatesVisible() || installingInternet || releases.installing)return;
+        tabs[INTERNET].performClick();
+        if(page==INTERNET)connectInternet();
     }
 
     private void internet(){
@@ -621,10 +625,12 @@ public final class PlaySettings extends Activity {
         TextView hint=text(hints[selected],21,DIM);
         slider(new String[]{"Bluetooth","Bluetooth + микрофон CarPlay","CarPlay по Wi-Fi"},selected,i->{
             prefs.edit().putBoolean("wifi_audio",i==2).putBoolean("carplay_voice",i==1).apply();
+            BluetoothEqService.sync(this,false);
             hint.setText(hints[i]+" Применится при возврате в CarPlay.");
         });
         add(list,hint,-1,12);
-        row("Эквалайзер","Настроить  ›",()->open(new Intent(this,EqualizerActivity.class)));
+        row("Эквалайзер Bluetooth","10 полос  ›",()->open(new Intent(this,BluetoothEqActivity.class)));
+        row("Штатный эквалайзер","3 полосы  ›",()->open(new Intent(this,EqualizerActivity.class)));
         row("Баланс салона","Открыть на ГУ  ›",()->open(new Intent()
                 .setClassName("com.incall.apps.setting","com.incall.apps.setting.mvp.MvpDetailActivityPage")
                 .putExtra("destination_page","sound_effect_page"),

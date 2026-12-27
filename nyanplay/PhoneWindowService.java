@@ -9,7 +9,7 @@ import android.provider.Settings;
 import android.util.Log;
 
 // This process outlives the receiver if its native renderer dies. The binding is
-// the lifetime of the visible projection, not the lifetime of the audio service.
+// shared by visible CarPlay and Purragan pages, independently of music priority.
 public final class PhoneWindowService extends Service {
     private static final java.util.concurrent.ExecutorService priorityWorker=
             java.util.concurrent.Executors.newSingleThreadExecutor(task->{

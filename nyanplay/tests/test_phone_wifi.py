@@ -69,6 +69,7 @@ public class WifiManager {
 'dev/univ/nyanplay/BootTest':'''
 import android.content.*;
 class InternetSession {static boolean held;static boolean active(Context c){return held;}static void request(Context c,boolean enter,boolean open){assert !enter;assert open==PlaySettings.boot;c.services++;}}
+class BluetoothEqService {static void sync(Context c,boolean wake){}}
 class HfpGainService {static boolean refresh;static void sync(Context c,boolean wake){refresh=wake;}}
 class IsgMemory {static int calls;static void sync(Context c){calls++;}}
 class SuperRaceService {static int calls;static void sync(Context c){calls++;}}

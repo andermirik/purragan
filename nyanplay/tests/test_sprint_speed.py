@@ -58,6 +58,8 @@ class Sprint {
  void gear(int value){main();gear=value;gearIssue=value<0?"unknown":"";}
  void validity(boolean value){main();valid=value;validIssue=value?"":"invalid";}
  void unavailable(String value){main();kmh=Double.NaN;speedIssue=value;}
+ void stop(String value){main();}
+ void missed(String why,long now){unavailable(why);}
  void sample(long time,long now,double speed){main();samples++;timestamp=time;clock=now;kmh=speed;speedIssue="";}
 }
 class CarServiceAdapter {

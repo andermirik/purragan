@@ -4,10 +4,13 @@ package dev.univ.nyanplay;
 final class Sprint {
     enum Phase { IDLE, RUNNING, STOPPED, FINISHED }
     static final long GAP=500_000_000L;
+    private static final long CONFIRM_DROP=100_000_000L;
     Phase phase=Phase.IDLE;
     double kmh=Double.NaN,elapsed,metres,hundred,exitKmh,rollingTime,twoHundred;
     String reason="",speedIssue="Ждём скорость ГУ",gearIssue="Нет данных о передаче",validIssue="Ждём подтверждения скорости";
     private long last,zeroSince,start,candidate;
+    private long pendingDrop;
+    private double dropSpeed;
     private double previous=Double.NaN,creep,rollingStart;
     private boolean gearMissing=true;
     boolean fromRoll;
@@ -32,7 +35,7 @@ final class Sprint {
             if(phase==Phase.RUNNING)phase=Phase.STOPPED;
             reason=why;
         }
-        zeroSince=candidate=0;
+        zeroSince=candidate=pendingDrop=0;
         previous=Double.NaN;
         rollingStart=0;
         if(twoHundred==0)rollingTime=0;
@@ -44,6 +47,12 @@ final class Sprint {
         kmh=Double.NaN;
     }
 
+    // A bad event must never move last forward. Only a fresh, accepted pair
+    // can bridge a hole. expire() also runs when the source goes silent.
+    void missed(String why,long now){
+        if(!measuring() || now-last>GAP)unavailable(why);
+    }
+
     void expire(long now){
         if(!Double.isNaN(kmh) && now-last>GAP)unavailable("Пропал сигнал скорости");
     }
@@ -53,12 +62,12 @@ final class Sprint {
         gearMissing=code<0 || code>=14;
         gearIssue=code==1?"Задний ход":gearMissing?"Нет данных о передаче":
                 code<3?"Нет передней передачи":"";
-        if(!gearIssue.isEmpty())stop(gearIssue);
+        if(!gearIssue.isEmpty() && !(gearMissing && measuring()))stop(gearIssue);
     }
 
     void validity(boolean valid){
         validIssue=valid?"":"ГУ не подтверждает скорость";
-        if(!valid)stop(validIssue);
+        if(!valid && !measuring())stop(validIssue);
     }
 
     private void begin(boolean rollingOnly){
@@ -72,10 +81,30 @@ final class Sprint {
 
     // C281 consumers use the raw 0..320 scale. Keep OEM units at the input boundary.
     void sample(long time,long now,double speed){
-        if(time>0 && time<=last)return;
-        if(time<=0 || time>now || now-time>GAP){unavailable("Нет свежих данных скорости");return;}
-        if(!Double.isFinite(speed) || speed<0 || speed>320){unavailable("Некорректная скорость");return;}
+        if(time>0 && time<=Math.max(last,pendingDrop))return;
+        if(time<=0 || time>now || now-time>GAP){missed("Нет свежих данных скорости",now);return;}
+        if(!Double.isFinite(speed) || speed<0 || speed>320){missed("Некорректная скорость",now);return;}
         if(time-last>GAP && last!=0)unavailable("Разрыв данных скорости");
+        if(measuring() && (gearMissing || !validIssue.isEmpty()))return;
+
+        // Confirm a drop over time, including on high-rate feeds. Keep the
+        // original timestamp if real, otherwise bridge from the last good point.
+        if(pendingDrop!=0){
+            boolean sustained=dropSpeed==0 ? speed==0 : speed<100;
+            if(sustained && time-pendingDrop<CONFIRM_DROP && time-last<GAP)return;
+            long at=pendingDrop;
+            pendingDrop=0;
+            if(sustained)accept(at,dropSpeed);
+        }
+        if((phase==Phase.RUNNING && speed==0) || (rolling() && speed<100)){
+            pendingDrop=time;
+            dropSpeed=speed;
+            return;
+        }
+        accept(time,speed);
+    }
+
+    private void accept(long time,double speed){
         long prevTime=last;
         double prev=previous;
         boolean wasStill=stationary();

@@ -18,6 +18,7 @@ public final class MainActivity extends Activity {
         dev.univ.nyanui.NyanHome.foreground(this,true);
         SuperRaceService.sync(this);
         HfpGainService.sync(this);
+        BluetoothEqService.sync(this,false);
         IsgMemory.sync(this);
         LocalWifiService.watch(this);
         home=new dev.univ.nyanui.NyanHome(this,false);

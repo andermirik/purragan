@@ -2,82 +2,27 @@ package dev.univ.nyanplay;
 
 import dev.univ.nyanplay.SoundEq.State;
 import dev.univ.nyanplay.SoundEq.Profile;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.LinearLayout;
 import android.provider.Settings;
-import android.widget.TextView;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import static dev.univ.nyanui.NyanHome.*;
 
 /** A short-lived editor. Only explicit Apply/Restore actions can write to the car. */
-public final class EqualizerActivity extends CarMenu {
+public final class EqualizerActivity extends EqPage {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private CarServiceAdapter adapter;
     private volatile int request;
     private long observed=-1;
     private boolean busy,writing;
-    private TextView status,apply,undo,reload;
-    private TextView active;
     private State current,original;
 
-    @Override protected String title(){return "Эквалайзер";}
+    @Override protected String title(){return "Штатный EQ";}
 
     @Override protected void content(){
-        View back=header.getChildAt(1);
-        header.removeView(back);
-        header.addView(back,0,new LinearLayout.LayoutParams(px(164),px(62)));
-        header.getChildAt(1).setPadding(px(22),0,0,0);
-        LinearLayout strip=new LinearLayout(this);
-        strip.setBackground(panel(screen,0x0affffff,0x0affffff,0,22));
-        strip.setPadding(px(5),px(5),px(5),px(5));
-        for(int i=0;i<tabs.length;i++){
-            Profile profile=profiles[i];
-            TextView tab=label(profile.label,21,DIM);
-            tab.setOnClickListener(v->{steps=profile.levels();edited();});
-            tab.setFocusable(true);
-            strip.addView(tab,px(132),-1);
-            tabs[i]=tab;
-        }
-        header.addView(strip,-2,px(62));
-        curve=new EqCurve(screen,(band,n)->{
-            if(steps[band]!=n){steps[band]=n;edited();}
-        });
-        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,0,1);
-        size.setMargins(0,px(14),0,px(14));
-        body.addView(curve,size);
-
-        LinearLayout footer=new LinearLayout(this);
-        footer.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout info=column();
-        info.setGravity(Gravity.CENTER_VERTICAL);
-        active=label("",23,WHITE);
-        status=label("",19,DIM);
-        active.setGravity(Gravity.START);
-        status.setGravity(Gravity.START);
-        info.addView(active,-1,-2);
-        info.addView(status,-1,-2);
-        footer.addView(info,new LinearLayout.LayoutParams(0,-1,1));
-        apply=screen.button("Применить",true,()->run(draft()));
-        undo=screen.button("Вернуть исходное",false,()->run(original));
-        reload=screen.button("↻",false,this::refresh);
-        reload.setContentDescription("Обновить");
-        reload.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(32));
-        undo.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(21));
-        for(TextView button:new TextView[]{reload,undo,apply}){
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(
-                    px(button==reload?66:button==undo?240:224),px(66));
-            lp.leftMargin=px(14);
-            button.setPadding(0,0,0,0);
-            footer.addView(button,lp);
-        }
-        body.addView(footer,-1,px(84));
-    }
-
-    private static void enable(View view,boolean enabled){
-        view.setEnabled(enabled);
-        view.setAlpha(enabled?1f:.38f);
+        String[] names=new String[profiles.length];
+        for(int i=0;i<names.length;i++)names[i]=profiles[i].label;
+        editor(false,names,i->{steps=profiles[i].levels();edited();},
+                (band,n)->{if(steps[band]!=n){steps[band]=n;edited();}},
+                ()->run(draft()),()->run(original),this::refresh);
     }
 
     private void update(){
@@ -175,9 +120,7 @@ public final class EqualizerActivity extends CarMenu {
         update();
     }
 
-    private EqCurve curve;
     private final Profile[] profiles=Profile.values();
-    private final TextView[] tabs=new TextView[profiles.length];
     private int[] steps=new int[3];
 
     private State draft(){return current.custom(steps);}
@@ -196,15 +139,9 @@ public final class EqualizerActivity extends CarMenu {
 
     private void enableControls(boolean ready){
         curve.levels(current==null?null:steps,ready);
-        for(int i=0;i<tabs.length;i++){
+        for(int i=0;i<profiles.length;i++){
             boolean selected=current!=null && profiles[i].matches(steps);
-            TextView tab=tabs[i];
-            if(tab.isSelected()!=selected){
-                tab.setSelected(selected);
-                tab.setTextColor(selected?0xff142030:DIM);
-                tab.setBackground(selected?panel(screen,0xffdce8f5,0xffdce8f5,0,17):null);
-            }
-            enable(tab,ready);
+            select(i,selected,ready);
         }
     }
 

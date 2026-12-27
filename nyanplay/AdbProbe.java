@@ -234,7 +234,7 @@ final class AdbProbe {
     private static String execute(Socket socket,DataInputStream in,OutputStream out,
                                   int remote,String script) throws Exception {
         byte[] bytes=ascii(script+"\n");
-        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(45);
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(script.startsWith("# NYAN_BT_EQ\n")?4:45);
         int offset=0;
         boolean writable=true;
         ByteArrayOutputStream output=new ByteArrayOutputStream();
@@ -260,6 +260,10 @@ final class AdbProbe {
             int end=text.lastIndexOf('\n');
             if(end<0) continue;
             for(String line:text.substring(0,end+1).split("\r?\n")) {
+                if(script.startsWith("# NYAN_BT_EQ\n")) {
+                    if(line.startsWith("NYAN_BT_EQ {") && line.endsWith("}"))return line;
+                    continue;
+                }
                 if(script.startsWith("# NYAN_LAUNCH\n")) {
                     if(line.startsWith("NYAN_LAUNCH "))return line;
                     continue;
