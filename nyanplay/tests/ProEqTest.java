@@ -32,9 +32,15 @@ public final class ProEqTest {
 
     public static void main(String[] args)throws Exception{
         if(args.length>0){System.out.println(BtSession.COMMAND);return;}
-        ProEq p=ProEq.Profile.PURR.eq,flat=ProEq.Profile.FLAT.eq;
+        ProEq p=ProEq.Profile.PURR.eq,flat=new ProEq(new int[10]);
         for(ProEq.Profile preset:ProEq.Profile.values()){
             assert ProEq.decode(preset.eq.encode()).same(preset.eq);
+            assert ProEq.restore(preset.eq.key(),preset.eq.encode())==preset.eq;
+            ProEq custom=new ProEq(preset.eq.mode,preset.eq.steps());
+            assert !custom.sameChoice(preset.eq);
+            assert ProEq.restore(custom.key(),custom.encode()).sameChoice(custom);
+            assert ProEq.restore(null,custom.encode()).mode==null;
+            assert ProEq.restore("damaged",custom.encode())==null;
             for(int i=0;i<ProEq.COUNT;i++)assert preset.eq.gain(i)+preset.eq.input()<=-1;
         }
         for(int sr:new int[]{44100,48000}){
@@ -46,7 +52,13 @@ public final class ProEqTest {
             }
             assert last==block/2;
         }
-        assert p.input()==-3 && flat.input()==-1;
+        assert p.input()==-3.5f && flat.input()==-1;
+        assert p.encode().equals("0,5,2,-3,-1,0,2,1,1,1");
+        assert ProEq.Band.values().length==ProEq.COUNT;
+        for(ProEq.Band band:ProEq.Band.values()){
+            assert !band.name.isEmpty() && band.frequency.endsWith("Гц");
+            assert band.hint.contains("↑") && band.hint.contains("↓");
+        }
         assert ProEq.decode("0,0,9")==null && ProEq.decode("1,0,0,0,0,0,0,0,0,25")==null;
         assert session(TRACK).id==49 && session(TRACK).status==Status.READY;
         assert session(TRACK.replace("44100:3","44100:0")).status==Status.IDLE;

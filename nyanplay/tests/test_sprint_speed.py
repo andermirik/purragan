@@ -59,6 +59,7 @@ class Sprint {
  void validity(boolean value){main();valid=value;validIssue=value?"":"invalid";}
  void unavailable(String value){main();kmh=Double.NaN;speedIssue=value;}
  void stop(String value){main();}
+ void resetFeed(String why,String waiting){gear(-1);validity(false);validIssue=waiting;unavailable(why);}
  void missed(String why,long now){unavailable(why);}
  void sample(long time,long now,double speed){main();samples++;timestamp=time;clock=now;kmh=speed;speedIssue="";}
 }
@@ -146,6 +147,10 @@ public class SprintSpeedTest {
   m.fire(Manager.SPEED,0,1,20,99f);pump();assert Double.isNaN(run.kmh);
   m.fire(Manager.SPEED,0,0,21,Double.valueOf(8));pump();assert Double.isNaN(run.kmh);
   m.fire(Manager.GEAR,0,0,22,new Integer[]{1,3});m.fire(Manager.VALID,0,0,23,1);pump();assert run.gear==-1&&!run.valid;
+  m.fire(Manager.GEAR,0,0,23,new Object[]{0,3});pump();assert run.gear==3;
+  for(Object malformed:new Object[]{new Object[]{0,"3"},new Object[]{1,3},new Object[]{0},new Object[]{0,null}}){
+   m.fire(Manager.GEAR,0,0,23,malformed);pump();assert run.gear==-1;
+  }
   m.fire(Manager.GEAR,0,0,24,new Integer[]{0,4});m.fire(Manager.VALID,0,0,25,0);pump();assert run.gear==4&&run.valid;
   close(speed);assert m.ownListeners()==0&&m.unregistrations.size()==3&&a.closes==1;
   int samples=run.samples;m.captured.onChangeEvent(Manager.event(Manager.SPEED,200f));pump();assert run.samples==samples;

@@ -79,10 +79,7 @@ final class SprintSpeed implements AutoCloseable {
     }
 
     private void reset(String message){
-        sprint.gear(-1);
-        sprint.validity(false);
-        sprint.validIssue=WAIT_VALID;
-        sprint.unavailable(message);
+        sprint.resetFeed(message,WAIT_VALID);
     }
 
     private void noSpeed(Subscription source){
@@ -112,9 +109,10 @@ final class SprintSpeed implements AutoCloseable {
                         raw instanceof Float?(Float)raw:Double.NaN);
                 break;
             case GEAR:
-                Integer[] values=raw instanceof Integer[]?(Integer[])raw:null;
+                // The OEM parcel reader may return Object[] even for integer vectors.
+                Object[] values=raw instanceof Object[]?(Object[])raw:null;
                 sprint.gear(values!=null && values.length>=2 && Integer.valueOf(0).equals(values[0])
-                        && values[1]!=null?values[1]:-1);
+                        && values[1] instanceof Integer?(Integer)values[1]:-1);
                 break;
             case VALID:sprint.validity(Integer.valueOf(0).equals(raw));break;
         }

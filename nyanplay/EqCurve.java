@@ -9,6 +9,8 @@ import static dev.univ.nyanui.NyanHome.*;
 final class EqCurve extends View {
     interface Change { void step(int band,int level); }
     private final Change change;
+    private static final ProEq.Band[] BANDS=ProEq.Band.values();
+    private static final String GUIDE="Коснись названия для подсказки или потяни точку вверх и вниз";
     private static final String[] NAMES={"Бас","Середина","Верх"};
     private static final int[] COLORS={0xffff914f,0xffff644e,0xffff436c};
     private static final int[] TICKS={7,4,0,-4,-7};
@@ -23,7 +25,9 @@ final class EqCurve extends View {
     private final String[] values;
     private Shader tint,shade;
     private float middle,unit;
-    private int drag=-1;
+    private int drag=-1,selected=-1;
+    private float captionSize;
+    private float offset;
     private boolean known;
 
     EqCurve(NyanHome screen,boolean pro,Change change){
@@ -42,9 +46,15 @@ final class EqCurve extends View {
 
     private int px(int n){return screen.px(n);}
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
-        middle=(h-px(94))/2f;
-        unit=Math.max(1,(middle-px(32))/limit);
+        middle=(h-px(76))/2f;
+        unit=Math.max(1,(middle-px(25))/limit);
         for(int i=0;i<count;i++)x[i]=pro?px(64)+(w-px(94))*(i+.5f)/count:w*(.18f+.32f*i);
+        if(pro){
+            paint.setTextSize(px(21));
+            float widest=0;
+            for(ProEq.Band band:BANDS)widest=Math.max(widest,paint.measureText(band.name));
+            captionSize=px(21)*Math.min(1,(x[1]-x[0]-px(6))/widest);
+        }
         tint=new LinearGradient(0,0,w,0,COLORS,null,Shader.TileMode.CLAMP);
         shade=new LinearGradient(0,0,0,middle*2,0x80ff6539,0x00fa3746,Shader.TileMode.CLAMP);
     }
@@ -52,12 +62,23 @@ final class EqCurve extends View {
     void levels(int[] steps,boolean ready){
         known=steps!=null;
         if(known)System.arraycopy(steps,0,levels,0,count);
-        if(!ready)drag=-1;
+        if(!ready && drag>=0)endDrag();
         setEnabled(ready);
         setAlpha(ready?1:.5f);
         for(int i=0;i<count;i++)values[i]=!known?"—":pro?ProEq.db(steps[i]*.5f):(steps[i]>0?"+":"")+steps[i];
-        if(pro)setContentDescription("Эквалайзер Bluetooth, 10 полос в децибелах");
+        if(pro)setContentDescription("Эквалайзер Bluetooth. "+(selected<0?GUIDE:description()));
         else setContentDescription("Бас "+values[0]+", середина "+values[1]+", верх "+values[2]);
+        invalidate();
+    }
+
+    private String description(){
+        ProEq.Band band=BANDS[selected];
+        return band.name+"   ·   "+band.frequency+"   ·   "+values[selected]+" дБ      "+band.hint;
+    }
+
+    private void focusBand(int index){
+        selected=index;
+        setContentDescription(description());
         invalidate();
     }
 
@@ -65,20 +86,45 @@ final class EqCurve extends View {
         if(!isEnabled())return false;
         switch(event.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
-                if(event.getY()>middle*2)return false;
-                drag=0;
-                while(drag+1<count && event.getX()>(x[drag]+x[drag+1])/2)drag++;
-                break;
-            case MotionEvent.ACTION_MOVE:break;
+                if(!known || unit<=0)return false;
+                // A caption gives a persistent hint without grabbing vertical scroll.
+                if(pro && event.getY()>=middle*2 && event.getY()<getHeight()-px(37)){
+                    for(int i=0;i<count;i++){
+                        if(Math.abs(event.getX()-x[i])<=(x[1]-x[0])/2){
+                            focusBand(i);
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                // Only grab a handle. Empty graph space scrolls the whole page.
+                for(int i=0;i<count;i++){
+                    if(Math.abs(event.getX()-x[i])>px(34))continue;
+                    float dy=event.getY()-(middle-levels[i]*unit);
+                    if(Math.abs(dy)>px(34))return false;
+                    drag=i;
+                    if(pro)focusBand(i);
+                    offset=dy;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    invalidate();
+                    return true;
+                }
+                return false;
+            case MotionEvent.ACTION_MOVE:if(drag<0)return true;break;
             case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:drag=-1;invalidate();return true;
+            case MotionEvent.ACTION_CANCEL:endDrag();return true;
             default:return true;
         }
-        if(drag<0)return false;
-        int n=Math.round((middle-event.getY())/unit);
+        int n=Math.round((middle-event.getY()+offset)/unit);
         change.step(drag,Math.max(-limit,Math.min(limit,n)));
         invalidate();
         return true;
+    }
+
+    private void endDrag(){
+        drag=-1;
+        if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);
+        invalidate();
     }
 
     @Override protected void onDraw(Canvas canvas){
@@ -94,17 +140,14 @@ final class EqCurve extends View {
             canvas.drawText((tick>0?"+":"")+tick,px(34),line+px(6),paint);
         }
         for(int i=0;i<count;i++){
-            paint.setColor(0x20ffffff);
+            paint.setColor(i==selected?0x8069efd5:0x20ffffff);
             canvas.drawLine(x[i],px(24),x[i],middle*2,paint);
             if(known)y[i]=middle-levels[i]*unit;
             if(pro){
                 paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(px(21));
-                paint.setColor(i==drag?WHITE:DIM);
-                canvas.drawText(ProEq.LABELS[i],x[i],getHeight()-px(64),paint);
-                paint.setColor(i==drag?MINT:WHITE);
-                paint.setTextSize(px(28));
-                canvas.drawText(values[i],x[i],getHeight()-px(26),paint);
+                paint.setTextSize(captionSize);
+                paint.setColor(i==selected?MINT:WHITE);
+                canvas.drawText(BANDS[i].name,x[i],getHeight()-px(51),paint);
                 continue;
             }
             float baseline=getHeight()-px(42);
@@ -120,10 +163,13 @@ final class EqCurve extends View {
             canvas.drawText(NAMES[i],left,baseline-px(4),paint);
         }
         if(pro){
-            paint.setTextSize(px(17));
-            paint.setColor(DIM);
-            canvas.drawText("Гц",px(34),getHeight()-px(64),paint);
-            canvas.drawText("дБ",px(34),getHeight()-px(26),paint);
+            paint.setTextSize(px(19));
+            paint.setColor(selected>=0?MINT:DIM);
+            String help=selected<0?GUIDE:description();
+            float available=getWidth()-px(40);
+            float width=paint.measureText(help);
+            if(width>available)paint.setTextSize(px(19)*available/width);
+            canvas.drawText(help,getWidth()/2f,getHeight()-px(14),paint);
         }
         if(!known)return;
         path.rewind();

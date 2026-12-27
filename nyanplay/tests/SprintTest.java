@@ -121,6 +121,50 @@ public class SprintTest {
             assert r.rolling() && r.measuring();near(r.kmh,101);
             send(r,.35,104);near(r.rollingTime,.2);assert r.attempt==1;
         }
+        // Open at rest, already in D. Android may reorder initial property delivery.
+        for(String order:new String[]{"SGV","SVG","VGS","VSG","GSV","GVS"}){
+            r=new Sprint(()->{});
+            r.resetFeed("wait","valid");
+            for(char event:order.toCharArray()){
+                if(event=='S')send(r,0,0);
+                if(event=='V')r.validity(true);
+                if(event=='G')r.gear(3);
+            }
+            assert r.ready():order;
+            for(int i=1;i<=60;i++)send(r,i*.05,i*.6);
+            assert r.attempt==1 && r.measuring() && !r.estimated:order;
+            near(r.elapsed,3);near(r.metres,15);
+        }
+        r=new Sprint(()->{});r.validity(true);r.gear(0);send(r,0,0);
+        assert !r.ready();r.gear(3);assert r.ready();send(r,.1,4);assert r.measuring();
+        r=ready();send(r,.1,Double.NaN);send(r,.2,4);assert r.measuring();near(r.elapsed,.2);
+        r=ready();r.expire(ns(5));assert !r.ready() && r.quietZero && !r.retry();
+        send(r,5.1,1);send(r,5.2,3);assert r.estimated && r.measuring();
+        near(r.elapsed,.1);near(r.metres,.2/3.6);
+        for(boolean firstSpeed:new boolean[]{false,true}){
+            r=new Sprint(()->{});r.resetFeed("opening","waiting");
+            if(firstSpeed)r.sample(ns(0),ns(5),0);
+            r.gear(3);r.validity(true);
+            if(!firstSpeed)r.sample(ns(0),ns(5),0);
+            assert !r.ready() && r.quietZero && Double.isNaN(r.kmh);
+            send(r,5.1,1);send(r,5.2,3);assert r.measuring() && r.estimated;
+            near(r.elapsed,.1);
+        }
+        r=new Sprint(()->{});r.resetFeed("opening","waiting");r.gear(3);r.validity(true);
+        r.sample(ns(0),ns(5),0);r.unavailable("error");send(r,5.1,3);assert !r.measuring();
+        r=ready();send(r,4,3);assert r.estimated && r.measuring();near(r.elapsed,0);
+        r=ready();send(r,4,30);assert !r.measuring();
+        r=ready();r.expire(ns(2));r.resetFeed("lost","waiting");r.gear(3);r.validity(true);
+        send(r,3,2);send(r,3.1,5);assert !r.measuring();
+        r=ready();r.expire(ns(2));r.unavailable("lost");send(r,3,3);assert !r.measuring();
+        r=ready();r.gear(1);send(r,.1,0);r.gear(3);send(r,.2,6);assert !r.measuring();
+        r=new Sprint(()->{});r.validity(true);send(r,0,0);send(r,.1,2);
+        r.gear(3);send(r,.2,4);assert !r.measuring();
+        r=new Sprint(()->{});r.gear(3);r.validity(true);
+        send(r,0,30);send(r,.1,0);assert !r.ready();send(r,.2,35);assert !r.measuring();
+        send(r,.3,0);send(r,.4,0);assert r.ready();send(r,.5,4);assert r.measuring();
+        System.out.println("OK D start: six event orders, single zero, 15m, sparse idle, reverse, false zero, disconnect");
+
         SprintReadout ui=new SprintReadout();
         ui.update(0,40,false);assert ui.tenths==400 && !ui.moving;
         ui.update(400,45,false);assert ui.moving;

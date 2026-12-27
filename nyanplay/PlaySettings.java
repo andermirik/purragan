@@ -178,6 +178,8 @@ public final class PlaySettings extends PhoneWindowActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs=getSharedPreferences(PREFERENCES,MODE_PRIVATE);
+        // Settings can be the first entry after installation, without MainActivity.
+        if(BluetoothEqService.enabled(this))BluetoothEqService.sync(this,false);
         pendingMode=selectedMode();
         if(getIntent().getBooleanExtra("updates",false))page=5;
         if(getIntent().getBooleanExtra(INTERNET_ONLY,false))page=INTERNET;
@@ -214,6 +216,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private void render() {
+        if(page!=1 && stockEq!=null)stockEq.pause();
         Tab selected=selectTab();
         for(int i=0;i<pages.length;i++) {
             if(pages[i]!=null)pages[i].setVisibility(i==page?View.VISIBLE:View.GONE);
@@ -221,6 +224,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         if(pages[page]!=null) {
             list=pages[page].rows;
             if(page==5)releases.resume();
+            if(page==1)showEq();
             if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
             if(page==INTERNET)refreshInternet();
             if(page==MIC)enterMic();
@@ -255,6 +259,11 @@ public final class PlaySettings extends PhoneWindowActivity {
             scroll.addView(rows);
             addView(scroll,new LinearLayout.LayoutParams(0,-1,1));
 
+            if(tab.id==1){
+                sync=null;
+                rows.setPadding(px(PAGE_INSET),px(16),px(PAGE_INSET),px(32));
+                return;
+            }
             LinearLayout header=box(false);
             LinearLayout titles=box(true);
             TextView title=CarMenu.heading(screen,tab.title);
@@ -376,6 +385,12 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private LinearLayout options(String[] options,int selected,Choice change,boolean draggable) {
+        LinearLayout track=optionTrack(options,selected,change,draggable);
+        add(list,track,86,14);
+        return track;
+    }
+
+    private LinearLayout optionTrack(String[] options,int selected,Choice change,boolean draggable) {
         LinearLayout track=box(false);
         track.setBackground(tile(PANEL,21));
         track.setPadding(px(6),px(6),px(6),px(6));
@@ -400,7 +415,6 @@ public final class PlaySettings extends PhoneWindowActivity {
             track.addView(item,new LinearLayout.LayoutParams(0,-1,1));
         }
         highlight(items,selected);
-        add(list,track,86,14);
         return track;
     }
     private void highlight(TextView[] items,int selected) {
@@ -615,28 +629,79 @@ public final class PlaySettings extends PhoneWindowActivity {
         putText(networkWarning,hint);
     }
 
+    private boolean proChoice;
+    private LinearLayout eqTrack;
+    private StockEqEditor stockEq;
+    private BluetoothEqEditor bluetoothEq;
+    private TextView speakers;
+
+    void allowEqSwitch(boolean enabled){
+        setControlsEnabled(eqTrack,enabled);
+        speakers.setEnabled(enabled);
+    }
+
+    void showStockEq(){
+        eqTrack.getChildAt(0).performClick();
+    }
+
+    private void showEq(){
+        if(eqTrack==null)return;
+        stockEq.body.setVisibility(proChoice?View.GONE:View.VISIBLE);
+        bluetoothEq.body.setVisibility(proChoice?View.VISIBLE:View.GONE);
+        if(proChoice){
+            stockEq.pause();
+            bluetoothEq.refresh();
+        }else if(settingsActive)stockEq.resume();
+    }
+
     private void sound() {
-        section("Звук с iPhone");
+        LinearLayout top=box(false);
+        TextView title=CarMenu.heading(screen,"Эквалайзер");
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(33));
+        title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        top.addView(title,px(232),-1);
+        proChoice=BluetoothEqService.enabled(this);
+        eqTrack=optionTrack(new String[]{"Штатный · 3 полосы","Purragan · 10 полос"},proChoice?1:0,i->{
+            proChoice=i==1;
+            showEq();
+        },true);
+        for(int i=0;i<2;i++)((TextView)eqTrack.getChildAt(i)).setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(20));
+        top.addView(eqTrack,new LinearLayout.LayoutParams(0,-1,1));
+        speakers=screen.button("Динамики  ›",false,()->open(new Intent()
+                .setClassName("com.incall.apps.setting","com.incall.apps.setting.mvp.MvpDetailActivityPage")
+                .putExtra("destination_page","sound_effect_page"),
+                "Откройте настройки звука в штатном меню автомобиля."));
+        speakers.setPadding(0,0,0,0);
+        speakers.setContentDescription("Баланс и режимы динамиков");
+        LinearLayout.LayoutParams link=new LinearLayout.LayoutParams(px(175),-1);
+        link.leftMargin=px(16);
+        top.addView(speakers,link);
+        add(list,top,70,0);
+        stockEq=new StockEqEditor(this,screen);
+        bluetoothEq=new BluetoothEqEditor(this,screen);
+        add(list,stockEq.body,-1,12);
+        add(list,bluetoothEq.body,-1,12);
+        showEq();
+
+        LinearLayout source=box(false);
+        source.addView(text("Звук с iPhone",24,WHITE),px(192),-1);
         String route=audioRoute(this);
         int selected=HYBRID.equals(route)?1:WIFI_AUDIO.equals(route)?2:0;
         String[] hints={"Музыка и голос по Bluetooth.",
                 "Музыка по Bluetooth. Микрофон CarPlay, если его выберет iPhone.",
                 "Музыка и голос через CarPlay по Wi-Fi."};
         TextView hint=text(hints[selected],21,DIM);
-        slider(new String[]{"Bluetooth","Bluetooth + микрофон CarPlay","CarPlay по Wi-Fi"},selected,i->{
+        LinearLayout routes=optionTrack(new String[]{"Bluetooth","Гибрид","CarPlay по Wi-Fi"},selected,i->{
             prefs.edit().putBoolean("wifi_audio",i==2).putBoolean("carplay_voice",i==1).apply();
             BluetoothEqService.sync(this,false);
+            bluetoothEq.refresh();
             hint.setText(hints[i]+" Применится при возврате в CarPlay.");
-        });
-        add(list,hint,-1,12);
-        row("Эквалайзер Bluetooth","10 полос  ›",()->open(new Intent(this,BluetoothEqActivity.class)));
-        row("Штатный эквалайзер","3 полосы  ›",()->open(new Intent(this,EqualizerActivity.class)));
-        row("Баланс салона","Открыть на ГУ  ›",()->open(new Intent()
-                .setClassName("com.incall.apps.setting","com.incall.apps.setting.mvp.MvpDetailActivityPage")
-                .putExtra("destination_page","sound_effect_page"),
-                "Откройте настройки звука в штатном меню автомобиля."));
+        },true);
+        source.addView(routes,new LinearLayout.LayoutParams(0,-1,1));
+        add(list,source,68,14);
+        add(list,hint,-1,8);
+        section("При запуске");
         toggle("Запускать музыку iPhone при старте","bt_on_open",false);
-        section("Когда ГУ просыпается");
         toggle("Открывать CarPlay","boot",true);
         row("Громкость на руле","Службы Android  ›",()->open(
                 new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
@@ -982,6 +1047,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         super.onResume();
         dev.univ.nyanui.NyanHome.foreground(this,true);
         settingsActive=true;
+        if(page==1)showEq();
         if(page==5)releases.resume();
         if(page==MIC)enterMic();
         observed=false;
@@ -1012,6 +1078,10 @@ public final class PlaySettings extends PhoneWindowActivity {
             }
             if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
             if(page==MIC && bluetoothPanel)refreshMicDsp();
+            if(page==1){
+                if(proChoice)bluetoothEq.refresh();
+                else stockEq.refreshDsp();
+            }
             if(page==INTERNET)refreshInternet();
             if(page!=0) {
                 screen.postDelayed(this,500);
@@ -1036,6 +1106,7 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     @Override protected void onDestroy() {
         if(releases!=null)releases.close();
+        if(stockEq!=null)stockEq.destroy();
         worker.quitSafely();
         super.onDestroy();
     }
@@ -1073,6 +1144,7 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     @Override protected void onPause() {
         settingsActive=false;
+        if(stockEq!=null)stockEq.pause();
         if(page==MIC)leaveMic();
         generation++;
         displayed=null;

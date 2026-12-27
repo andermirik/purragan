@@ -20,7 +20,8 @@ public final class BootReceiver extends BroadcastReceiver {
         Context app=c.getApplicationContext();
         SuperRaceService.sync(app);
         HfpGainService.sync(app,!updated);
-        BluetoothEqService.sync(app,!updated);
+        // An already running EQ service has its own protected HU wake receiver.
+        BluetoothEqService.sync(app,Intent.ACTION_BOOT_COMPLETED.equals(action));
         IsgMemory.sync(app);
         LocalWifiService.watch(app);
         // Package replacement kills the old registered wake receiver. Re-arm it

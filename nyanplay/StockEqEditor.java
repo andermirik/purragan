@@ -7,45 +7,83 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** A short-lived editor. Only explicit Apply/Restore actions can write to the car. */
-public final class EqualizerActivity extends EqPage {
+final class StockEqEditor extends EqPage {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private CarServiceAdapter adapter;
     private volatile int request;
     private long observed=-1;
-    private boolean busy,writing;
+    private int dspRevision;
+
+    void refreshDsp(){
+        if(visible && !busy && !uncertain && dspRevision!=ProfileDsp.finished()){
+            dspRevision=ProfileDsp.finished();
+            refresh();
+        }
+    }
+    private boolean busy,writing,dirty,visible,uncertain;
+    private State draftBase;
     private State current,original;
 
-    @Override protected String title(){return "Штатный EQ";}
-
-    @Override protected void content(){
+    StockEqEditor(PlaySettings host,dev.univ.nyanui.NyanHome screen){
+        super(host,screen);
         String[] names=new String[profiles.length];
         for(int i=0;i<names.length;i++)names[i]=profiles[i].label;
         editor(false,names,i->{steps=profiles[i].levels();edited();},
                 (band,n)->{if(steps[band]!=n){steps[band]=n;edited();}},
-                ()->run(draft()),()->run(original),this::refresh);
+                this::applySelection,()->run(original,false),this::reloadValues);
+        update();
+    }
+
+    private void applySelection(){
+        if(writing || uncertain)return;
+        if(!dirty && BluetoothEqService.enabled(host)){
+            BluetoothEqService.disable(host);
+            if(current!=null && !busy)loaded(current);
+            update();
+        }else if(!busy && current!=null && dirty){
+            run(draft(),BluetoothEqService.enabled(host));
+        }
     }
 
     private void update(){
         boolean ready=!busy && current!=null;
         enableControls(ready);
-        enable(apply,ready && !current.same(draft()));
+        boolean switching=BluetoothEqService.enabled(host);
+        apply.setText(uncertain?"Нужна сверка":switching && !dirty?"На штатный":writing?"Применяем…":"Применить");
+        enable(apply,!uncertain && ((switching && !dirty && !writing) || (ready && dirty)));
         enable(undo,ready && original!=null && !current.same(original));
         enable(reload,!busy);
+        host.allowEqSwitch(!writing);
     }
 
-    @Override protected void onResume(){super.onResume();refresh();}
-    @Override protected void onPause(){
+    void resume(){
+        if(visible)return;
+        visible=true;
+        dspRevision=ProfileDsp.finished();
+        refresh();
+    }
+    void pause(){
+        if(!visible)return;
+        visible=false;
+        uncertain|=writing;
         request++;
         if(adapter!=null)adapter.close();
         adapter=null;
         current=null;
         observed=-1;
-        super.onPause();
+        busy=writing=false;
+        host.allowEqSwitch(true);
     }
-    @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
+    void destroy(){pause();worker.shutdownNow();}
+
+    private void reloadValues(){
+        dirty=false;
+        draftBase=null;
+        refresh();
+    }
 
     private void refresh(){
-        if(adapter!=null && adapter.isConnected()){run(null);return;}
+        if(adapter!=null && adapter.isConnected()){run(null,false);return;}
         if(adapter!=null)adapter.close();
         current=null;
         busy=true;
@@ -54,7 +92,7 @@ public final class EqualizerActivity extends EqPage {
         status.setText("");
         update();
         int id=++request;
-        adapter=CarServiceAdapter.open(this,this::connectionChanged);
+        adapter=CarServiceAdapter.open(host,this::connectionChanged);
         body.postDelayed(()->{if(id==request)failed(false);},8000);
     }
 
@@ -65,7 +103,7 @@ public final class EqualizerActivity extends EqPage {
         }else if(observed!=adapter.generation()){
             current=null;
             observed=adapter.generation();
-            run(null);
+            run(null,false);
         }
     }
 
@@ -79,11 +117,13 @@ public final class EqualizerActivity extends EqPage {
         }
     }
 
-    private void run(State target){
+    private void run(State target,boolean switchAfter){
+        if(!visible)return;
         if(adapter==null || !adapter.isConnected() || adapter.generation()!=observed){
             failed(target!=null);
             return;
         }
+        if(target!=null)ProfileDsp.cancel();
         Session session=new Session();
         State expected=current;
         busy=true;
@@ -93,30 +133,44 @@ public final class EqualizerActivity extends EqPage {
         worker.execute(()->{
             try {
                 session.check();
-                State value=exchange(session,expected,target);
+                State value;
+                synchronized(SoundEq.class){
+                    session.check();
+                    value=exchange(session,expected,target);
+                }
                 session.check();
-                runOnUiThread(()->{
+                host.runOnUiThread(()->{
                     if(request!=session.id)return;
                     if(!adapter.isConnected() || observed!=adapter.generation()){failed(target!=null);return;}
                     if(original==null || original.part!=value.part)original=value;
+                    boolean preserve=target==null && dirty && value.same(draftBase);
+                    boolean replaced=target==null && dirty && !preserve;
                     current=value;
-                    busy=false;
-                    loaded(value);
+                    busy=writing=uncertain=false;
+                    if(target!=null && (switchAfter || (!BluetoothEqService.enabled(host) && ProfileDsp.hasBackup(host))))
+                        BluetoothEqService.disable(host,true);
+                    if(preserve)edited();
+                    else loaded(value);
+                    if(replaced)status.setText("ГУ изменило настройки. Кривая обновлена.");
                     if(target!=null)status.setText(value.same(original)?"Исходные настройки возвращены.":"ГУ подтвердило настройку.");
                     update();
                 });
             }catch(Exception | LinkageError failure){
-                runOnUiThread(()->{if(request==session.id)failed(target!=null);});
+                host.runOnUiThread(()->{if(request==session.id)failed(target!=null);});
             }
         });
     }
 
     private void failed(boolean writing){
         request++;
+        uncertain|=writing;
+        this.writing=false;
+        dirty=false;
+        draftBase=null;
         busy=false;
         current=null;
-        active.setText(writing?"Нет подтверждения":"Нет данных");
-        status.setText(writing?"Настройки могли измениться. Нажмите «Обновить» перед новой попыткой.":"Нажмите «Обновить» или откройте штатный эквалайзер через «Баланс салона».");
+        active.setText(uncertain?"Нет подтверждения":"Нет данных");
+        status.setText(uncertain?"Сверьте настройки кнопкой ↻.":"Нажмите ↻ или откройте «Динамики».");
         update();
     }
 
@@ -126,21 +180,37 @@ public final class EqualizerActivity extends EqPage {
     private State draft(){return current.custom(steps);}
     private void loaded(State value){
         steps=value.levels();
+        dirty=false;
+        draftBase=null;
         active.setText("На ГУ · "+value.name());
+        if(BluetoothEqService.enabled(host)){
+            status.setText(value.mode==SoundEq.CUSTOM?"«На штатный» отключит EQ Purragan.":
+                    "График ручного EQ. Purragan пока включён.");
+            return;
+        }
+        if(!ProfileDsp.label().isEmpty()){
+            status.setText(ProfileDsp.label());
+            return;
+        }
         status.setText(value.mode==SoundEq.CUSTOM?"Потяните точку вверх или вниз.":
-                "На графике сохранённый ручной профиль. «Применить» включит его вместо заводского.");
+                "На графике ручной профиль ГУ.");
     }
 
     private void edited(){
         if(current.same(draft()))loaded(current);
-        else status.setText("Нажмите «Применить», чтобы услышать изменения.");
+        else {
+            dirty=true;
+            draftBase=current;
+            active.setText("На ГУ · "+current.name());
+            status.setText(BluetoothEqService.enabled(host)?"Применение отключит EQ Purragan.":"Есть несохранённые изменения");
+        }
         update();
     }
 
     private void enableControls(boolean ready){
         curve.levels(current==null?null:steps,ready);
         for(int i=0;i<profiles.length;i++){
-            boolean selected=current!=null && profiles[i].matches(steps);
+            boolean selected=current!=null && (dirty || current.mode==SoundEq.CUSTOM) && profiles[i].matches(steps);
             select(i,selected,ready);
         }
     }
@@ -150,7 +220,7 @@ public final class EqualizerActivity extends EqPage {
         SoundEq.Port port=new SoundEq.Port(){
             public int part(){
                 session.check();
-                return Settings.Global.getInt(getContentResolver(),"car.vehicle.hard.part",-1);
+                return Settings.Global.getInt(host.getContentResolver(),"car.vehicle.hard.part",-1);
             }
             public int mode()throws Exception {session.check();return audio.getEqMode();}
             public float read(int band)throws Exception {session.check();return audio.getEqBandFreq(band);}

@@ -121,8 +121,7 @@ public class MenuTest {
    page.onBackPressed();
    assert page.finished && page.attempts.isEmpty();
   }
-  for(Class<?> type:new Class<?>[]{PlaySettings.class,SuperPurr.class,LaunchControl.class,
-                                     BluetoothEqActivity.class,EqualizerActivity.class}){
+  for(Class<?> type:new Class<?>[]{PlaySettings.class,SuperPurr.class,LaunchControl.class}){
    assert PhoneWindowActivity.class.isAssignableFrom(type);
   }
   CarMenu home=new CarMenu();
@@ -134,7 +133,7 @@ public class MenuTest {
   race.onStop();c.onBindingDied(null);assert CarMenu.clients==0;
   home.reject=true;home.onStart();home.onStop();
   home.security=true;home.onStart();home.onStop();assert CarMenu.clients==0;
-  System.out.println("OK phone window bindings: settings, EQ, Super Purr, overlap, reconnect, late callback and denial");
+  System.out.println("OK phone window bindings: settings with inline EQ, Super Purr, overlap, reconnect, late callback and denial");
   dev.fio.livi.HostUiTest.verify();
   System.out.println("OK menu: extras, Back, double tap, rejection, both Super Purr entries return directly; host UI, errors, old wrapper and permission boundary");
  }

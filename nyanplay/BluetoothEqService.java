@@ -11,6 +11,7 @@ import static dev.univ.nyanplay.BtSession.Status;
 
 public final class BluetoothEqService extends Service {
     private static final String ENABLED="bt_eq_enabled",CURVE="bt_eq_octaves";
+    private static final String CHOICE="bt_eq_profile",CUSTOM="bt_eq_custom";
     private static final String TRACK="android.bluetooth.avrcp-controller.profile.action.TRACK_EVENT";
     private static final String PLAYBACK="android.bluetooth.avrcp-controller.profile.extra.PLAYBACK";
     private static final String SINK="android.bluetooth.a2dp-sink.profile.action.";
@@ -21,8 +22,24 @@ public final class BluetoothEqService extends Service {
     private static SharedPreferences prefs(Context c){
         return c.getSharedPreferences(PlaySettings.PREFERENCES,0);
     }
-    static boolean enabled(Context c){return prefs(c).getBoolean(ENABLED,false);}
-    static ProEq saved(Context c){return ProEq.decode(prefs(c).getString(CURVE,null));}
+    private static boolean fresh(SharedPreferences p){
+        return !p.contains(ENABLED) && !p.contains(CURVE) && !p.contains(CHOICE);
+    }
+    static boolean enabled(Context c){
+        SharedPreferences p=prefs(c);
+        return p.getBoolean(ENABLED,false) || fresh(p);
+    }
+    static ProEq saved(Context c){
+        SharedPreferences p=prefs(c);
+        if(fresh(p))return ProEq.Profile.PURR.eq;
+        return ProEq.restore(p.getString(CHOICE,null),p.getString(CURVE,null));
+    }
+    static ProEq custom(Context c){
+        String slot=prefs(c).getString(CUSTOM,"");
+        int split=slot.indexOf(':');
+        if(split<1)return null;
+        return ProEq.restore(slot.substring(0,split),slot.substring(split+1));
+    }
     static boolean bluetooth(Context c){return !PlaySettings.WIFI_AUDIO.equals(PlaySettings.audioRoute(c));}
     static String label(Context c){
         if(!enabled(c))return OFF;
@@ -33,21 +50,38 @@ public final class BluetoothEqService extends Service {
     static boolean confirmed(Context c){return active && enabled(c) && bluetooth(c);}
     private static void publish(String message,boolean ready){active=ready;status=message;}
     static void apply(Context c,ProEq target){
-        prefs(c).edit().putString(CURVE,target.encode()).putBoolean(ENABLED,true).apply();
+        SharedPreferences.Editor edit=prefs(c).edit().putString(CURVE,target.encode()).putBoolean(ENABLED,true);
+        if(target.mode!=null){
+            edit.putString(CHOICE,target.key());
+            ProEq manual=target.preset()==null?target:saved(c);
+            if(manual!=null && manual.preset()==null){
+                ProEq.Mode mode=manual.mode==null?ProEq.Mode.STEREO:manual.mode;
+                edit.putString(CUSTOM,mode.name()+":"+manual.encode());
+            }
+        }
+        edit.apply();
         sync(c,true);
     }
-    static void disable(Context c){
-        prefs(c).edit().putBoolean(ENABLED,false).apply();
+    static void disable(Context c){disable(c,false);}
+    static void disable(Context c,boolean keepStock){
+        SharedPreferences.Editor edit=prefs(c).edit().putBoolean(ENABLED,false);
+        if(keepStock)edit.putBoolean(ProfileDsp.KEEP_STOCK,true);
+        edit.apply();
         sync(c,false);
     }
     static void sync(Context c,boolean refresh){
         Intent intent=new Intent(c,BluetoothEqService.class);
         if(!enabled(c) || !bluetooth(c) || saved(c)==null){
+            ProfileDsp.schedule(c,0);
             publish(enabled(c)?"Проверьте профиль и источник":OFF,false);
-            if(instance!=null)c.stopService(intent);
+            if(instance!=null){
+                instance=null;
+                c.stopService(intent);
+            }
             return;
         }
         if(instance!=null && !refresh)return;
+        ProfileDsp.cancel();
         publish("Ищем музыку Bluetooth…",false);
         try{c.startForegroundService(intent);}
         catch(RuntimeException denied){publish("ГУ не запустило эквалайзер",false);}
@@ -64,6 +98,13 @@ public final class BluetoothEqService extends Service {
     private volatile int generation;
     private volatile Boolean supported;
 
+    // Also listen when the user turned off automatic opening of CarPlay.
+    private boolean wakeRegistered;
+    private final BroadcastReceiver wake=new BroadcastReceiver(){
+        @Override public void onReceive(Context c,Intent intent){
+            if(BootReceiver.ACTION_BOOT_HU.equals(intent.getAction()))restoreProfile();
+        }
+    };
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent intent){
             String action=intent.getAction();
@@ -106,6 +147,10 @@ public final class BluetoothEqService extends Service {
                 new NotificationChannel(channel,"Эквалайзер Bluetooth",NotificationManager.IMPORTANCE_LOW));
         startForeground(69,new Notification.Builder(this,channel).setSmallIcon(getApplicationInfo().icon)
                 .setContentTitle("Purragan").setContentText("Эквалайзер Bluetooth").build());
+        try{
+            registerReceiver(wake,new IntentFilter(BootReceiver.ACTION_BOOT_HU),android.Manifest.permission.REBOOT,null);
+            wakeRegistered=true;
+        }catch(RuntimeException denied){android.util.Log.w("Purragan","EQ wake unavailable");}
         audio=getSystemService(AudioManager.class);
         IntentFilter events=new IntentFilter(TRACK);
         events.addAction(SINK+"CONNECTION_STATE_CHANGED");
@@ -126,9 +171,16 @@ public final class BluetoothEqService extends Service {
             stopSelf(id);
             return START_NOT_STICKY;
         }
+        restoreProfile();
+        return START_STICKY;
+    }
+
+    private void restoreProfile(){
+        ProEq target=saved(this);
+        if(instance!=this || !enabled(this) || !bluetooth(this) || target==null)return;
+        if(target.mode!=null)ProfileDsp.schedule(this,target.mode.code);
         if(Boolean.FALSE.equals(supported))supported=null;
         request(100);
-        return START_STICKY;
     }
 
     private void request(int delay){
@@ -176,7 +228,7 @@ public final class BluetoothEqService extends Service {
             if(!current(token))return;
             binding.release();
             if(current(token))publish(failure instanceof SecurityException?"ГУ отказало в доступе":
-                    "ГУ не подтвердило эффект. Нажмите «Повторить»",false);
+                    "ГУ не подтвердило эффект",false);
         }
     }
 
@@ -190,6 +242,7 @@ public final class BluetoothEqService extends Service {
     @Override public void onDestroy(){
         if(instance==this){instance=null;publish("Служба остановлена",false);}
         generation++;
+        if(wakeRegistered)unregisterReceiver(wake);
         if(registered)unregisterReceiver(receiver);
         if(observing)audio.unregisterAudioPlaybackCallback(callback);
         main.removeCallbacksAndMessages(null);

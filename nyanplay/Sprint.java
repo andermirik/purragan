@@ -12,7 +12,9 @@ final class Sprint {
     private long pendingDrop;
     private double dropSpeed;
     private double previous=Double.NaN,creep,rollingStart;
-    private boolean gearMissing=true;
+    private boolean gearMissing=true,reverse,invalid,moved,estimatedCandidate;
+    private boolean initialSpeed;
+    boolean quietZero,estimated;
     boolean fromRoll;
     int attempt,launchSwitch,switchReading;
     private int candidateSwitch;
@@ -20,10 +22,22 @@ final class Sprint {
     Sprint(Runnable changed){this.changed=changed;}
 
 
-    boolean retry(){return Double.isNaN(kmh) || !validIssue.isEmpty() || gearMissing;}
+    boolean retry(){return (!quietZero && Double.isNaN(kmh)) || !validIssue.isEmpty() || gearMissing;}
     boolean rolling(){return rollingStart>0;}
     boolean measuring(){return phase==Phase.RUNNING || rolling();}
-    boolean stationary(){return zeroSince!=0 && last-zeroSince>=300_000_000L;}
+    boolean stationary(){
+        return zeroSince!=0 && (!moved || last-zeroSince>=CONFIRM_DROP) && blocked().isEmpty();
+    }
+    boolean ready(){return kmh==0 && stationary();}
+    boolean starting(){return candidate!=0;}
+    void resetFeed(String why,String waiting){
+        unavailable(why);
+        gear(-1);
+        validIssue=waiting;
+        invalid=moved=false;
+        initialSpeed=true;
+        last=0;
+    }
     String blocked(){
         if(!speedIssue.isEmpty())return speedIssue;
         if(!validIssue.isEmpty())return validIssue;
@@ -36,6 +50,7 @@ final class Sprint {
             reason=why;
         }
         zeroSince=candidate=pendingDrop=0;
+        initialSpeed=quietZero=estimatedCandidate=false;
         previous=Double.NaN;
         rollingStart=0;
         if(twoHundred==0)rollingTime=0;
@@ -50,22 +65,40 @@ final class Sprint {
     // A bad event must never move last forward. Only a fresh, accepted pair
     // can bridge a hole. expire() also runs when the source goes silent.
     void missed(String why,long now){
+        if(!measuring() && (stationary() || starting()) && now-last<=GAP){
+            kmh=Double.NaN;
+            return;
+        }
         if(!measuring() || now-last>GAP)unavailable(why);
     }
 
     void expire(long now){
-        if(!Double.isNaN(kmh) && now-last>GAP)unavailable("Пропал сигнал скорости");
+        if(now-last<=GAP || (Double.isNaN(kmh) && zeroSince==0 && !starting()))return;
+        if(ready() && !measuring()){
+            // Some feeds only send changes at rest. Do not claim a fresh speed
+            // or count the time since that zero towards the next sprint.
+            quietZero=true;
+            previous=kmh=Double.NaN;
+            zeroSince=0;
+            return;
+        }
+        unavailable("Пропал сигнал скорости");
     }
 
     void gear(int code){
         // C281 gear-shift vector, not the Android GEAR_SELECTION bitmask.
+        reverse=code==1;
         gearMissing=code<0 || code>=14;
         gearIssue=code==1?"Задний ход":gearMissing?"Нет данных о передаче":
                 code<3?"Нет передней передачи":"";
-        if(!gearIssue.isEmpty() && !(gearMissing && measuring()))stop(gearIssue);
+        if(!gearIssue.isEmpty() && !(gearMissing && measuring())){
+            if(!reverse && !gearMissing && zeroSince!=0 && !measuring())return;
+            stop(gearIssue);
+        }
     }
 
     void validity(boolean valid){
+        invalid=!valid;
         validIssue=valid?"":"ГУ не подтверждает скорость";
         if(!valid && !measuring())stop(validIssue);
     }
@@ -73,6 +106,7 @@ final class Sprint {
     private void begin(boolean rollingOnly){
         attempt++;
         fromRoll=rollingOnly;
+        estimated=!rollingOnly && estimatedCandidate;
         phase=rollingOnly?Phase.IDLE:Phase.RUNNING;
         launchSwitch=rollingOnly?switchReading:candidateSwitch;
         elapsed=metres=hundred=exitKmh=rollingTime=twoHundred=rollingStart=0;
@@ -81,10 +115,39 @@ final class Sprint {
 
     // C281 consumers use the raw 0..320 scale. Keep OEM units at the input boundary.
     void sample(long time,long now,double speed){
+        // An on-change property can deliver an old parked value once at
+        // subscription. It is never a measured start or a current speed.
+        boolean first=initialSpeed;
+        initialSpeed=false;
+        if(first && time>0 && now-time>GAP && speed==0 && !reverse && !invalid){
+            last=time;
+            speedIssue="";
+            quietZero=true;
+            return;
+        }
         if(time>0 && time<=Math.max(last,pendingDrop))return;
         if(time<=0 || time>now || now-time>GAP){missed("Нет свежих данных скорости",now);return;}
         if(!Double.isFinite(speed) || speed<0 || speed>320){missed("Некорректная скорость",now);return;}
-        if(time-last>GAP && last!=0)unavailable("Разрыв данных скорости");
+        if(time-last>GAP && last!=0 && !quietZero)expire(time);
+        if(quietZero){
+            quietZero=false;
+            if(speed>0 && speed<=3 && blocked().isEmpty()){
+                candidate=time;
+                estimatedCandidate=true;
+                candidateSwitch=switchReading;
+                creep=0;
+                last=time;
+                previous=kmh=speed;
+                moved=true;
+                if(speed>=3){
+                    begin(false);
+                    start=candidate;
+                    candidate=0;
+                    changed.run();
+                }
+                return;
+            }
+        }
         if(measuring() && (gearMissing || !validIssue.isEmpty()))return;
 
         // Confirm a drop over time, including on high-rate feeds. Keep the
@@ -111,17 +174,27 @@ final class Sprint {
         last=time;
         kmh=speed;
         speedIssue="";
-        if(!blocked().isEmpty())return;
-        previous=speed;
-        if(speed==0){
+        // The three initial properties can arrive in any order. Keep a fresh
+        // zero while waiting, but require forward gear and VALID before motion.
+        if(speed==0 && !reverse && !invalid){
             if(zeroSince==0)zeroSince=time;
             candidate=0;
-        }else zeroSince=0;
+            previous=0;
+        }else{
+            zeroSince=0;
+            if(speed>0)moved=true;
+            previous=speed;
+        }
+        if(!blocked().isEmpty()){
+            if(zeroSince==0)previous=Double.NaN;
+            return;
+        }
         if(Double.isNaN(prev))return;
         double dt=(time-prevTime)*1e-9;
         double interval=(prev+speed)*dt/7.2;
         if(prev==0 && speed>0 && wasStill){
             candidate=prevTime;
+            estimatedCandidate=false;
             candidateSwitch=switchReading;
             creep=0;
         }
