@@ -32,7 +32,7 @@ public final class PhoneJoin extends Activity {
     private long nextRequest;
     private boolean edit, auto;
     private PhoneWifi selector;
-    private boolean internet,probing;
+    private boolean internet,probing,receiverStarted;
     private int probeGeneration;
     private Network checkedNetwork;
     private TextView internetStatus,internetAction;
@@ -69,7 +69,7 @@ public final class PhoneJoin extends Activity {
         checkedNetwork=null;
         if(picker!=null){picker.close();picker=null;}
         timer.removeCallbacksAndMessages(null);
-        dev.univ.nyanui.NyanHome.foreground(this,false);
+        if(!receiverStarted)NyanHome.foreground(this,false);
         super.onPause();
     }
 
@@ -447,6 +447,7 @@ public final class PhoneJoin extends Activity {
                     .putExtra("skip_race_tone",getIntent().getBooleanExtra("skip_race_tone",false))
                     .putExtra("bt_on_open",getIntent().getBooleanExtra("bt_on_open",false))
                     .putExtra("audio_route",getIntent().getStringExtra("audio_route")));
+                receiverStarted=true;
                 finish();
                 return;
             }

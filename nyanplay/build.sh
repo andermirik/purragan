@@ -5,7 +5,7 @@ bt="$BUILD_TOOLS"
 sdk="$ANDROID_28"
 mkdir -p assets
 "$FRIDA_PYTHON" ../super-race-hook/prepare.py
-cp ../LIVI-UNI-V-test66.apk assets/receiver.apk
+cp ../LIVI-UNI-V-test67.apk assets/receiver.apk
 mkdir -p build/classes build/dex build/api
 mkdir -p build/helper build/helper-dex assets
 javac --release 8 -cp "$sdk" -d build/helper helper/NyanWifiRegion.java

@@ -117,15 +117,40 @@ public final class PhoneWindowService extends Service {
         }
     }
 
-    private void projection(boolean visible) {
-        if(projecting!=visible) {
-            // UNI-V GlobalDataReceiver shares this flag across phone and pairing windows.
-            // Restrict delivery to the stock window owner. No call control or audio events.
-            sendBroadcast(new Intent("com.njda.aauto.broadcast")
-                    .setPackage("com.incall.apps.commonservice")
-                    .putExtra("notification",visible?"foreground":"background"));
-            projecting=visible;
+    // CommonService can restart after the initial bind. Re-send visibility on
+    // voice-channel open, including a late overlay queued by the phone service.
+    private static final String HFP_AUDIO="android.bluetooth.headsetclient.profile.action.AUDIO_STATE_CHANGED";
+    private final android.os.Handler windows=new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean watchingVoice;
+    private final Runnable reassert=()->{if(projecting)notifyWindows(true);};
+    private final android.content.BroadcastReceiver voice=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(android.content.Context context,Intent intent){
+            if(!projecting || !HFP_AUDIO.equals(intent.getAction()))return;
+            windows.removeCallbacks(reassert);
+            if(intent.getIntExtra(android.bluetooth.BluetoothProfile.EXTRA_STATE,-1)==2){
+                notifyWindows(true);
+                windows.postDelayed(reassert,500);
+            }
         }
+    };
+
+    private void notifyWindows(boolean visible){
+        dev.univ.nyanui.NyanHome.phoneWindows(this,visible);
+    }
+
+    private void projection(boolean visible) {
+        if(projecting==visible)return;
+        projecting=visible;
+        if(visible){
+            try{
+                registerReceiver(voice,new android.content.IntentFilter(HFP_AUDIO),android.Manifest.permission.BLUETOOTH,null);
+                watchingVoice=true;
+            }catch(SecurityException denied){Log.w("Purragan","Voice channel notifications unavailable");}
+        }else{
+            windows.removeCallbacks(reassert);
+            if(watchingVoice){unregisterReceiver(voice);watchingVoice=false;}
+        }
+        notifyWindows(visible);
     }
 
     private void binding(Intent intent,boolean active) {

@@ -28,6 +28,12 @@ public final class NyanHome extends FrameLayout {
                 .putExtra("notification",visible?"foreground":"background"));
     }
 
+    public static void phoneWindows(android.content.Context owner,boolean visible) {
+        owner.sendBroadcast(new Intent("com.njda.aauto.broadcast")
+                .setPackage("com.incall.apps.commonservice")
+                .putExtra("notification",visible?"foreground":"background"));
+    }
+
     public static Intent settingsIntent() {
         return new Intent().setClassName("dev.univ.nyanplay","dev.univ.nyanplay.PlaySettings");
     }

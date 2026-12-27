@@ -5,12 +5,30 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 tools = Path('/opt/homebrew/opt/openjdk/bin')
+home=(root.parent/'shared/NyanHome.java').read_text()
+phone_windows=home[home.index("    public static void phoneWindows("):home.index("    public static Intent settingsIntent()")]
 sources = {
+    'android/Manifest.java': 'package android; public class Manifest {public static class permission {public static final String BLUETOOTH="bt";}}',
+    'android/bluetooth/BluetoothProfile.java': 'package android.bluetooth; public interface BluetoothProfile {String EXTRA_STATE="state";}',
+    'android/content/Context.java': 'package android.content; public abstract class Context {public abstract void sendBroadcast(Intent i);}',
+    'android/content/BroadcastReceiver.java': 'package android.content; public abstract class BroadcastReceiver {public abstract void onReceive(Context c,Intent i);}',
+    'android/content/IntentFilter.java': 'package android.content; public class IntentFilter {public String action;public IntentFilter(String action){this.action=action;}}',
+    'android/os/Looper.java': 'package android.os; public class Looper {public static Looper getMainLooper(){return new Looper();}}',
+    'android/os/Handler.java': """package android.os;
+public class Handler {
+ public static Runnable pending;
+ public Handler(Looper main){}
+ public void postDelayed(Runnable r,long ms){assert pending==null;pending=r;}
+ public void removeCallbacks(Runnable r){if(pending==r)pending=null;}
+ public static void flush(){Runnable r=pending;pending=null;if(r!=null)r.run();}
+}""",
     'android/os/IBinder.java': 'package android.os; public interface IBinder {}',
     'android/os/Binder.java': 'package android.os; public class Binder implements IBinder {}',
     'android/content/Intent.java': '''package android.content;
 public class Intent {
  public String action,pkg,notification; public String getAction(){return action;}
+ public int state;
+ public int getIntExtra(String k,int fallback){return state;}
  public Intent(String a){action=a;}
  public Intent setPackage(String p){pkg=p;return this;}
  public Intent putExtra(String k,String v){assert k.equals("notification");notification=v;return this;}
@@ -42,7 +60,18 @@ public class SharedPreferences {
 }''',
     'android/app/Service.java': '''package android.app;
 import android.content.*; import android.os.*;
-public class Service {
+public class Service extends Context {
+ public BroadcastReceiver watcher;
+ public String watched;
+ public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,String permission,android.os.Handler handler){
+  assert watcher==null && "bt".equals(permission);
+  watcher=r;watched=f.action;return null;
+ }
+ public void unregisterReceiver(BroadcastReceiver r){assert watcher==r;watcher=null;}
+ public void audio(int state){
+  Intent i=new Intent(watched);i.state=state;
+  if(watcher!=null)watcher.onReceive(this,i);
+ }
  public static final int MODE_PRIVATE=0;
  public final SharedPreferences storedPreferences=new SharedPreferences();
  public final java.util.List<Intent> broadcasts=new java.util.ArrayList<>();
@@ -72,7 +101,7 @@ public class Settings {
 }''',
     'android/util/Log.java': '''package android.util;
 public class Log {public static int warnings;public static int w(String tag,String message){warnings++;return 0;}}''',
-    'dev/univ/nyanui/NyanHome.java': '''package dev.univ.nyanui; public class NyanHome { public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION"; public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
+    'dev/univ/nyanui/NyanHome.java': '''package dev.univ.nyanui; import android.content.Intent; public class NyanHome { '''+phone_windows+''' public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION"; public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
     'dev/univ/nyanplay/DeviceShell.java': '''package dev.univ.nyanplay;
 class DeviceShell {
  static boolean available,conflict,queryFailure;static int calls;
@@ -181,9 +210,21 @@ public class PriorityTest {
   assert !android.content.SharedPreferences.values.isEmpty();System.reject=false;
   hidden(rejected);value("0");assert android.content.SharedPreferences.values.isEmpty();System.value="1";rejected.onDestroy();settle();value("1");
   
-  PhoneWindowService actual=start("0",PlaySettings.HYBRID);
   android.content.Intent session=new android.content.Intent(dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION);
   android.content.Intent window=new android.content.Intent(dev.univ.nyanui.NyanHome.PHONE_WINDOWS);
+  PhoneWindowService overlay=start("0",PlaySettings.BLUETOOTH_AUDIO);
+  overlay.onBind(session);value("1");assert overlay.watcher==null;
+  overlay.onBind(window);assert overlay.watcher!=null;
+  overlay.audio(1);broadcasts(overlay,"foreground");
+  overlay.audio(2);android.os.Handler.flush();
+  broadcasts(overlay,"foreground","foreground","foreground");
+  overlay.audio(2);overlay.audio(0);assert android.os.Handler.pending==null;
+  overlay.audio(2);overlay.onUnbind(window);assert overlay.watcher==null && android.os.Handler.pending==null;
+  overlay.audio(2);android.os.Handler.flush();value("1");
+  broadcasts(overlay,"foreground","foreground","foreground","foreground","foreground","background");
+  overlay.onRebind(window);overlay.audio(2);overlay.onDestroy();value("0");
+  assert overlay.watcher==null && android.os.Handler.pending==null;
+  PhoneWindowService actual=start("0",PlaySettings.HYBRID);
   actual.onBind(session);value("1");broadcasts(actual);
   actual.onBind(window);actual.onUnbind(window);value("1");
   assert System.writes==1:"opening settings released Bluetooth ownership";

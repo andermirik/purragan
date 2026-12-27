@@ -159,7 +159,7 @@ public class LiviActivity extends NativeActivity {
     }
 
     private boolean stockCarplayForeground;
-    private boolean phoneWindowsBound;
+    private boolean phoneWindowsBound,phoneWindowsConnected;
     private boolean bluetoothPriorityBound;
     private final android.content.ServiceConnection bluetoothPriority = new android.content.ServiceConnection() {
         @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {}
@@ -170,9 +170,10 @@ public class LiviActivity extends NativeActivity {
         }
     };
     private final android.content.ServiceConnection phoneWindows = new android.content.ServiceConnection() {
-        @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {}
-        @Override public void onServiceDisconnected(android.content.ComponentName name) {}
+        @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {phoneWindowsConnected=true;}
+        @Override public void onServiceDisconnected(android.content.ComponentName name) {phoneWindowsConnected=false;}
         @Override public void onBindingDied(android.content.ComponentName name) {
+            phoneWindowsConnected=false;
             if(phoneWindowsBound){unbindService(this);phoneWindowsBound=false;}
             if(!isDestroyed() && !isFinishing())followPhoneWindows();
         }
@@ -198,6 +199,7 @@ public class LiviActivity extends NativeActivity {
         if (!visible) {
             unbindService(phoneWindows);
             phoneWindowsBound = false;
+            phoneWindowsConnected = false;
             return;
         }
         try {
@@ -270,6 +272,7 @@ public class LiviActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle state) {
+        dev.univ.nyanui.NyanHome.foreground(this,true);
         try {
             GStreamer.init(this);
         } catch (Exception e) {
@@ -314,7 +317,8 @@ public class LiviActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 37) {
             wanted.add("android.permission.ACCESS_LOCAL_NETWORK");
         }
-        requestPermissions(wanted.toArray(new String[0]), PERMISSIONS_REQUEST);
+        wanted.removeIf(permission -> checkSelfPermission(permission)==android.content.pm.PackageManager.PERMISSION_GRANTED);
+        if (!wanted.isEmpty()) requestPermissions(wanted.toArray(new String[0]), PERMISSIONS_REQUEST);
         LiviLocation.start(this);
         stage = new FrameLayout(this);
         stage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -625,11 +629,11 @@ public class LiviActivity extends NativeActivity {
             streaming = kind != 0 && video && !camera;
             connection.projection(kind, video, original);
             if (first) receiverSettings(original);
-            updateHome();
             if (changed) {
                 LiviFytKeys.follow(this, kind);
                 stockCarplayVisibility();
             } else {followPhoneWindows();updateBluetooth();}
+            updateHome();
             reportFailure();
         });
     }
@@ -638,10 +642,10 @@ public class LiviActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        stockCarplayVisibility();
         updateHome();
         if (lostPhone) retryPhone();
         else reportFailure();
-        stockCarplayVisibility();
     }
 
     @Override
@@ -688,6 +692,15 @@ public class LiviActivity extends NativeActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         WheelVolume.foreground(hasFocus && resumed && projectionKind == 1);
+        if (hasFocus && resumed) {
+            dev.univ.nyanui.NyanHome.foreground(this,true);
+            if (streaming && projectionKind==1 && !original) {
+                followPhoneWindows();
+                // Only remind the stock window owner while the service owns cleanup.
+                if (phoneWindowsBound && phoneWindowsConnected)
+                    dev.univ.nyanui.NyanHome.phoneWindows(this,true);
+            }
+        }
         if (hasFocus && kiosk) {
             applyKiosk();
         }

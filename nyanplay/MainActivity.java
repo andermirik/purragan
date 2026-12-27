@@ -15,6 +15,7 @@ public final class MainActivity extends Activity {
     private dev.univ.nyanui.NyanHome home;
     @Override protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
+        dev.univ.nyanui.NyanHome.foreground(this,true);
         SuperRaceService.sync(this);
         HfpGainService.sync(this);
         LocalWifiService.watch(this);
@@ -25,6 +26,8 @@ public final class MainActivity extends Activity {
     private final Runnable internetWait=()->{if(this.active && !this.leaving && !isFinishing() && !isDestroyed())begin();};
     private boolean localRequested;
     private boolean leaving;
+    // Only a successful handoff transfers ownership of the voice hint.
+    private boolean receiverStarted;
     private boolean active;
     private boolean installingReceiver;
     private String receiverError;
@@ -123,7 +126,7 @@ public final class MainActivity extends Activity {
         if(system && ssid!=null)receiver.putExtra("tether_ssid",ssid);
         receiver.putExtra("iphone_hotspot_test", PlaySettings.phoneHotspotTest(this));
         PlaySettings.receiverOptions(this,receiver);
-        try { startActivity(receiver); }
+        try { startActivity(receiver); receiverStarted=true; }
         catch (SecurityException | android.content.ActivityNotFoundException e) {
             failureSettings("receiver");
             return;
@@ -289,7 +292,7 @@ public final class MainActivity extends Activity {
         timer.removeCallbacks(internetWait);
         active=false;
         timer.removeCallbacks(waitForAp);
-        dev.univ.nyanui.NyanHome.foreground(this,false);
+        if(!receiverStarted)dev.univ.nyanui.NyanHome.foreground(this,false);
         super.onPause();
     }
     @Override protected void onDestroy() {
