@@ -121,54 +121,37 @@ final class UpdatePanel extends android.content.ContextWrapper {
         if(closed || Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         if(!n.equals(wifi()))throw new Problem("Сеть сменилась. Обновите список.");
     }
-    private void transfer(Network n,String address,OutputStream output,long size) throws Exception {
-        URL url=new URL(address);
-        for(int hop=0;hop<=5;hop++){
-            check(n);
-            String host=url.getHost();
-            if(!"https".equals(url.getProtocol()) || url.getUserInfo()!=null || url.getPort()!=-1 ||
-                    !(host.equals("github.com") || host.equals("api.github.com") || host.endsWith(".githubusercontent.com")))
-                throw new Problem("GitHub вернул неподходящий адрес.");
-            HttpsURLConnection http=(HttpsURLConnection)n.openConnection(url);
-            try {
-                http.setRequestProperty("User-Agent","Purragan/"+own.versionName);
-                http.setUseCaches(false);
-                http.setConnectTimeout(12000);
-                http.setReadTimeout(30000);
-                http.setInstanceFollowRedirects(false);
-                int code=http.getResponseCode();
-                if(code>=300 && code<400 && http.getHeaderField("Location")!=null){
-                    url=new URL(url,http.getHeaderField("Location"));continue;
-                }
-                if(code!=200)throw new Problem(code==404?"Релиз или файл не найден.":"GitHub ответил HTTP "+code+". Повторите позже.");
-                long total=0;
-                int percent=-1;
-                byte[] buf=new byte[65536];
-                try(InputStream input=http.getInputStream()){
-                    for(int count;(count=input.read(buf))!=-1;){
-                        if(closed || Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-                        total+=count;
-                        if(total>(size>0?size:4194304))throw new Problem("Размер ответа не совпал с ожидаемым.");
-                        output.write(buf,0,count);
-                        if(size>0 && percent!=(int)(total*100/size)){
-                            percent=(int)(total*100/size);
-                            final int value=percent;
-                            post(()->{progress.setProgress(value);status.setText("Загружаем обновление   ·   "+value+" %");});
-                        }
-                    }
-                }
-                if(size>0 && total!=size)throw new Problem("Файл загружен не полностью.");
-                check(n);return;
-            } finally {http.disconnect();}
-        }
-        throw new Problem("Слишком много перенаправлений.");
+    private ReleaseDownload.Route route() throws Problem {
+        final Network network=wifi();
+        return new ReleaseDownload.Route(){
+            public HttpsURLConnection open(URL url)throws IOException{
+                return (HttpsURLConnection)network.openConnection(url);
+            }
+            public void check()throws IOException{UpdatePanel.this.check(network);}
+        };
+    }
+
+    private void catalogBytes(OutputStream output) throws IOException {
+        ReleaseDownload.Route route=route();
+        HttpsURLConnection http=ReleaseDownload.connect(route,API,"Purragan/"+own.versionName,null,30000);
+        try(InputStream input=http.getInputStream()){
+            int total=0;
+            byte[] buf=new byte[65536];
+            for(int count;(count=input.read(buf))!=-1;){
+                if(closed || Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                total+=count;
+                if(total>4194304)throw new Problem("Список обновлений слишком большой.");
+                output.write(buf,0,count);
+            }
+            route.check();
+        }finally{http.disconnect();}
     }
     private void failed(Exception e){
         post(()->{
             loading=false;
             show(catalog,false);
             offline=true;
-            status.setText(e instanceof Problem?e.getMessage():"Загрузка прервалась. Проверьте Wi-Fi и попробуйте снова.");
+            status.setText((e instanceof Problem || e instanceof ReleaseDownload.Problem)?e.getMessage():"Загрузка прервалась. Проверьте Wi-Fi и попробуйте снова.");
         });
     }
     void refresh(){
@@ -186,7 +169,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
                     if(cached==null || cached.getLongVersionCode()<=own.getLongVersionCode())archive.delete();
                 }
                 ByteArrayOutputStream data=new ByteArrayOutputStream();
-                transfer(wifi(),API,data,0);
+                catalogBytes(data);
                 JSONArray list=new JSONArray(data.toString("UTF-8"));
                 FileOutputStream out=null;
                 try {
@@ -201,7 +184,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
                 final JSONArray fallback=saved;
                 post(()->{
                     show(fallback,true);
-                    if(fallback==null && e instanceof Problem)status.setText(e.getMessage());
+                    if(fallback==null && (e instanceof Problem || e instanceof ReleaseDownload.Problem))status.setText(e.getMessage());
                 });
             }
         });
@@ -266,7 +249,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
             Integer order=ReleaseNotes.compare(tag,own.versionName);
             boolean offer=order==null||order>0;
             String date=ReleaseNotes.date(r.optString("published_at"));
-            String detail=(date.isEmpty()?"":date+"    ·    ")+Math.max(1,Math.round(size/1048576d))+" МБ";
+            String detail=(date.isEmpty()?"":date+"    ·    ")+String.format(java.util.Locale.ROOT,"%.1f МБ",size/1e6);
             String notes=ReleaseNotes.plain(r.isNull("body")?"":r.optString("body"));
             LinearLayout parent;
             if(first && order!=null && order<0){
@@ -333,23 +316,20 @@ final class UpdatePanel extends android.content.ContextWrapper {
             File part=new File(getFilesDir(),"update.part.apk");
             try {
                 if(part.exists() && !part.delete())throw new IOException();
-                if(archive.getParentFile().getUsableSpace()<2*size)throw new Problem("Освободите место для загрузки и установки.");
-                MessageDigest hash=MessageDigest.getInstance("SHA-256");
-                try(OutputStream out=new java.security.DigestOutputStream(new FileOutputStream(part),hash)){
-                    transfer(wifi(),url,out,size);
-                }
-                post(()->status.setText("Проверяем подпись и версию…"));
-                StringBuilder hex=new StringBuilder("sha256:");
-                for(byte b:hash.digest())hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
-                if(!digest.isEmpty() && !digest.equalsIgnoreCase(hex.toString()))throw new Problem("Контрольная сумма APK не совпала.");
+                ReleaseDownload transfer=new ReleaseDownload(getFilesDir(),url,size,digest,"Purragan/"+own.versionName,
+                        this::route,(percent,message)->post(()->{
+                            progress.setProgress(percent);
+                            status.setText(message);
+                        }));
+                String expected=transfer.download(part);
                 PackageInfo next=getPackageManager().getPackageArchiveInfo(part.getPath(),PackageManager.GET_SIGNATURES);
                 if(next==null || !own.packageName.equals(next.packageName) || !ReceiverInstaller.sameSigner(next.signatures,own.signatures))
                     throw new Problem("Подпись или имя пакета не совпадает с Purragan.");
                 if(next.getLongVersionCode()<=own.getLongVersionCode())throw new Problem("Уже установлена эта или более новая версия.");
                 if(closed || !part.renameTo(archive))throw new IOException();
                 post(()->{
-                    if(host.updatesVisible() && host.hasWindowFocus())install(hex.toString(),next);
-                    else ready(hex.toString(),next);
+                    if(host.updatesVisible() && host.hasWindowFocus())install(expected,next);
+                    else ready(expected,next);
                 });
             } catch(Exception e){failed(e);}
             finally {part.delete();}
