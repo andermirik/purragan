@@ -31,6 +31,7 @@ public final class PlaySettings extends Activity {
     private LinearLayout list,phoneOptions,modeControls;
     private TextView internetConnect,internetReturn,internetHint;
     private boolean installingInternet;
+    private UpdatePanel releases;
     private final LinearLayout[] pages=new LinearLayout[TABS.length];
     private LinearLayout failureBanner;
     private FrameLayout content;
@@ -169,7 +170,7 @@ public final class PlaySettings extends Activity {
         }
         list=pages[page];
         if(list!=null) {
-            if(page==5)refreshUpdates();
+            if(page==5){refreshUpdates();releases.resume();}
             if(page==MIC)enterMic();
             if(page==0) { startCheck(); updateNetworkUi(); }
             return;
@@ -180,7 +181,7 @@ public final class PlaySettings extends Activity {
         ScrollView scroll=new ScrollView(this);
         scroll.addView(list);
         content.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
-        add(list,text(TABS[page],38,WHITE),56,0);
+        if(page!=5)add(list,text(TABS[page],38,WHITE),56,0);
         switch(page) {
             case 0: network(); break;
             case 1: sound(); break;
@@ -342,27 +343,52 @@ public final class PlaySettings extends Activity {
         updateNetworkUi();
     }
 
-    private void updates() {
-        try { note("Установлен Purragan "+getPackageManager().getPackageInfo(getPackageName(),0).versionName); }
-        catch(android.content.pm.PackageManager.NameNotFoundException impossible){throw new IllegalStateException(impossible);}
-        add(list,text("Интернет через iPhone",26,WHITE),44,24);
-        internetHint=note("Подключите ГУ к режиму модема iPhone. CarPlay временно отключится, настройки его подключения сохранятся.");
-        internetConnect=screen.button("Подключить интернет",true,this::connectInternet);
-        add(list,internetConnect,76,16);
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        if(intent.getBooleanExtra("updates",false)){
+            if(page==MIC)leaveMic();
+            page=5;
+            render();
+        }
+    }
+
+    boolean updatesVisible(){return page==5 && settingsActive;}
+
+    private void updates(){
+        LinearLayout header=box(false);
+        header.addView(text("Обновления",38,WHITE),new LinearLayout.LayoutParams(0,-1,1));
+        TextView sync=screen.button("Обновить список",false,()->releases.refresh());
+        header.addView(sync,-2,px(64));
+        add(list,header,68,0);
+        LinearLayout catalog=box(true);
+        add(list,catalog,-1,8);
+        releases=new UpdatePanel(this,screen,catalog,sync);
+
+        LinearLayout wifi=box(false);
+        internetConnect=screen.button("Выбрать Wi-Fi",false,this::connectInternet);
         internetReturn=screen.button("Вернуться в CarPlay",false,()->InternetSession.request(this,false,true));
-        add(list,screen.button("Релизы GitHub",false,()->open(new Intent(this,UpdateActivity.class))),76,14);
-        add(list,internetReturn,72,10);
+        wifi.addView(internetConnect,-2,px(68));
+        wifi.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1));
+        wifi.addView(internetReturn,-2,px(68));
+        add(list,wifi,72,16);
+        internetHint=note("");
+        releases.attachHistory(list);
         refreshUpdates();
     }
 
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(releases!=null && request==UpdatePanel.INSTALL)releases.result(result);
+    }
+
     private void refreshUpdates(){
-        boolean held=InternetSession.active(this),busy=saving || LocalWifiService.isBusy();
+        boolean held=InternetSession.active(this),busy=saving || LocalWifiService.isBusy() || releases.installing;
         internetReturn.setVisibility(held?View.VISIBLE:View.GONE);
         internetReturn.setEnabled(!busy && !installingInternet);
         internetConnect.setEnabled(!busy && !installingInternet);
         internetConnect.setAlpha(internetConnect.isEnabled()?1f:.6f);
-        putText(internetConnect,installingInternet?"Подготавливаем…":LocalWifiService.internetSwitching()?"Переключаем Wi-Fi…":held?"Подключение и проверка":"Подключить интернет");
-        putText(internetHint,held && InternetSession.ready(this)?"CarPlay приостановлен. Откройте релизы или смените сеть.":held?InternetSession.status(this):"Подключите ГУ к режиму модема iPhone. CarPlay временно отключится, настройки его подключения сохранятся.");
+        putText(internetConnect,installingInternet?"Подготавливаем…":LocalWifiService.internetSwitching()?"Переключаем Wi-Fi…":held?"Сменить сеть":"Выбрать Wi-Fi");
+        putText(internetHint,held && InternetSession.ready(this)?"CarPlay приостановлен до возврата из режима обновления.":held?InternetSession.status(this):"При подключении к другой сети CarPlay временно отключится.");
 
     }
 
@@ -372,7 +398,7 @@ public final class PlaySettings extends Activity {
         refreshUpdates();
         ReceiverInstaller.ensure(this,error->{
             installingInternet=false;
-            if(!settingsActive || isFinishing() || isDestroyed())return;
+            if(!settingsActive || page!=5 || isFinishing() || isDestroyed())return;
             if(error!=null)Toast.makeText(this,error,Toast.LENGTH_LONG).show();
             else if(InternetSession.ready(this) && !MainActivity.hotspot())InternetSession.open(this);
             else InternetSession.request(this,true,true);
@@ -421,7 +447,7 @@ public final class PlaySettings extends Activity {
 
     private void updateNetworkUi() {
         boolean held=InternetSession.active(this);
-        boolean busy=saving || LocalWifiService.isBusy();
+        boolean busy=saving || LocalWifiService.isBusy() || (releases!=null && releases.installing);
         modeControls.setAlpha(held?.45f:1f);
         setControlsEnabled(modeControls,!held);
         if(held) {
@@ -769,6 +795,7 @@ public final class PlaySettings extends Activity {
         super.onResume();
         dev.univ.nyanui.NyanHome.foreground(this,true);
         settingsActive=true;
+        if(page==5)releases.resume();
         if(page==MIC)enterMic();
         observed=false;
         checkNeeded=true;
@@ -819,6 +846,7 @@ public final class PlaySettings extends Activity {
     };
 
     @Override protected void onDestroy() {
+        if(releases!=null)releases.close();
         worker.quitSafely();
         super.onDestroy();
     }

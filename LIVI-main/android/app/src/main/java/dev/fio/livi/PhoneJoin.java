@@ -146,7 +146,7 @@ public final class PhoneJoin extends Activity {
         LinearLayout.LayoutParams other=new LinearLayout.LayoutParams(0,home.px(76),1);other.leftMargin=home.px(20);
         actions.addView(choose,other);
         LinearLayout.LayoutParams release=new LinearLayout.LayoutParams(0,home.px(76),1);release.leftMargin=home.px(20);
-        actions.addView(home.button("Релизы GitHub",false,()->{
+        actions.addView(home.button("К обновлениям",false,()->{
             try {startActivity(new Intent().setClassName("dev.univ.nyanplay","dev.univ.nyanplay.UpdateActivity"));}
             catch(RuntimeException missing){status("Откройте раздел «Обновления» в Purragan");}
         }),release);

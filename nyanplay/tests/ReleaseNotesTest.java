@@ -1,0 +1,14 @@
+package dev.univ.nyanplay;
+public class ReleaseNotesTest {
+    public static void main(String[] args){
+        assert ReleaseNotes.compare("v1.15.2","1.15.2")==0;
+        assert ReleaseNotes.compare("1.15.10","1.15.2")>0;
+        assert ReleaseNotes.compare("v1.9","1.15.2")<0;
+        assert ReleaseNotes.compare("v1.15.0","1.15")==0;
+        assert ReleaseNotes.compare("stable","1.15.2")==null;
+        assert ReleaseNotes.date("2026-12-07T01:02:03Z").equals("7 декабря 2026");
+        assert ReleaseNotes.date("unknown").isEmpty();
+        assert ReleaseNotes.plain("## Звук\n- **Музыка**\n* [Карта](https://example.org)\n\nSHA-256 abc").equals("Звук\n•  Музыка\n•  Карта");
+        assert ReleaseNotes.plain("").contains("описание");
+    }
+}
