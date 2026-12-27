@@ -17,7 +17,7 @@ import static dev.univ.nyanui.NyanHome.*;
 /** Local home screen reached through CarPlay's existing vehicle icon. */
 public class CarMenu extends Activity {
     protected NyanHome screen;
-    protected LinearLayout body;
+    protected LinearLayout body,header;
     private int fullscreen;
 
     @Override protected void onCreate(Bundle state) {
@@ -28,7 +28,7 @@ public class CarMenu extends Activity {
         LinearLayout root=column();
         root.setPadding(px(56),px(28),px(56),px(24));
         screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout header=new LinearLayout(this);
+        header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=heading(screen,title());
         title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);

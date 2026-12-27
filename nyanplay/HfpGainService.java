@@ -56,10 +56,17 @@ public final class HfpGainService extends Service {
     }
     private static boolean enabled(Context c) {return boost(c) || HfpDsp.choice(c)!=0;}
     private static volatile boolean boosting;
-    static void sync(Context c) {
-        if(enabled(c)==running && (running?boosting==boost(c):!HfpDsp.pending(c)))return;
-        try { c.startForegroundService(new Intent(c,HfpGainService.class)); }
+    private MicGainMemory mcu;
+    private static volatile int accepted=MicGain.NONE,voiceChoice;
+    private static boolean required(Context c){return enabled(c) || MicGainMemory.wanted(c)!=MicGain.NONE;}
+    static void sync(Context c){sync(c,false);}
+    static void sync(Context c,boolean wake) {
+        boolean repeat=wake && MicGainMemory.wanted(c)!=MicGain.NONE;
+        if(!repeat && required(c)==running && accepted==MicGainMemory.wanted(c)
+                && (running?boosting==boost(c) && voiceChoice==HfpDsp.choice(c):!HfpDsp.pending(c)))return;
+        try { c.startForegroundService(new Intent(c,HfpGainService.class).putExtra("refresh_mcu",repeat)); }
         catch(RuntimeException e) {
+            MicGainMemory.unavailable();
             status="Не удалось запустить службу HFP";
             Log.w("Purragan","HFP service "+e.getClass().getSimpleName());
         }
@@ -69,7 +76,7 @@ public final class HfpGainService extends Service {
     }
     private final BroadcastReceiver receiver=new BroadcastReceiver() {
         public void onReceive(Context c,Intent intent) {
-            if(!enabled(c))return;
+            if(!required(c))return;
             int state=intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1);
             if(BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) {
                 if(intent.getIntExtra(BluetoothAdapter.EXTRA_STATE,-1)!=BluetoothAdapter.STATE_OFF)return;
@@ -77,7 +84,8 @@ public final class HfpGainService extends Service {
             }
             if((state==0 || state==2) && last!=state) {
                 last=state;
-                schedule(state==2,false,0);
+                if(state==2 && MicGainMemory.wanted(c)!=MicGain.NONE)mcu.schedule(600);
+                if(enabled(c) || owned!=0 || HfpDsp.pending(c))schedule(state==2,false,0);
             }
         }
     };
@@ -89,6 +97,7 @@ public final class HfpGainService extends Service {
         owned=session>=0 && session==prefs.getInt(BOOT,-1)?prefs.getInt(MASK,0)&3:0;
         thread.start();
         worker=new Handler(thread.getLooper());
+        mcu=new MicGainMemory(this,worker);
         String id="hfp_gain";
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(id,"Микрофон Bluetooth",NotificationManager.IMPORTANCE_LOW));
@@ -100,12 +109,19 @@ public final class HfpGainService extends Service {
         registered=true;
     }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
-        boolean on=enabled(this);
-        if(on && running && boosting==boost(this))return START_STICKY;
+        boolean on=required(this);
+        int desired=MicGainMemory.wanted(this);
+        if(!running || accepted!=desired || (intent!=null && intent.getBooleanExtra("refresh_mcu",false))){
+            accepted=desired;
+            mcu.schedule(0);
+        }
+        if(on && running && boosting==boost(this) && voiceChoice==HfpDsp.choice(this))return START_STICKY;
         if(on && !running && last==-1 && HfpDsp.choice(this)!=0)probeVoiceChannel();
+        voiceChoice=HfpDsp.choice(this);
         boosting=boost(this);
         running=on;
-        schedule(on && last!=0,!on,id);
+        if(!on || enabled(this) || owned!=0 || HfpDsp.pending(this))
+            schedule(enabled(this) && last!=0,!on,id);
         return on?START_STICKY:START_NOT_STICKY;
     }
     // A sticky restart can happen halfway through a call, with no new SCO edge.
@@ -184,6 +200,8 @@ public final class HfpGainService extends Service {
     @Override public void onDestroy() {
         generation++;
         running=false;
+        mcu.cancel();
+        accepted=MicGain.NONE;
         if(registered)unregisterReceiver(receiver);
         worker.post(()->HfpDsp.update(this,false,()->true));
         thread.quitSafely();

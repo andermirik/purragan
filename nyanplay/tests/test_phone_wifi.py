@@ -69,7 +69,7 @@ public class WifiManager {
 'dev/univ/nyanplay/BootTest':'''
 import android.content.*;
 class InternetSession {static boolean held;static boolean active(Context c){return held;}static void request(Context c,boolean enter,boolean open){assert !enter;assert open==PlaySettings.boot;c.services++;}}
-class HfpGainService {static void sync(Context c){}}
+class HfpGainService {static boolean refresh;static void sync(Context c,boolean wake){refresh=wake;}}
 class IsgMemory {static int calls;static void sync(Context c){calls++;}}
 class SuperRaceService {static int calls;static void sync(Context c){calls++;}}
 class MainActivity {static boolean hotspot(){return false;}}
@@ -89,11 +89,11 @@ public class BootTest {
         for(boolean phone:new boolean[]{false,true}) for(boolean boot:new boolean[]{false,true})
         for(boolean local:new boolean[]{false,true}) for(boolean wired:new boolean[]{false,true}) {
             Context c=new Context();
-            SuperRaceService.calls=0;IsgMemory.calls=0;
+            SuperRaceService.calls=0;IsgMemory.calls=0;HfpGainService.refresh=false;
             android.provider.Settings.Global.state=wired?"active":"invalid";
             PlaySettings.local=local; PlaySettings.phone=phone; PlaySettings.boot=boot;
             receiver.onReceive(c,new Intent(c,MainActivity.class).setAction(action));
-            assert SuperRaceService.calls==1 && IsgMemory.calls==1;
+            assert SuperRaceService.calls==1 && IsgMemory.calls==1 && HfpGainService.refresh;
             boolean adb=local&&!phone&&!wired;
             assert c.services==(adb?1:0);
             assert c.launches==(!wired&&boot?1:0);
@@ -111,6 +111,7 @@ public class BootTest {
             assert held.services==1 && held.launches==0 && held.tethers==0 && held.watches==1;
             Context heldUpdate=new Context();
             receiver.onReceive(heldUpdate,new Intent(heldUpdate,MainActivity.class).setAction(Intent.ACTION_MY_PACKAGE_REPLACED));
+            assert !HfpGainService.refresh;
             assert heldUpdate.services==0 && heldUpdate.launches==0 && heldUpdate.watches==1;
         }
         InternetSession.held=false;

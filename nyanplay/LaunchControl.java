@@ -16,41 +16,9 @@ public class LaunchControl extends CarMenu {
 
     @Override protected String title(){return "Super Purr";}
 
+    private SprintPanel dashboard;
     @Override protected void content(){
-        LinearLayout row=new LinearLayout(this);
-        row.setPadding(0,px(20),0,0);
-        body.addView(row,new LinearLayout.LayoutParams(-1,-1));
-        row.addView(racePanel(),new LinearLayout.LayoutParams(0,-1,42));
-        row.addView(new Space(this),px(24),0);
-        row.addView(controls(),new LinearLayout.LayoutParams(0,-1,58));
-    }
-
-    private LinearLayout racePanel(){
-        LinearLayout left=column();
-        LinearLayout hero=column();
-        hero.setBackground(panel(screen,0xff643831,0xff291e2a,0x33ffffff,36));
-        hero.setPadding(px(16),px(12),px(16),px(16));
-        hero.addView(screen.artwork("purr_race",px(320),px(320)),new LinearLayout.LayoutParams(-1,0,1));
-        hero.addView(label("Powered by тыгыдык",23,CORAL),-1,px(42));
-        left.addView(hero,new LinearLayout.LayoutParams(-1,0,1));
-
-        // Timing acquisition is not available yet.
-        LinearLayout times=new LinearLayout(this);
-        times.setPadding(0,px(16),0,0);
-        times.addView(timing("0–100 км/ч"),new LinearLayout.LayoutParams(0,-1,1));
-        times.addView(new Space(this),px(16),0);
-        times.addView(timing("0–400 м"),new LinearLayout.LayoutParams(0,-1,1));
-        left.addView(times,-1,px(126));
-        return left;
-    }
-
-    private LinearLayout timing(String name){
-        LinearLayout tile=column();
-        tile.setGravity(Gravity.CENTER);
-        surface(tile);
-        tile.addView(label(name,22,DIM),-1,px(36));
-        tile.addView(label("— с",32,WHITE),-1,px(46));
-        return tile;
+        dashboard=new SprintPanel(this,controls());
     }
 
     private TextView text(String value,int size,int color){
@@ -65,8 +33,8 @@ public class LaunchControl extends CarMenu {
         card.setPadding(px(32),px(24),px(32),px(24));
         LinearLayout top=new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(heading(screen,"Launch Control"),-2,-1);
-        availability=label("Экспериментальный доступ",19,CORAL);
+        top.addView(label("Launch Control",30,WHITE),-2,-1);
+        availability=label("Эксперимент",19,CORAL);
         availability.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         availability.setPadding(px(16),0,0,0);
         top.addView(availability,new LinearLayout.LayoutParams(0,-1,1));
@@ -74,7 +42,7 @@ public class LaunchControl extends CarMenu {
 
         LinearLayout status=column();
         status.setGravity(Gravity.CENTER_VERTICAL);
-        state=text("Проверяем состояние…",34,WHITE);
+        state=text("Проверяем состояние…",28,WHITE);
         detail=text("",21,DIM);
         status.addView(state,-1,-2);
         status.addView(detail,-1,-2);
@@ -83,14 +51,16 @@ public class LaunchControl extends CarMenu {
         LinearLayout gearbox=new LinearLayout(this);
         gearbox.setPadding(px(22),0,px(22),0);
         gearbox.setBackground(panel(screen,0xff101c29,0xff0e1823,0x16ffffff,18));
-        gearbox.addView(text("Готовность коробки к старту",23,WHITE),new LinearLayout.LayoutParams(0,-1,1));
+        gearbox.addView(text("Готовность коробки",23,WHITE),new LinearLayout.LayoutParams(0,-1,1));
         gearbox.addView(label("Нет данных",23,DIM),-2,-1);
         card.addView(gearbox,-1,px(64));
 
         LinearLayout actions=new LinearLayout(this);
         actions.setPadding(0,px(20),0,0);
         change=screen.button("Изменить настройку",true,()->{
-            if(known && !busy)operate(snapshot.optInt("raw",-1)==1?"off":"on");
+            if(known && !busy){
+                operate(snapshot.optInt("raw",-1)==1?"off":"on");
+            }
         });
         change.setBackground(panel(screen,0xffff9876,0xffff725c,0x50ffffff,36));
         change.setTextColor(0xff30130e);
@@ -112,6 +82,7 @@ public class LaunchControl extends CarMenu {
         if(!active || busy)return;
         busy=true;
         known=false;
+        dashboard.switchReading(0);
         change.setEnabled(false);
         change.setAlpha(.4f);
         refresh.setEnabled(false);
@@ -136,10 +107,11 @@ public class LaunchControl extends CarMenu {
         String kind=result.optString("kind","unknown");
         int raw=result.optInt("raw",-1);
         known=("read".equals(kind)||"confirmed".equals(kind)) && (raw==1||raw==2);
+        dashboard.switchReading(known?raw:0);
         boolean acc=Boolean.TRUE.equals(result.opt("acc"));
         if(known){
             state.setTextColor(raw==1?CORAL:WHITE);
-            state.setText(raw==1?"Штатный переключатель включён":"Штатный переключатель выключен");
+            state.setText(raw==1?"Переключатель включён":"Переключатель выключен");
             detail.setText("confirmed".equals(kind)?"Контроллер подтвердил изменение настройки":"Состояние прочитано из контроллера");
             if(!acc)detail.setText(Boolean.FALSE.equals(result.opt("acc"))?"Зажигание неактивно":"Не удалось проверить зажигание");
         }else{
@@ -152,8 +124,8 @@ public class LaunchControl extends CarMenu {
         }
         Object cap=result.opt("capability");
         availability.setText(cap instanceof Number && ((Number)cap).intValue()==0
-                ?"Экспериментально · пункт скрыт с завода":"Экспериментальный доступ");
-        change.setText(!known?"Изменить настройку":raw==1?"Запросить выключение":"Запросить включение");
+                ?"Скрыт с завода":"Эксперимент");
+        change.setText(!known?"Изменить настройку":raw==1?"Выключить":"Включить");
         boolean current=LaunchControlBridge.Runner.currentCommands(result);
         if(known && !current)detail.setText(reason("BACKEND_UPDATE_REQUIRED"));
         boolean enabled=known && acc && current;
@@ -184,11 +156,13 @@ public class LaunchControl extends CarMenu {
     @Override protected void onResume(){
         super.onResume();
         active=true;
+        dashboard.open();
         SuperRaceService.launchUi(this,true);
         operate("read");
     }
     @Override protected void onPause(){
         active=false;
+        dashboard.close();
         generation++;
         busy=false;
         SuperRaceService.launchUi(this,false);

@@ -1,0 +1,258 @@
+package dev.univ.nyanplay;
+
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
+import java.util.Locale;
+import static dev.univ.nyanui.NyanHome.*;
+
+/** Presentation and lifetime of the three splits. No commands to the vehicle. */
+final class SprintPanel {
+    private static final int CORAL=0xffff906c;
+    private final LaunchControl host;
+    private final View controls;
+    private final Sprint run=new Sprint(this::recordSplits);
+    private final SharedPreferences history;
+    private final Display display,comparison;
+    private final TextView button,toggle;
+    private AutoCloseable feed;
+    private double oldFirst,oldFinish,oldExit,oldRolling;
+    private int oldSwitch,attempt;
+    private boolean savedFirst,savedFinish,savedRolling,active,showControls;
+    private double lastSpeed=-1;
+    private Sprint.Phase lastPhase;
+    private String lastBlock,lastReason;
+    private boolean lastRolling;
+    private int lastAttempt;
+    private final Runnable tick=new Runnable(){
+        public void run(){
+            if(!active)return;
+            run.expire(SystemClock.elapsedRealtimeNanos());
+            refresh();
+            display.postDelayed(this,100);
+        }
+    };
+
+    SprintPanel(LaunchControl host,View controls){
+        this.host=host;
+        this.controls=controls;
+        history=host.getSharedPreferences("sprint",0);
+        load();
+        LinearLayout row=new LinearLayout(host);
+        row.setPadding(0,host.px(8),0,0);
+        host.body.addView(row,new LinearLayout.LayoutParams(-1,-1));
+        FrameLayout left=new FrameLayout(host);
+        display=new Display(false);
+        left.addView(display,-1,-1);
+        button=host.screen.button("Повторить подключение",false,()->{if(active && run.retry())connect();});
+        left.addView(button,new FrameLayout.LayoutParams(-2,host.px(72),Gravity.BOTTOM|Gravity.END));
+        button.setMinimumWidth(host.px(325));
+        row.addView(left,new LinearLayout.LayoutParams(0,-1,58));
+        row.addView(new Space(host),host.px(38),0);
+        FrameLayout right=new FrameLayout(host);
+        right.addView(controls,-1,-1);
+        comparison=new Display(true);
+        host.surface(comparison);
+        right.addView(comparison,-1,-1);
+        toggle=host.screen.button("Launch Control",false,()->{showControls=!showControls;refresh();});
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,host.px(60));
+        params.rightMargin=host.px(18);
+        host.header.addView(toggle,1,params);
+        row.addView(right,new LinearLayout.LayoutParams(0,-1,42));
+    }
+
+    private void load(){
+        oldRolling=history.getFloat("rolling",0);
+        oldFirst=history.getFloat("hundred",0);
+        oldFinish=history.getFloat("finish",0);
+        oldExit=history.getFloat("exit",0);
+        oldSwitch=history.getInt("switch",0);
+    }
+
+    void open(){
+        active=true;
+        connect();
+        tick.run();
+    }
+
+    private void connect(){
+        disconnect();
+        try{feed=new SprintSpeed(host,run);}
+        catch(Exception | LinkageError error){
+            run.unavailable(error instanceof SecurityException?"ГУ запретило доступ к скорости":"Служба скорости недоступна");
+        }
+    }
+
+    private void disconnect(){
+        if(feed!=null)try{feed.close();}catch(Exception | LinkageError ignored){}
+        feed=null;
+    }
+
+    void close(){
+        active=false;
+        display.removeCallbacks(tick);
+        run.stop("Экран закрыт");
+        refresh();
+        disconnect();
+    }
+
+    void switchReading(int value){run.switchReading=value;}
+
+    private boolean done(){return run.phase==Sprint.Phase.FINISHED;}
+    private boolean running(){return run.phase==Sprint.Phase.RUNNING;}
+
+    private void recordSplits(){
+        if(run.attempt!=attempt){
+            attempt=run.attempt;
+            load();
+            savedFirst=savedRolling=savedFinish=showControls=false;
+        }
+        // Each split compares with its last completed counterpart, even after a partial run.
+        if(run.hundred>0 && !savedFirst){
+            history.edit().putFloat("hundred",(float)run.hundred).apply();
+            savedFirst=true;
+        }
+        if(done() && !savedFinish){
+            history.edit().putFloat("finish",(float)run.elapsed).putFloat("exit",(float)run.exitKmh)
+                    .putInt("switch",run.launchSwitch).apply();
+            savedFinish=true;
+        }
+        if(run.twoHundred>0 && !savedRolling){
+            history.edit().putFloat("rolling",(float)run.twoHundred).apply();
+            savedRolling=true;
+        }
+    }
+
+    private void refresh(){
+        boolean compare=run.measuring() || (attempt!=0 && !showControls);
+        toggle.setVisibility(attempt!=0 && !run.measuring()?View.VISIBLE:View.GONE);
+        String action=showControls?"Сравнение":"Launch Control";
+        if(!action.contentEquals(toggle.getText()))toggle.setText(action);
+        comparison.setVisibility(compare?View.VISIBLE:View.GONE);
+        controls.setVisibility(compare?View.GONE:View.VISIBLE);
+        button.setVisibility(run.retry()?View.VISIBLE:View.GONE);
+        if(run.measuring() || lastPhase!=run.phase || Double.compare(lastSpeed,run.kmh)!=0
+                || !run.blocked().equals(lastBlock) || lastAttempt!=attempt || lastRolling!=run.rolling()
+                || !run.reason.equals(lastReason)){
+            lastReason=run.reason;
+            lastAttempt=attempt;
+            lastRolling=run.rolling();
+            lastPhase=run.phase;
+            lastSpeed=run.kmh;
+            lastBlock=run.blocked();
+            display.invalidate();
+            if(compare)comparison.invalidate();
+        }
+    }
+
+    private static String lc(int value){return value==1?"Вкл.":value==2?"Выкл.":"—";}
+    private static String seconds(double t){return String.format(Locale.ROOT,"%.1f",t).replace('.',',')+" с";}
+    private static String result(double t){return t>0?seconds(t):"—";}
+    private static String speed(double n){return Math.round(n)+" км/ч";}
+    private static String delta(double value,double old){
+        if(old<=0)return "";
+        if(value<=0)return "Прошлый  "+seconds(old);
+        long diff=Math.round(value*10)-Math.round(old*10);
+        return diff==0?"Без изменений":(diff>0?"+":"−")+seconds(Math.abs(diff)/10.0);
+    }
+
+    private final class Display extends View {
+        private final boolean table;
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Typeface normal=Typeface.create("sans-serif-medium",Typeface.NORMAL);
+        private final Typeface bold=Typeface.create("sans-serif",Typeface.BOLD_ITALIC);
+        private final Drawable car;
+        Display(boolean table){
+            super(host);
+            this.table=table;
+            car=table?null:host.screen.artwork("purr_race",host.px(160),host.px(160)).getDrawable();
+        }
+        // Draw in 500-high design units. Fit individual labels on narrower aspect ratios.
+        private void text(Canvas c,String s,float x,float y,float max,float size,int color,boolean right){
+            p.setColor(color);
+            p.setTextAlign(right?Paint.Align.RIGHT:Paint.Align.LEFT);
+            p.setTypeface(size>=40?bold:normal);
+            p.setTextSize(size);
+            float width=p.measureText(s);
+            if(width>max)p.setTextSize(size*max/width);
+            c.drawText(s,x,y,p);
+        }
+        private void row(Canvas c,float w,float y,String title,String now,String old){
+            text(c,title,30,y,w*.39f,24,DIM,false);
+            text(c,now,w*.69f,y,w*.245f,24,WHITE,true);
+            text(c,old,w-30,y,w*.235f,24,DIM,true);
+            p.setColor(0x33ffffff);
+            c.drawRect(30,y+16,w-30,y+17,p);
+        }
+        protected void onDraw(Canvas c){
+            float scale=getHeight()/500f,w=getWidth()/scale;
+            c.save();
+            c.scale(scale,scale);
+            if(table){
+                text(c,"Предыдущие результаты",30,52,w-60,32,WHITE,false);
+                row(c,w,103,"","Сейчас","Ранее");
+                row(c,w,155,"0–100 км/ч",result(run.hundred),result(oldFirst));
+                row(c,w,207,"100–200 км/ч",result(run.twoHundred),result(oldRolling));
+                row(c,w,259,"0–400 м",done()?seconds(run.elapsed):"—",result(oldFinish));
+                row(c,w,311,"На 400 м",done()?speed(run.exitKmh):"—",oldExit>0?speed(oldExit):"—");
+                row(c,w,363,"LC · с места",run.fromRoll?"—":lc(run.launchSwitch),oldFinish>0?lc(oldSwitch):"—");
+                text(c,"LC по последнему чтению. Сравнение по отметкам.",30,426,w-60,21,DIM,false);
+                text(c,"Готовность коробки неизвестна",30,460,w-60,21,DIM,false);
+            }else{
+                float col=w*.23f;
+                String timer=running()?seconds(run.elapsed):"—";
+                metric(c,0,col,"Скорость",Double.isNaN(run.kmh)?"—":speed(run.kmh),run.measuring()?"Идёт замер":"",MINT);
+                metric(c,w*.27f,col,"0–100 км/ч",run.hundred>0?seconds(run.hundred):done()?"Не достигнуто":timer,
+                        delta(run.hundred,oldFirst),run.hundred>0?MINT:DIM);
+                metric(c,w*.52f,col,"100–200 км/ч",run.rolling()?seconds(run.rollingTime):result(run.twoHundred),
+                        delta(run.twoHundred,oldRolling),run.twoHundred>0?MINT:DIM);
+                metric(c,w*.77f,col,"0–400 м",done()?seconds(run.elapsed):timer,
+                        delta(done()?run.elapsed:0,oldFinish),done()?MINT:DIM);
+                boolean rollingScale=run.fromRoll || (done() && (run.rolling() || run.twoHundred>0));
+                float end=w-24,mark=(float)(end*(rollingScale?(run.twoHundred>0?1:run.rolling()?
+                        Math.max(0,Math.min(1,(run.kmh-100)/100)):0):run.metres/400));
+                c.save();
+                c.translate(0,314);
+                c.skew(-.3f,0);
+                for(float x=4;x<end;x+=16){
+                    p.setColor(x<=mark?CORAL:0xff405465);
+                    c.drawRect(x,0,x+12,14,p);
+                }
+                c.restore();
+                for(int i=0;i<5;i++){
+                    String label=rollingScale?(i==4?"200 км/ч":Integer.toString(100+i*25)):
+                            i==4?"400 м":Integer.toString(i*100);
+                    text(c,label,i==4?w:Math.max(0,i*end/4-16),364,99,21,DIM,i==4);
+                    for(int j=0;j<6;j++){
+                        p.setColor((i+j)%2==0?WHITE:0xff142231);
+                        c.drawRect(w-50+10*i,270+j*10,w-40+10*i,280+j*10,p);
+                    }
+                }
+                int left=Math.round(Math.max(0,Math.min(w-200,mark-74)));
+                car.setBounds(left,213,left+150,363);
+                car.draw(c);
+                String info=run.retry()?run.blocked():run.rolling()?"Замер 100–200 км/ч":
+                        run.twoHundred>0?"100–200 за "+seconds(run.twoHundred):
+                        !run.reason.isEmpty()?run.reason:done()?"Финиш  "+speed(run.exitKmh):
+                        running()?"Замер с места":!run.blocked().isEmpty()?run.blocked():
+                        run.kmh>0?"Замер с хода при пересечении 100 км/ч":"Автозамер с начала движения";
+                float available=run.retry()?w-button.getWidth()/scale-18:w;
+                text(c,info,0,442,available,32,run.retry()?CORAL:WHITE,false);
+                String distance=run.fromRoll?"С хода":(int)run.metres+" / 400 м";
+                text(c,distance+"   ·   Оценка по скорости ГУ   ·   Только на закрытой трассе",0,483,available,20,DIM,false);
+            }
+            c.restore();
+        }
+        private void metric(Canvas c,float x,float width,String caption,String value,String note,int color){
+            text(c,caption,x,42,width,25,DIM,false);
+            text(c,value,x,143,width,68,WHITE,false);
+            text(c,note,x,186,width,21,color,false);
+        }
+    }
+}

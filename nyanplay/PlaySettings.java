@@ -20,11 +20,24 @@ public final class PlaySettings extends Activity {
     static final String PREFERENCES="nyanplay";
     static final String WIFI_AUDIO="carplay", BLUETOOTH_AUDIO="bluetooth", HYBRID="hybrid";
     private static final int PANEL=0xff192938, INK=0xff06252a, GOLD=0xffffc476;
-    private static final int INTERNET=6, VEHICLE=7;
-    private static final String[] TABS={"Сеть CarPlay","Звук и запуск","Экран CarPlay","Диагностика","Микрофон","Обновления","Wi-Fi iPhone","Автомобиль"};
-    private static final String[] ICONS={"purr_network","purr_sound","purr_display","purr_diagnostics",
-            "purr_mic","purr_updates","purr_wifi","purr_car"};
-    private final LinearLayout[] tabTiles=new LinearLayout[TABS.length];
+    private static final int MIC=4, INTERNET=6, VEHICLE=7;
+    private static final int RAIL_WIDTH=318, PAGE_INSET=48;
+    // IDs are saved in instance state. The display order is independent of them.
+    private static final class Tab {
+        final int id;
+        final String title,art;
+        Tab(int id,String title,String art){this.id=id;this.title=title;this.art=art;}
+    }
+    private static final Tab[] TABS={
+        new Tab(0,"Сеть CarPlay","purr_network"),
+        new Tab(1,"Звук и запуск","purr_sound"),
+        new Tab(MIC,"Микрофон","purr_mic"),
+        new Tab(2,"Экран CarPlay","purr_display"),
+        new Tab(VEHICLE,"Автомобиль","purr_car"),
+        new Tab(INTERNET,"Wi-Fi iPhone","purr_wifi"),
+        new Tab(5,"Обновления","purr_updates"),
+        new Tab(3,"Диагностика","purr_diagnostics")
+    };
     private TextView raceStatus,isgStatus;
     private final TextView[] tabs=new TextView[TABS.length];
     private NyanHome screen;
@@ -37,7 +50,7 @@ public final class PlaySettings extends Activity {
     private TextView internetConnect,internetReturn,internetHint;
     private boolean installingInternet;
     private UpdatePanel releases;
-    private final LinearLayout[] pages=new LinearLayout[TABS.length];
+    private final SettingsPage[] pages=new SettingsPage[TABS.length];
     private LinearLayout failureBanner;
     private FrameLayout content;
     private TextView applyButton,connectionTitle,connectionDetail,networkWarning,wifiStatus,displaySave,displayHint,autoplayStatus;
@@ -89,50 +102,78 @@ public final class PlaySettings extends Activity {
         v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         return v;
     }
-    private View category(int index) {
-        LinearLayout tile=tabTiles[index]=box(true);
-        tile.setGravity(Gravity.CENTER);
-        tile.setFocusable(true);
-        tile.setContentDescription(TABS[index]);
-        int width=px(116),height=px(78);
-        tile.addView(screen.artwork(ICONS[index],width,height),width,height);
-        TextView title=tabs[index]=screen.label(TABS[index],21,WHITE);
-        title.setSingleLine();
-        tile.addView(title,-1,px(32));
-        tile.setOnClickListener(v->{
-            if(page==index)return;
+    private TextView category(Tab tab) {
+        TextView item=tabs[tab.id]=text(tab.title,25,DIM);
+        item.setSingleLine();
+        item.setPadding(px(36),0,px(14),0);
+        item.setFocusable(true);
+        item.setOnClickListener(v->{
+            if(page==tab.id)return;
             if(page==MIC)leaveMic();
-            page=index;
+            page=tab.id;
             render();
-            if(index==MIC && !bluetoothPanel)showMicPanel(true);
+            if(page==MIC && !bluetoothPanel)showMicPanel(true);
         });
-        return tile;
+        return item;
     }
 
     private void navigation(LinearLayout root) {
         LinearLayout rail=box(true);
-        rail.setBackgroundColor(0x70060f18);
-        rail.setPadding(px(16),px(12),px(16),px(14));
-        root.addView(rail,new LinearLayout.LayoutParams(px(414),-1));
-        LinearLayout top=box(false);
-        top.addView(CarMenu.backButton(screen,this::onBackPressed),px(160),px(58));
-        TextView title=CarMenu.heading(screen,"Purragan");
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(29));
-        title.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        title.setPadding(0,0,px(12),0);
-        top.addView(title,new LinearLayout.LayoutParams(0,-1,1));
-        add(rail,top,64,0);
-        // Keep stable page IDs for restored state, update links and iPhone Wi-Fi.
-        int[] order={0,INTERNET,1,MIC,2,VEHICLE,5,3};
-        for(int i=0;i<order.length;i+=2) {
-            LinearLayout pair=box(false);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,0,1);
-            lp.topMargin=px(8);
-            rail.addView(pair,lp);
-            pair.addView(category(order[i]),new LinearLayout.LayoutParams(0,-1,1));
-            pair.addView(new Space(this),px(8),0);
-            pair.addView(category(order[i+1]),new LinearLayout.LayoutParams(0,-1,1));
+        rail.setBackgroundColor(0xff0a141f);
+        rail.setPadding(0,px(12),0,px(12));
+        root.addView(rail,new LinearLayout.LayoutParams(px(RAIL_WIDTH),-1));
+        TextView back=CarMenu.backButton(screen,this::onBackPressed);
+        back.setText("Purragan");
+        back.setContentDescription("Назад в Purragan");
+        back.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        back.setPadding(px(32),0,0,0);
+        back.setCompoundDrawablePadding(px(16));
+        back.setTypeface(android.graphics.Typeface.create("sans-serif-black",android.graphics.Typeface.ITALIC));
+        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(31));
+        back.setBackground(CarMenu.panel(screen,0,0,0,0));
+        add(rail,back,76,0);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true);
+        rail.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout links=box(true);
+        links.setGravity(Gravity.TOP);
+        scroll.addView(links);
+        for(Tab tab:TABS){
+            if(tab.id==INTERNET){
+                View rule=new View(this);
+                rule.setBackgroundColor(0x24b6cede);
+                LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-1,Math.max(1,px(1)));
+                gap.setMargins(px(36),px(12),px(30),px(12));
+                links.addView(rule,gap);
+            }
+            links.addView(category(tab),new LinearLayout.LayoutParams(-1,px(60),1));
         }
+    }
+
+    private Tab selectTab(){
+        Tab selected=TABS[0];
+        for(Tab tab:TABS){
+            boolean active=tab.id==page;
+            if(active)selected=tab;
+            TextView item=tabs[tab.id];
+            if(item.getBackground()!=null && item.isSelected()==active)continue;
+            item.setSelected(active);
+            item.setTextColor(active?MINT:0xffced9e4);
+            GradientDrawable fill=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    active?new int[]{0xff184343,0xff0a1a26}:new int[]{0,0});
+            item.setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(0x3669efd5),fill,tile(0xffffffff,0)));
+            GradientDrawable marker=active?tile(MINT,3):null;
+            if(active)marker.setBounds(0,0,px(5),px(30));
+            item.setCompoundDrawables(marker,null,null,null);
+            item.setCompoundDrawablePadding(active?px(16):0);
+            item.setPadding(px(36)-(active?px(5)+px(16):0),0,px(14),0);
+            if(active)item.post(()->{
+                if(item.isSelected())item.requestRectangleOnScreen(
+                        new android.graphics.Rect(0,0,item.getWidth(),item.getHeight()),true);
+            });
+        }
+        return selected;
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -148,6 +189,7 @@ public final class PlaySettings extends Activity {
             dock=state.getInt("dock",dock);
             fps=state.getInt("fps",fps);
             page=state.getInt("page");
+            if(page<0 || page>=TABS.length)page=0;
         }
         worker=new HandlerThread("nyan-network-state");
         worker.start();
@@ -173,20 +215,12 @@ public final class PlaySettings extends Activity {
     }
 
     private void render() {
-        for(int i=0;i<tabs.length;i++) {
-            LinearLayout tile=tabTiles[i];
-            boolean active=i==page;
-            if(tile.getBackground()!=null && tile.isSelected()==active)continue;
-            tile.setSelected(active);
-            tabs[i].setTextColor(active?MINT:WHITE);
-            tile.setBackground(active?CarMenu.panel(screen,0xff215155,0xff16313e,0xb069efd5,23)
-                    :CarMenu.panel(screen,0xff172835,0xff111e2a,0x12ffffff,23));
-        }
+        Tab selected=selectTab();
         for(int i=0;i<pages.length;i++) {
-            if(pages[i]!=null) ((View)pages[i].getParent()).setVisibility(i==page?View.VISIBLE:View.GONE);
+            if(pages[i]!=null)pages[i].setVisibility(i==page?View.VISIBLE:View.GONE);
         }
-        list=pages[page];
-        if(list!=null) {
+        if(pages[page]!=null) {
+            list=pages[page].rows;
             if(page==5)releases.resume();
             if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
             if(page==INTERNET)refreshInternet();
@@ -194,33 +228,89 @@ public final class PlaySettings extends Activity {
             if(page==0) { startCheck(); updateNetworkUi(); }
             return;
         }
-        list=pages[page]=box(true);
-        list.setGravity(Gravity.TOP);
-        list.setPadding(px(38),px(24),px(38),px(36));
-        ScrollView scroll=new ScrollView(this);
-        scroll.addView(list);
-        content.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
-        if(page!=5)add(list,heading(TABS[page]),56,0);
+        SettingsPage current=pages[page]=new SettingsPage(selected);
+        content.addView(current,new FrameLayout.LayoutParams(-1,-1));
+        list=current.rows;
         switch(page) {
             case 0: network(); break;
             case 1: sound(); break;
             case 2: display(); break;
             case 3: diagnostics(); break;
             case MIC: microphone(); break;
-            case 5: updates(); break;
+            case 5: updates(current.sync); break;
             case INTERNET: internet(); break;
             case VEHICLE: vehicle(); break;
         }
     }
 
-    private TextView heading(String value) {
-        TextView title=CarMenu.heading(screen,value);
-        title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        return title;
+    private final class SettingsPage extends LinearLayout {
+        final LinearLayout rows=box(true);
+        final TextView sync;
+
+        SettingsPage(Tab tab){
+            super(PlaySettings.this);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            ScrollView scroll=new ScrollView(PlaySettings.this);
+            rows.setGravity(Gravity.TOP);
+            scroll.addView(rows);
+            addView(scroll,new LinearLayout.LayoutParams(0,-1,1));
+
+            LinearLayout header=box(false);
+            LinearLayout titles=box(true);
+            TextView title=CarMenu.heading(screen,tab.title);
+            title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+            title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(42));
+            add(titles,title,56,0);
+            if(tab.id==0){
+                connectionTitle=text("",25,WHITE);
+                connectionDetail=text("",21,DIM);
+                add(titles,connectionTitle,-1,8);
+                add(titles,connectionDetail,-1,2);
+            }
+            header.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
+            sync=tab.id==5?screen.button("Обновить список",false,()->releases.refresh()):null;
+            if(sync!=null)header.addView(sync,-2,px(64));
+
+            // Keep at least 3 usable segment widths in the controls column.
+            int width=getResources().getDisplayMetrics().widthPixels;
+            int panelWidth=width-px(RAIL_WIDTH);
+            int available=panelWidth-px(PAGE_INSET);
+            int column=Math.min(px(482),Math.round(available*.30f));
+            boolean wide=available-column>=px(860);
+            boolean hasArt=tab.art!=null && getResources().getIdentifier(tab.art,"drawable",getPackageName())!=0;
+            rows.setPadding(px(PAGE_INSET),px(wide?34:18),wide && hasArt?0:px(PAGE_INSET),px(32));
+            if(hasArt){
+                int height=px(wide?260:tab.id==0?138:100);
+                int imageWidth=wide?Math.min(px(345),Math.round(width*.18f)):height*3/2;
+                ImageView art=screen.artwork(tab.art,imageWidth,height);
+                art.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+                if(wide){
+                    GradientDrawable glow=new GradientDrawable();
+                    glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+                    glow.setColors(new int[]{0xad1b3145,0x001b3145});
+                    glow.setGradientCenter(1f-column*.5f/panelWidth,.5f);
+                    glow.setGradientRadius(column);
+                    setBackground(glow);
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(imageWidth,height);
+                    lp.leftMargin=(column-imageWidth)/2;
+                    lp.rightMargin=column-imageWidth-lp.leftMargin;
+                    addView(art,lp);
+                }else{
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(imageWidth,height);
+                    lp.leftMargin=px(20);
+                    header.addView(art,lp);
+                }
+            }
+            add(rows,header,-1,0);
+            View divider=new View(PlaySettings.this);
+            divider.setBackgroundColor(0x26acbed0);
+            add(rows,divider,1,wide?22:16);
+        }
     }
 
     void section(String title) {
-        TextView name=text(title,25,WHITE);
+        TextView name=text(title,26,WHITE);
         name.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));
         add(list,name,38,24);
     }
@@ -230,24 +320,27 @@ public final class PlaySettings extends Activity {
         add(list,v,-1,12);
         return v;
     }
-    TextView row(String name,String value,Runnable tap) {
+    private LinearLayout setting(String title){
         LinearLayout row=box(false);
-        row.setBackground(CarMenu.panel(screen,0xff1a2c3b,0xff152433,0x11ffffff,19));
-        row.setPadding(px(24),0,px(24),0);
-        row.addView(text(name,24,WHITE),new LinearLayout.LayoutParams(0,-1,1));
+        row.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(0x3069efd5),null,tile(0xffffffff,14)));
+        TextView label=text(title,25,WHITE);
+        label.setPadding(0,0,px(18),0);
+        row.addView(label,new LinearLayout.LayoutParams(0,-1,1));
+        row.setFocusable(true);
+        return row;
+    }
+    TextView row(String name,String value,Runnable tap) {
+        LinearLayout row=setting(name);
         TextView tail=text(value,23,MINT);
         row.addView(tail);
-        row.setFocusable(true);
         row.setOnClickListener(v->tap.run());
-        add(list,row,74,12);
+        add(list,row,70,6);
         return tail;
     }
     private void toggle(String title,String key,boolean fallback) {
         boolean current=prefs.getBoolean(key,fallback);
-        LinearLayout row=box(false);
-        row.setPadding(px(24),0,px(24),0);
-        row.setBackground(CarMenu.panel(screen,0xff1a2c3b,0xff152433,0x11ffffff,19));
-        row.addView(text(title,24,WHITE),new LinearLayout.LayoutParams(0,-1,1));
+        LinearLayout row=setting(title);
         Switch control=new Switch(this);
         control.setChecked(current);
         control.setFocusable(false);
@@ -258,7 +351,6 @@ public final class PlaySettings extends Activity {
         control.setThumbTintList(new ColorStateList(states,new int[]{MINT,DIM}));
         control.setTrackTintList(new ColorStateList(states,new int[]{0x8069efd5,0x405e798c}));
         row.addView(control);
-        row.setFocusable(true);
         row.setContentDescription(title+(current?", включено":", выключено"));
         row.setOnClickListener(v->{
             control.toggle();
@@ -271,7 +363,7 @@ public final class PlaySettings extends Activity {
             }
             row.setContentDescription(title+(control.isChecked()?", включено":", выключено"));
         });
-        add(list,row,80,10);
+        add(list,row,72,6);
     }
 
     interface Choice {void pick(int index);}
@@ -352,21 +444,6 @@ public final class PlaySettings extends Activity {
             }
             add(list,failureBanner,-1,12);
         }
-        LinearLayout status=box(false);
-        status.setBackground(tile(0xff102d35,22));
-        status.setPadding(px(26),px(18),px(26),px(18));
-        View signal=new View(this);
-        signal.setBackground(tile(MINT,3));
-        LinearLayout.LayoutParams bar=new LinearLayout.LayoutParams(px(5),px(54));
-        bar.rightMargin=px(20);
-        status.addView(signal,bar);
-        LinearLayout body=box(true);
-        connectionTitle=text("",27,WHITE);
-        connectionDetail=text("",21,DIM);
-        add(body,connectionTitle,-1,0);
-        add(body,connectionDetail,-1,4);
-        status.addView(body,new LinearLayout.LayoutParams(0,-2,1));
-        add(list,status,-1,18);
         section("Источник Wi-Fi");
         LinearLayout connectionList=list;
         modeControls=box(true);
@@ -384,8 +461,11 @@ public final class PlaySettings extends Activity {
         list=parent;
         add(list,phoneOptions,-1,0);
         networkWarning=note("");
+        LinearLayout footer=box(false);
         applyButton=screen.button("Применить",true,this::applyMode);
-        add(list,applyButton,76,18);
+        applyButton.setMinimumWidth(px(300));
+        footer.addView(applyButton,-2,px(76));
+        add(list,footer,-1,28);
         list=connectionList;
         add(list,modeControls,-1,0);
         updateNetworkUi();
@@ -402,19 +482,14 @@ public final class PlaySettings extends Activity {
 
     boolean updatesVisible(){return page==5 && settingsActive;}
 
-    private void updates(){
-        LinearLayout header=box(false);
-        header.addView(heading("Обновления"),new LinearLayout.LayoutParams(0,-1,1));
-        TextView sync=screen.button("Обновить список",false,()->releases.refresh());
-        header.addView(sync,-2,px(64));
-        add(list,header,68,0);
+    private void updates(TextView sync){
         LinearLayout catalog=box(true);
         add(list,catalog,-1,8);
         releases=new UpdatePanel(this,screen,catalog,sync);
 
         releases.attachHistory(list);
         if(settingsActive)releases.resume();
-        add(list,screen.button("Wi-Fi iPhone",false,()->tabTiles[INTERNET].performClick()),68,22);
+        add(list,screen.button("Wi-Fi iPhone",false,()->tabs[INTERNET].performClick()),68,22);
     }
 
     private void internet(){
@@ -549,11 +624,11 @@ public final class PlaySettings extends Activity {
             hint.setText(hints[i]+" Применится при возврате в CarPlay.");
         });
         add(list,hint,-1,12);
-        row("Баланс салона и эквалайзер","Открыть на ГУ  ›",()->open(new Intent()
+        row("Эквалайзер","Настроить  ›",()->open(new Intent(this,EqualizerActivity.class)));
+        row("Баланс салона","Открыть на ГУ  ›",()->open(new Intent()
                 .setClassName("com.incall.apps.setting","com.incall.apps.setting.mvp.MvpDetailActivityPage")
                 .putExtra("destination_page","sound_effect_page"),
                 "Откройте настройки звука в штатном меню автомобиля."));
-        note("В Sound Field поставьте точку по центру. В Equalizer начните с профиля Standard.");
         toggle("Запускать музыку iPhone при старте","bt_on_open",false);
         section("Когда ГУ просыпается");
         toggle("Открывать CarPlay","boot",true);
@@ -569,7 +644,7 @@ public final class PlaySettings extends Activity {
         isgStatus=IsgMemory.controls(this);
     }
 
-    private static final int MIC=4, MIC_PERMISSION=71;
+    private static final int MIC_PERMISSION=71;
     private volatile int micSession;
     private int micChannel, micChoice, meterId;
     private int[] currentMic;
@@ -613,6 +688,7 @@ public final class PlaySettings extends Activity {
         list=btPanel;
         toggle("Усиление микрофона",HfpGainService.KEY,true);
         gainNote=note(HfpGainService.label(this));
+        micDspControls();
         section("Обработка голоса");
         slider(new String[]{"Штатная","Эхоподавление","Направленная запись"},HfpDsp.choice(this),i->{
             prefs.edit().putInt(HfpDsp.KEY,i).apply();
@@ -625,6 +701,53 @@ public final class PlaySettings extends Activity {
         mixerControls();
         list=outer;
         enterMic();
+    }
+
+    private TextView mcuStatus,mcuRestore,mcuSave,mcuOff;
+    private GainSlider mcuSlider;
+    private int mcuChoice;
+
+    private void micDspControls(){
+        section("Уровень DSP · эксперимент");
+        mcuStatus=note(MicGainMemory.label(this));
+        mcuChoice=MicGainMemory.wanted(this);
+        mcuSlider=new GainSlider(screen,"Уровень",0,MicGain.MAX,n->{
+            mcuChoice=n;
+            refreshMicDsp();
+        });
+        add(list,mcuSlider,84,8);
+        LinearLayout actions=new LinearLayout(this);
+        mcuOff=screen.button("Не менять",false,()->chooseMicDsp(MicGain.NONE));
+        mcuRestore=screen.button("Вернуть",false,()->chooseMicDsp(MicGainMemory.initial(this)));
+        mcuSave=screen.button("Сохранить",true,()->chooseMicDsp(mcuChoice));
+        for(TextView action:new TextView[]{mcuOff,mcuRestore,mcuSave}){
+            action.setPadding(px(4),0,px(4),0);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
+            if(action!=mcuOff)lp.leftMargin=px(12);
+            actions.addView(action,lp);
+        }
+        add(list,actions,68,8);
+        note("Применяется при запуске ГУ и открытии голосового канала Bluetooth. Влияние на запись проверьте на телефоне. Без ответа ГУ исходный уровень неизвестен.");
+        refreshMicDsp();
+    }
+
+    private void chooseMicDsp(int n){
+        mcuChoice=n;
+        MicGainMemory.choose(this,n);
+        refreshMicDsp();
+    }
+
+    private void refreshMicDsp(){
+        if(mcuSlider==null)return;
+        int original=MicGainMemory.initial(this);
+        putText(mcuStatus,MicGainMemory.label(this));
+        mcuSlider.show(mcuChoice,true);
+        mcuOff.setEnabled(MicGainMemory.wanted(this)!=MicGain.NONE || mcuChoice!=MicGain.NONE);
+        mcuOff.setAlpha(mcuOff.isEnabled()?1f:.38f);
+        mcuSave.setEnabled(mcuChoice!=MicGain.NONE);
+        mcuSave.setAlpha(mcuSave.isEnabled()?1f:.38f);
+        mcuRestore.setVisibility(original==MicGain.NONE?View.GONE:View.VISIBLE);
+        if(original!=MicGain.NONE)putText(mcuRestore,"Вернуть "+original);
     }
 
     private void mixerControls() {
@@ -788,7 +911,7 @@ public final class PlaySettings extends Activity {
 
     private void resetDiagnostics() {
         if(pages[3]!=null) {
-            content.removeView((View)pages[3].getParent());
+            content.removeView(pages[3]);
             pages[3]=null;
         }
         if(page==3)render();
@@ -882,6 +1005,7 @@ public final class PlaySettings extends Activity {
                 putText(autoplayStatus,SuperRaceService.musicLabel());
             }
             if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
+            if(page==MIC && bluetoothPanel)refreshMicDsp();
             if(page==INTERNET)refreshInternet();
             if(page!=0) {
                 screen.postDelayed(this,500);
