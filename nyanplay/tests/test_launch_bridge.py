@@ -67,6 +67,7 @@ final class DeviceShell {
   assert header.equals("NYAN_LAUNCH") && command.contains("'dev.univ.nyanplay.LaunchControlBridge$Runner'");
   Matcher m=Pattern.compile("'([^']*)'").matcher(command);List<String>q=new ArrayList<>();while(m.find())q.add(m.group(1));
   String action=q.get(2),instance=q.get(3),expected=q.get(4),seq=q.get(5);
+  assert command.endsWith((action.equals("on")?" 3000":" 7000")+"; fi");
   assert timeout==(action.equals("read")?22:12) && LaunchControlBridge.Runner.uuid(seq);
   if(!action.equals("read"))assert instance.equals(INSTANCE)&&expected.equals(expectedBefore);
   if(mode.equals("timeout"))return "TIMEOUT";
@@ -89,7 +90,7 @@ public class LaunchTest {
  static JSONObject state()throws Exception{return LaunchControlBridge.Runner.reply(I,S,"read",null).put("raw",1).put("commandVersion",2);}
  static JSONObject request(String action,JSONObject previous,AtomicBoolean valid)throws Exception {
   CountDownLatch done=new CountDownLatch(1);AtomicReference<JSONObject>result=new AtomicReference<>();
-  LaunchControlBridge.request(new android.content.Context(),action,previous,valid::get,r->{result.set(r);done.countDown();});
+  LaunchControlBridge.request(new android.content.Context(),action,previous,"on".equals(action)?3000:Long.MAX_VALUE,valid::get,r->{result.set(r);done.countDown();});
   assert done.await(3,TimeUnit.SECONDS);return result.get();
  }
  static void kind(JSONObject r,String kind,String reason){assert r.optString("kind").equals(kind):r;if(reason!=null)assert r.optString("reason").equals(reason):r;}
@@ -132,7 +133,9 @@ public class LaunchTest {
   DeviceShell.mode="wrong_seq";kind(request("on",state(),new AtomicBoolean(true)),"unknown","REPLY_ID_MISMATCH");
   DeviceShell.mode="wrong_instance";kind(request("on",state(),new AtomicBoolean(true)),"unknown","INSTANCE_CHANGED");
   DeviceShell.mode="ok";AtomicBoolean live=new AtomicBoolean(true);DeviceShell.after=()->live.set(false);
-  kind(request("on",state(),live),"unknown","RESULT_NOT_OBSERVED");
+  kind(request("on",state(),live),"confirmed",null);
+  live.set(true);
+  kind(request("read",null,live),"unknown","RESULT_NOT_OBSERVED");
   JSONObject main=state().put("kind","pending");
   assert LaunchControlBridge.Runner.resultFor(main,I,S)==null;
   JSONObject other=state().put("seq","12345678-2222-3333-4444-555555555555").put("kind","pending");

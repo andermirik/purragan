@@ -84,6 +84,8 @@ public class HistoryTest {
   Panel view=new Panel();view.active=true;view.run.attempt=1;view.run.phase=Sprint.Phase.RUNNING;
   view.recordSplits();view.refresh();view.comparison.invalidations=0;
   view.run.phase=Sprint.Phase.STOPPED;view.run.elapsed=2;view.run.metres=30;view.refresh();
+  assert view.comparison.invalidations==0:"Results stay hidden until requested";
+  view.showControls=true;view.refresh();
   assert view.comparison.invalidations==1:"Stopping without a completed split must repaint interrupted table";
   view.refresh();view.refresh();assert view.comparison.invalidations==1:"Unchanged stopped table must not repaint";
   Panel idle=new Panel();idle.active=true;idle.refresh();

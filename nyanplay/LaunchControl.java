@@ -1,168 +1,151 @@
 package dev.univ.nyanplay;
 
-import android.view.Gravity;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
 import android.widget.*;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import org.json.JSONObject;
-import static dev.univ.nyanui.NyanHome.WHITE;
 
-/** A manual request for the factory switch, not a command to launch the vehicle. */
+/** Super Purr and the legacy manual entry share the same instruments. */
 public class LaunchControl extends CarMenu {
-    private TextView state,detail,availability,change,refresh;
-    private JSONObject snapshot;
-    private volatile boolean active;
-    private boolean busy,known;
-    private volatile int generation;
+    private SprintPanel dashboard;
+    private Instruments instruments;
+    private View rocket;
+    private LaunchSession session;
+    private boolean entering;
+
+    private static final class Vehicle implements LaunchSession.Port {
+        private final Context app;
+        Vehicle(Context app){this.app=app;}
+        public long nowNanos(){return SystemClock.elapsedRealtimeNanos();}
+        public void send(String action,JSONObject previous,long expiresMs,BooleanSupplier valid,Consumer<JSONObject> reply){
+            LaunchControlBridge.request(app,action,previous,expiresMs,valid,reply);
+        }
+        public void warn(String message){Toast.makeText(app,message,Toast.LENGTH_LONG).show();}
+        public void visible(boolean visible){SuperRaceService.launchUi(app,visible);}
+    }
 
     @Override protected String title(){return "Super Purr";}
 
-    private SprintPanel dashboard;
-    @Override protected void content(){
-        dashboard=new SprintPanel(this,controls());
+    @Override protected void onCreate(Bundle state){
+        super.onCreate(state);
+        session=(LaunchSession)getLastNonConfigurationInstance();
+        entering=this instanceof SuperPurr && state==null && session==null
+                && LaunchSession.consume(getIntent().getStringExtra(LaunchSession.ENTRY))
+                && getSharedPreferences("sprint",0).getBoolean(LaunchSession.AUTO,false);
     }
 
-    private TextView text(String value,int size,int color){
-        TextView view=label(value,size,color);
-        view.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+    @Override protected void content(){
+        instruments=new Instruments();
+        dashboard=new SprintPanel(this,instruments);
+    }
+
+    private final class Instruments extends View {
+        final HorizonHeader artwork=new HorizonHeader(LaunchControl.this);
+        int raw;
+        boolean compact,pending=true;
+        String note="";
+        Instruments(){super(LaunchControl.this);}
+        @Override protected void onDraw(Canvas canvas){
+            canvas.save();
+            canvas.scale(getWidth()/1920f,getHeight()/720f);
+            artwork.draw(canvas,raw,pending,compact,note);
+            canvas.restore();
+        }
+    }
+
+    private View target(String title,Runnable action){
+        View view=new View(this);
+        view.setContentDescription(title);
+        view.setFocusable(true);
+        view.setOnClickListener(v->action.run());
+        view.setBackgroundResource(android.R.drawable.list_selector_background);
         return view;
     }
 
-    private LinearLayout controls(){
-        LinearLayout card=column();
-        surface(card);
-        card.setPadding(px(32),px(24),px(32),px(24));
-        LinearLayout top=new LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(label("Launch Control",30,WHITE),-2,-1);
-        availability=label("Эксперимент",19,Glass.ACCENT);
-        availability.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        availability.setPadding(px(16),0,0,0);
-        top.addView(availability,new LinearLayout.LayoutParams(0,-1,1));
-        card.addView(top,-1,px(58));
-
-        LinearLayout status=column();
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        state=text("Проверяем состояние…",28,WHITE);
-        detail=text("",21,Glass.SECONDARY);
-        status.addView(state,-1,-2);
-        status.addView(detail,-1,-2);
-        card.addView(status,new LinearLayout.LayoutParams(-1,0,1));
-
-        LinearLayout gearbox=new LinearLayout(this);
-        gearbox.setPadding(px(22),0,px(22),0);
-        gearbox.setBackground(new Glass(screen,Glass.Style.PLOT));
-        gearbox.addView(text("Готовность коробки",23,WHITE),new LinearLayout.LayoutParams(0,-1,1));
-        gearbox.addView(label("Нет данных",23,Glass.SECONDARY),-2,-1);
-        card.addView(gearbox,-1,px(64));
-
-        LinearLayout actions=new LinearLayout(this);
-        actions.setPadding(0,px(20),0,0);
-        change=Glass.button(screen,"Изменить настройку",true,()->{
-            if(known && !busy){
-                operate(snapshot.optInt("raw",-1)==1?"off":"on");
-            }
-        });
-        change.setEnabled(false);
-        actions.addView(change,new LinearLayout.LayoutParams(0,-1,1));
-        actions.addView(new Space(this),px(16),0);
-        refresh=Glass.button(screen,"Обновить",false,()->operate("read"));
-        actions.addView(refresh,px(200),-1);
-        card.addView(actions,-1,px(98));
-
-        TextView warning=text("Переключатель не подтверждает готовность к старту. Только на закрытой площадке. "
-                +"Прогрей двигатель и коробку. Между попытками дай коробке остыть.",20,Glass.SECONDARY);
-        warning.setPadding(0,px(20),0,0);
-        card.addView(warning,-1,-2);
-        return card;
-    }
-
-    private void operate(String action){
-        if(!active || busy)return;
-        busy=true;
-        known=false;
-        dashboard.switchReading(0);
-        change.setEnabled(false);
-        change.setAlpha(.4f);
-        refresh.setEnabled(false);
-        refresh.setAlpha(.5f);
-        boolean read="read".equals(action);
-        state.setTextColor(WHITE);
-        state.setText(read?"Проверяем состояние…":"Ожидаем ответ контроллера…");
-        detail.setText(read?"Читаем положение штатного переключателя":"Проверяем изменение настройки");
-        change.setText(read?"Изменить настройку":"on".equals(action)?"Запрошено включение":"Запрошено выключение");
-        int token=++generation;
-        LaunchControlBridge.request(this,action,snapshot,()->active && token==generation,result->{
-            if(!active || token!=generation)return;
-            busy=false;
-            refresh.setEnabled(true);
-            refresh.setAlpha(1f);
-            render(result,action);
+    void mount(View display,View comparison,View top,TextView retry,TextView scores){
+        screen.removeAllViews();
+        screen.addView(display,-1,-1);
+        screen.addView(top,-1,-1);
+        rocket=target("Launch Control",()->{if(session!=null)session.press();});
+        View back=target("Назад",this::onBackPressed);
+        for(View v:new View[]{comparison,rocket,back,retry,scores}){
+            screen.addView(v,0,0);
+        }
+        screen.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l==or-ol && b-t==ob-ot)return;
+            place(rocket,1298,23,455,96);
+            place(back,1770,21,112,100);
+            place(retry,730,29,460,84);
+            place(scores,400,29,218,84);
+            place(comparison,470,166,980,530);
         });
     }
 
-    private void render(JSONObject result,String action){
-        snapshot=result;
-        String kind=result.optString("kind","unknown");
-        int raw=result.optInt("raw",-1);
-        known=("read".equals(kind)||"confirmed".equals(kind)) && (raw==1||raw==2);
-        dashboard.switchReading(known?raw:0);
-        boolean acc=Boolean.TRUE.equals(result.opt("acc"));
-        if(known){
-            state.setTextColor(raw==1?Glass.ACCENT:WHITE);
-            state.setText(raw==1?"Переключатель включён":"Переключатель выключен");
-            detail.setText("confirmed".equals(kind)?"Контроллер подтвердил изменение настройки":"Состояние прочитано из контроллера");
-            if(!acc)detail.setText(Boolean.FALSE.equals(result.opt("acc"))?"Зажигание неактивно":"Не удалось проверить зажигание");
-        }else{
-            boolean uncertain="unknown".equals(kind) && !"read".equals(action);
-            boolean timeout=uncertain && "READBACK_TIMEOUT".equals(result.optString("reason"));
-            state.setText(timeout?("on".equals(action)?"Включение не подтверждено":"Выключение не подтверждено")
-                    :uncertain?"Результат запроса неизвестен":"Состояние не подтверждено");
-            detail.setText(timeout?"Нажми «Обновить». Запрос не повторялся"
-                    :uncertain?"Обнови состояние. Отправленный запрос не повторяется":reason(result.optString("reason","UNAVAILABLE")));
-        }
-        Object cap=result.opt("capability");
-        availability.setText(cap instanceof Number && ((Number)cap).intValue()==0
-                ?"Скрыт с завода":"Эксперимент");
-        change.setText(!known?"Изменить настройку":raw==1?"Выключить":"Включить");
-        boolean current=LaunchControlBridge.Runner.currentCommands(result);
-        if(known && !current)detail.setText(reason("BACKEND_UPDATE_REQUIRED"));
-        boolean enabled=known && acc && current;
-        change.setEnabled(enabled);
-        change.setAlpha(enabled?1f:.4f);
+    private void place(View view,int x,int y,int width,int height){
+        float sx=screen.getWidth()/1920f,sy=screen.getHeight()/720f;
+        FrameLayout.LayoutParams box=new FrameLayout.LayoutParams(Math.round(width*sx),Math.round(height*sy));
+        box.leftMargin=Math.round(x*sx);
+        box.topMargin=Math.round(y*sy);
+        view.setLayoutParams(box);
     }
 
-    private static String reason(String code){
-        switch(code){
-            case "ACC_OFF":return "Зажигание неактивно. Обнови состояние после включения";
-            case "ACC_UNKNOWN":return "Не удалось проверить зажигание";
-            case "STATE_CHANGED":case "STALE_STATE":return "Состояние изменилось. Нажми «Обновить»";
-            case "BUSY":return "Предыдущий запрос ещё обрабатывается";
-            case "INSTANCE_MISMATCH":case "INSTANCE_CHANGED":return "Служба перезапущена. Нажми «Обновить»";
-            case "WRITE_FAILED":case "READBACK_TIMEOUT":case "READBACK_FAILED":case "TIMEOUT":
-                return "Результат запроса неизвестен. Обнови состояние. Запрос не повторяется";
-            case "UNKNOWN_RAW":return "Контроллер не вернул известное состояние";
-            case "ROOT_UNAVAILABLE":return "Нет доступа к службе автомобиля";
-            case "BACKEND_NOT_READY":return "Служба ещё не готова. После обновления может требоваться перезапуск ГУ";
-            case "BACKEND_UPDATE_REQUIRED":return "Установлено обновление службы. Перезапусти ГУ для управления Launch Control";
-            case "RESULT_UNCONFIRMED":case "RESULT_NOT_OBSERVED":case "REPLY_STATE_MISMATCH":
-                return "Нет подтверждённого ответа. Нажми «Обновить»";
-            case "EXPIRED":case "EXPIRY_TOO_FAR":return "Запрос устарел. Обнови состояние";
-            default:return "Нет связи со службой автомобиля. Нажми «Обновить»";
-        }
+    void updateLaunch(){
+        if(session==null || !session.attached())return;
+        session.checkEntry();
+        reflect();
+    }
+
+    private void reflect(){
+        Sprint run=dashboard.model();
+        boolean compact=run.measuring() || run.kmh>0;
+        int raw=session.raw();
+        boolean pending=session.pending();
+        String note=session.note();
+        dashboard.switchReading(pending?0:raw);
+        boolean writable=session.writable();
+        rocket.setEnabled(!compact && session.canPress());
+        boolean disabled=raw!=0 && !writable;
+        if(compact==instruments.compact && raw==instruments.raw && pending==instruments.pending
+                && instruments.artwork.disabled==disabled && instruments.note.equals(note))return;
+        instruments.artwork.disabled=disabled;
+        instruments.compact=compact;
+        instruments.pending=pending;
+        instruments.raw=raw;
+        instruments.note=note;
+        rocket.setContentDescription("Launch Control. "+(pending?"Проверка":raw==1?"Включён":raw==2?"Выключен":"Проверить")+". "+note);
+        instruments.invalidate();
     }
 
     @Override protected void onResume(){
         super.onResume();
-        active=true;
         dashboard.open();
-        SuperRaceService.launchUi(this,true);
-        operate("read");
+        if(session==null)session=new LaunchSession(new Vehicle(getApplicationContext()));
+        session.resume(dashboard.model(),entering,this::reflect);
+        entering=false;
     }
+
     @Override protected void onPause(){
-        active=false;
+        session.pause();
         dashboard.close();
-        generation++;
-        busy=false;
-        SuperRaceService.launchUi(this,false);
         super.onPause();
+    }
+
+    @Override public Object onRetainNonConfigurationInstance(){return session;}
+
+    @Override protected void onStop(){
+        if(session!=null && !isChangingConfigurations()){
+            session.close();
+            session=null;
+        }
+        super.onStop();
+    }
+
+    @Override public void onBackPressed(){
+        if(dashboard==null || !dashboard.dismissComparison())super.onBackPressed();
     }
 }

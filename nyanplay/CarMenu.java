@@ -16,6 +16,7 @@ public class CarMenu extends PhoneWindowActivity {
     protected NyanHome screen;
     protected LinearLayout body,header;
     private int fullscreen;
+    private boolean launchOnEntry;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -76,7 +77,9 @@ public class CarMenu extends PhoneWindowActivity {
     void openPage(Class<?> page) {
         if(isFinishing() || isDestroyed())return;
         try {
-            startActivity(pageIntent(this,getIntent(),page));
+            Intent target=pageIntent(this,getIntent(),page);
+            if(page==SuperPurr.class && launchOnEntry)target.putExtra(LaunchSession.ENTRY,LaunchSession.issue());
+            startActivity(target);
             finish();
         } catch(ActivityNotFoundException | SecurityException unavailable) {
             Toast.makeText(this,"Экран недоступен",Toast.LENGTH_SHORT).show();
@@ -99,7 +102,7 @@ public class CarMenu extends PhoneWindowActivity {
         if(width<=0 || height<=0 || (width==menuWidth && height==menuHeight && body.getChildCount()>0))return;
         menuWidth=width;menuHeight=height;
         body.removeAllViews();
-        buildTiles(Math.min(height-px(32),(width-px(40))/2));
+        buildTiles(Math.min(height-px(112),(width-px(40))/2));
     }
 
     private void buildTiles(int side) {
@@ -109,6 +112,31 @@ public class CarMenu extends PhoneWindowActivity {
         tile(tiles,"Настройки","purr_settings",side,Glass.Style.MENU,()->openPage(PlaySettings.class));
         tile(tiles,"Super Purr","purr_race",side,Glass.Style.RACE,()->openPage(SuperPurr.class));
         body.addView(tiles,new LinearLayout.LayoutParams(-2,side));
+
+        android.content.SharedPreferences prefs=getSharedPreferences("sprint",0);
+        launchOnEntry=prefs.getBoolean(LaunchSession.AUTO,false);
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(px(12),0,px(12),0);
+        LinearLayout description=column();
+        TextView title=label("Включать Launch Control при входе в Super Purr",25,WHITE);
+        TextView detail=label("Только на закрытой трассе. При выходе запросим выключение",20,Glass.SECONDARY);
+        title.setGravity(Gravity.START);
+        detail.setGravity(Gravity.START);
+        description.addView(title,-1,-2);
+        description.addView(detail,-1,-2);
+        row.addView(description,new LinearLayout.LayoutParams(0,-2,1));
+        Switch auto=new Switch(this);
+        Glass.toggle(screen,auto);
+        auto.setContentDescription(title.getText());
+        auto.setChecked(launchOnEntry);
+        auto.setOnCheckedChangeListener((control,value)->{
+            launchOnEntry=value;
+            prefs.edit().putBoolean(LaunchSession.AUTO,value).apply();
+        });
+        row.addView(auto,-2,-2);
+        row.setOnClickListener(v->auto.toggle());
+        body.addView(row,new LinearLayout.LayoutParams(Math.min(body.getWidth(),Math.max(px(850),side*2+px(20))),px(104)));
     }
 
     private void tile(LinearLayout parent,String name,String icon,int side,Glass.Style style,Runnable action) {

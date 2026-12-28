@@ -111,6 +111,14 @@ public class MenuTest {
    assert menu.attempts.get(0).target.equals(page.getName());
    menu.openPage(page);assert menu.attempts.size()==1; // Double tap is ignored.
   }
+  CarMenu opted=new CarMenu();
+  try{
+   java.lang.reflect.Field field=CarMenu.class.getDeclaredField("launchOnEntry");
+   field.setAccessible(true);field.setBoolean(opted,true);
+  }catch(ReflectiveOperationException e){throw new AssertionError(e);}
+  opted.openPage(SuperPurr.class);
+  String ticket=opted.attempts.get(0).getStringExtra(LaunchSession.ENTRY);
+  assert ticket!=null && LaunchSession.consume(ticket) && !LaunchSession.consume(ticket);
   CarMenu denied=new CarMenu();denied.security=true;denied.openPage(SuperPurr.class);
   assert !denied.finished && denied.attempts.size()==1;
   CarMenu missing=new CarMenu();missing.missingAll=true;missing.openPage(PlaySettings.class);

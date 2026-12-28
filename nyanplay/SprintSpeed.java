@@ -15,6 +15,7 @@ import java.util.concurrent.Executors;
 
 /** Foreground-only OEM subscriptions through the shared adapter. No polling or writes. */
 final class SprintSpeed implements AutoCloseable {
+    static final int OPEN_TIMEOUT_MS=2500;
     private static final int SPEED=291504647, GEAR=557921322, VALID=692073501;
     private static final int[] PROPERTIES={SPEED,GEAR,VALID};
     private static final float[] RATES={20,1,1};
@@ -60,7 +61,7 @@ final class SprintSpeed implements AutoCloseable {
             main.post(()->{
                 if(!current(next))return;
                 reset(WAIT_SPEED);
-                main.postDelayed(next.timeout,2500);
+                main.postDelayed(next.timeout,OPEN_TIMEOUT_MS);
             });
             for(int i=0;i<PROPERTIES.length;i++){
                 if(!current(next)){retire();return;}

@@ -11,6 +11,19 @@ final class Sprint {
     // HUD freshness and measurement continuity are different: a missing gear
     // must not hide an otherwise fresh speed or extend a valid measurement.
     private long speedTime,last,zeroSince,start,candidate;
+    // Separate from the HUD hold and the standing-start timer. A quiet zero or
+    // an untrusted sample must never authorize an automatic switch request.
+    private volatile long zeroExpiry;
+    private volatile boolean launchBlocked=true;
+    private volatile int departure;
+    int departure(){return departure;}
+    boolean launchStopped(long now){
+        long limit=zeroExpiry;
+        return !launchBlocked && limit>0 && now>=limit-GAP && now<=limit;
+    }
+    private void updateBlock(){
+        launchBlocked=gearMissing||reverse||invalid||!validIssue.isEmpty();
+    }
     private double previous=Double.NaN,creep,rollingStart;
     private boolean gearMissing=true,reverse,invalid,moved,estimatedCandidate;
     private boolean initialSpeed;
@@ -31,8 +44,10 @@ final class Sprint {
     boolean ready(){return kmh==0 && stationary();}
     boolean starting(){return candidate!=0;}
     void resetFeed(String why,String waiting){
+        zeroExpiry=0;launchBlocked=true;
         unavailable(why);
-        gear(-1);
+        if(!gearMissing)departure++;
+        gearMissing=true;reverse=false;gearIssue="Нет данных о передаче";
         validIssue=waiting;
         invalid=moved=false;
         initialSpeed=true;
@@ -57,6 +72,7 @@ final class Sprint {
     }
 
     void unavailable(String why){
+        zeroExpiry=0;
         stop(why);
         speedIssue=why;
         kmh=Double.NaN;
@@ -65,6 +81,7 @@ final class Sprint {
     // A bad event must never move last forward. Only a fresh, accepted pair
     // can bridge a hole. expire() also runs when the source goes silent.
     void missed(String why,long now){
+        zeroExpiry=0;departure++;
         if(measuring())expire(now);
         if(!measuring() && (stationary() || starting()) && now-last<=GAP){
             kmh=Double.NaN;
@@ -98,6 +115,8 @@ final class Sprint {
         // C281 gear-shift vector, not the Android GEAR_SELECTION bitmask.
         reverse=code==1;
         gearMissing=code<0 || code>=14;
+        updateBlock();
+        if(reverse||gearMissing){zeroExpiry=0;departure++;}
         gearIssue=code==1?"Задний ход":gearMissing?"Нет данных о передаче":
                 code<3?"Нет передней передачи":"";
         if(!gearIssue.isEmpty()){
@@ -111,7 +130,9 @@ final class Sprint {
     void validity(boolean valid){
         invalid=!valid;
         validIssue=valid?"":"ГУ не подтверждает скорость";
+        updateBlock();
         if(!valid){
+            zeroExpiry=0;departure++;
             boolean opening=initialSpeed;
             stop(validIssue);
             initialSpeed=opening;
@@ -152,6 +173,8 @@ final class Sprint {
         if(!Double.isFinite(speed) || speed<0 || speed>320){missed("Некорректная скорость",now);return;}
         initialSpeed=false;
         if(time-last>GAP && last!=0 && !quietZero)expire(time);
+        zeroExpiry=speed==0?time+GAP:0;
+        if(speed>0)departure++;
         speedTime=time;
         kmh=speed;
         speedIssue="";

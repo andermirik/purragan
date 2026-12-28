@@ -10,9 +10,12 @@ files={
 'android/content/Context.java':'package android.content;public class Context {}',
 'android/content/SharedPreferences.java':'''package android.content;public interface SharedPreferences {float getFloat(String k,float d);int getInt(String k,int d);Editor edit();interface Editor {Editor putFloat(String k,float v);Editor putInt(String k,int v);void apply();}}''',
 'android/os/SystemClock.java':'''package android.os;public class SystemClock {public static long now=1000;public static long elapsedRealtime(){return now;}public static long elapsedRealtimeNanos(){return now*1000000;}}''',
-'android/graphics/Paint.java':'''package android.graphics;public class Paint {public static final int ANTI_ALIAS_FLAG=1;public enum Align {LEFT,RIGHT}public int color;public Paint(int f){}public void setColor(int n){color=n;}public void setTextAlign(Align a){}public void setTypeface(Typeface t){}public void setTextSize(float f){if(!Float.isFinite(f)||f<0)throw new AssertionError("Invalid font size");}public float measureText(String s){return s.length()*10;}}''',
-'android/graphics/Typeface.java':'''package android.graphics;public class Typeface {public static final int NORMAL=0,BOLD_ITALIC=3;public static Typeface create(String s,int n){return new Typeface();}}''',
-'android/graphics/Canvas.java':'''package android.graphics;import java.util.*;public class Canvas {public final List<String> texts=new ArrayList<>();public final List<Integer> colors=new ArrayList<>();public void save(){}public void restore(){}public void scale(float a,float b){}public void translate(float a,float b){}public void skew(float a,float b){}public void drawRect(float a,float b,float c,float d,Paint p){}public void drawText(String s,float x,float y,Paint p){texts.add(s);colors.add(p.color);}}''',
+'android/graphics/Paint.java':'''package android.graphics;public class Paint {public static final int ANTI_ALIAS_FLAG=1;public enum Align {LEFT,RIGHT,CENTER}public void setStrokeWidth(float n){}public int color;public Paint(int f){}public void setColor(int n){color=n;}public void setTextAlign(Align a){}public void setTypeface(Typeface t){}public void setTextSize(float f){if(!Float.isFinite(f)||f<0)throw new AssertionError("Invalid font size");}public float measureText(String s){return s.length()*10;}}''',
+'android/graphics/Typeface.java':'''package android.graphics;public class Typeface {public static final int NORMAL=0,BOLD=1,BOLD_ITALIC=3;public static Typeface create(String s,int n){return new Typeface();}}''',
+'android/graphics/Path.java':'''package android.graphics;public class Path {public enum FillType {EVEN_ODD} public void setFillType(FillType t){} public void moveTo(float x,float y){}public void lineTo(float x,float y){}public void quadTo(float a,float b,float c,float d){}public void close(){}}''',
+'dev/univ/nyanplay/HorizonScene.java':'''package dev.univ.nyanplay;
+class HorizonScene {static float travel,speed;HorizonScene(android.content.Context c){}void draw(android.graphics.Canvas c,float v,float m,float d,long t){travel=m;speed=v;}}''',
+'android/graphics/Canvas.java':'''package android.graphics;import java.util.*;public class Canvas {public void drawPath(Path p,Paint b){}public void drawCircle(float x,float y,float r,Paint p){}public void drawLine(float a,float b,float c,float d,Paint p){}public final List<String> texts=new ArrayList<>();public final List<Integer> colors=new ArrayList<>();public void save(){}public void restore(){}public void scale(float a,float b){}public void translate(float a,float b){}public void skew(float a,float b){}public void drawRect(float a,float b,float c,float d,Paint p){}public void drawText(String s,float x,float y,Paint p){texts.add(s);colors.add(p.color);}}''',
 'android/graphics/drawable/Drawable.java':'''package android.graphics.drawable;public class Drawable {public int left;public void setBounds(int a,int b,int c,int d){left=a;}public void draw(android.graphics.Canvas c){}}''',
 'android/view/Gravity.java':'package android.view;public class Gravity {public static final int BOTTOM=1,END=2;}',
 'android/view/View.java':'''package android.view;import android.graphics.Canvas;import android.os.SystemClock;import java.util.*;
@@ -42,7 +45,7 @@ class Glass {
 }''',
 'dev/univ/nyanplay/LaunchControl.java':'''package dev.univ.nyanplay;
 import android.widget.*;import android.content.*;import android.graphics.drawable.Drawable;import java.util.*;
-public class LaunchControl extends Context {final LinearLayout body=new LinearLayout(this),header=new LinearLayout(this);final Screen screen=new Screen();final Prefs history=new Prefs();int px(int n){return n;}void surface(android.view.View v){}SharedPreferences getSharedPreferences(String n,int m){return history;}
+public class LaunchControl extends Context {void mount(android.view.View... views){}void updateLaunch(){}final LinearLayout body=new LinearLayout(this),header=new LinearLayout(this);final Screen screen=new Screen();final Prefs history=new Prefs();int px(int n){return n;}void surface(android.view.View v){}SharedPreferences getSharedPreferences(String n,int m){return history;}
 static class Screen {TextView button(String s,boolean b,Runnable r){TextView v=new TextView();v.setText(s);return v;}Art artwork(String n,int w,int h){return new Art();}}static class Art {Drawable getDrawable(){return new Drawable();}}
 static class Prefs implements SharedPreferences {Map<String,Number> values=new HashMap<>();int reads,writes;public float getFloat(String k,float d){reads++;return values.containsKey(k)?values.get(k).floatValue():d;}public int getInt(String k,int d){reads++;return values.containsKey(k)?values.get(k).intValue():d;}public Editor edit(){return new Editor(){Map<String,Number> next=new HashMap<>();public Editor putFloat(String k,float v){next.put(k,v);return this;}public Editor putInt(String k,int v){next.put(k,v);return this;}public void apply(){writes++;values.putAll(next);}};}}}''',
 'dev/univ/nyanplay/SprintSpeed.java':'''package dev.univ.nyanplay;public class SprintSpeed implements AutoCloseable {static int opens,closes;boolean closed;SprintSpeed(android.content.Context c,Sprint s){opens++;s.resetFeed("Ждём скорость ГУ","Ждём подтверждения скорости");}public void close(){if(!closed){closed=true;closes++;}}}''',
@@ -96,12 +99,20 @@ f.p.open();check(SprintSpeed.opens==opens&&SprintSpeed.closes==closes,"Consecuti
 check(f.r.phase==Sprint.Phase.RUNNING&&f.r.metres==distance&&f.r.elapsed==time,"Consecutive open reset active measurement");
 check(View.tasks.size()==1,"Consecutive open duplicated tick chain");View.advance(100);check(View.tasks.size()==1,"Consecutive open retained multiple tick chains");
 f.p.close();check(SprintSpeed.closes==closes+1&&View.tasks.isEmpty(),"Close did not release single feed/tick chain");}
+static void scene()throws Exception {
+Fixture f=new Fixture();f.valid(72);f.refresh();f.display.draw();float initial=HorizonScene.travel;
+View.advance(100);f.display.drawDirty();check(HorizonScene.travel>initial,"Road frozen at constant speed");
+View.advance(700);f.display.drawDirty();check(HorizonScene.speed==0,"Road continued on stale speed");f.p.close();
+Fixture finish=new Fixture();finish.finish();Field start=Sprint.class.getDeclaredField("rollingStart");
+start.setAccessible(true);start.setDouble(finish.r,SystemClock.now/1000.);finish.refresh();
+Canvas live=finish.display.draw();check(live.texts.contains("−8,0 с") && live.texts.contains("Идёт замер"),"400m delta masked by independent rolling timer");
+finish.p.close();}
 static void geometry()throws Exception {Fixture f=new Fixture();f.display.height=0;check(f.display.draw().texts.isEmpty(),"Zero-height canvas not skipped");f.display.height=500;f.display.width=0;check(f.display.draw().texts.isEmpty(),"Zero-width canvas not skipped");f.display.width=1;f.display.draw();f.p.close();}
-public static void main(String[] args)throws Exception {consecutiveOpen();labels();status();lifecycle();history();geometry();System.out.println("OK complete production SprintPanel: actual Canvas labels/status, clock, lifecycle, history and idle rendering");}}
+public static void main(String[] args)throws Exception {consecutiveOpen();labels();status();lifecycle();history();scene();geometry();System.out.println("OK complete production SprintPanel: actual Canvas labels/status, clock, lifecycle, history and idle rendering");}}
 '''}
 with TemporaryDirectory() as directory:
  folder=Path(directory);sources=[]
  for name,body in files.items():
   path=folder/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(body);sources.append(path)
- subprocess.run([java/'javac','-d',folder,*sources,*[root/n for n in ('Sprint.java','SprintReadout.java','SprintPanel.java')]],check=True)
+ subprocess.run([java/'javac','-d',folder,*sources,*[root/n for n in ('Sprint.java','SprintReadout.java','SprintPanel.java','HorizonHud.java')]],check=True)
  subprocess.run([java/'java','-ea','-cp',folder,'dev.univ.nyanplay.PanelTest'],check=True,timeout=30)

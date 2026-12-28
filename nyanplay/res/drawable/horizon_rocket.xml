@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="56dp" android:height="56dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <!-- HorizonHeader supplies the fins, porthole and exhaust for the confirmed LC state. -->
+    <group android:translateX="48" android:translateY="48" android:rotation="43">
+        <path android:fillType="evenOdd"
+            android:pathData="M0,-51 C-14,-40 -22,-12 -12,17 H12 C22,-12 14,-40 0,-51 Z M-9,-14 a9,9 0,1,0 18,0 a9,9 0,1,0 -18,0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="-17" android:startY="0" android:endX="17" android:endY="0"
+                    android:startColor="#FBF8EF" android:centerColor="#FFFEFA" android:endColor="#C1C8D3"/>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#FFF3E1" android:pathData="M-9,20 H9 L7,24 H-7 Z"/>
+    </group>
+</vector>

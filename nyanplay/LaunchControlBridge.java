@@ -18,7 +18,7 @@ final class LaunchControlBridge {
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final String HEADER="NYAN_LAUNCH";
 
-    static void request(Context context,String action,JSONObject previous,BooleanSupplier valid,Consumer<JSONObject> result) {
+    static void request(Context context,String action,JSONObject previous,long expiresMs,BooleanSupplier valid,Consumer<JSONObject> result) {
         Context app=context.getApplicationContext();
         final String snapshot=previous==null?null:previous.toString();
         worker.execute(()->{
@@ -42,7 +42,7 @@ final class LaunchControlBridge {
                         }
                         instance=last.getString("instance");raw=Integer.toString(last.getInt("raw"));
                     }
-                    long expires=SystemClock.elapsedRealtime()+6000;
+                    long expires=Math.min(expiresMs,SystemClock.elapsedRealtime()+6000);
                     String command="if [ \"$(id -u)\" != 0 ]; then echo NYAN_LAUNCH ROOT_REQUIRED; else CLASSPATH="
                             +DeviceShell.quote(app.getApplicationInfo().sourceDir)
                             +" /system/bin/app_process /system/bin "
@@ -54,7 +54,9 @@ final class LaunchControlBridge {
                         dispatched=true;
                         String frame=DeviceShell.readData(app,command,HEADER,"read".equals(action)?22:12,valid);
                         if("CANCELLED".equals(frame))answer=Runner.reply(instance,seq,"rejected","CANCELLED_BEFORE_DISPATCH");
-                        else if(!valid.getAsBoolean())answer=Runner.reply(instance,seq,"unknown","RESULT_NOT_OBSERVED");
+                        // Cancellation prevents dispatch, but a write already sent can complete after Back.
+                        // Preserve the verified response for the owner of the closing session.
+                        else if("read".equals(action)&&!valid.getAsBoolean())answer=Runner.reply(instance,seq,"unknown","RESULT_NOT_OBSERVED");
                         else if(frame!=null && frame.startsWith("{")) {
                             JSONObject state=new JSONObject(frame);
                             if(!seq.equals(state.optString("seq")))answer=Runner.reply(instance,seq,"unknown","REPLY_ID_MISMATCH");
