@@ -62,7 +62,7 @@ public class SprintTest {
         r=ready();r.stop("open while moving");
         send(r,.1,120);send(r,.2,135);assert !r.measuring();
         send(r,.3,99);send(r,.4,100);assert r.rolling();
-        send(r,.45,99);send(r,.5,99);assert r.rolling();send(r,.55,99);assert !r.rolling();
+        send(r,.45,99);assert !r.rolling();send(r,.5,99);send(r,.55,99);assert !r.rolling();
         send(r,.6,99);send(r,.7,101);send(r,.8,151);send(r,.9,201);
         near(r.twoHundred,.248);assert r.fromRoll && r.hundred==0 && r.metres==0;
         r=ready();for(int i=1;i<=180;i++)send(r,.1*i,1.8*i);
@@ -83,8 +83,9 @@ public class SprintTest {
         });
         current[0]=r;r.gear(3);r.validity(true);send(r,-.4,0);send(r,0,0);
         for(int i=1;i<=321;i++)send(r,i*.05,90);
-        send(r,16.1,110);assert r.fromRoll && r.rolling();near(recorded[0],16.025);
-        // Short gaps must not change the result, even at a split.
+        send(r,16.1,110);assert !r.fromRoll && r.rolling() && r.attempt==1;near(recorded[0],16.025);
+        // Missing/malformed samples can bridge within 500ms. Explicit invalidity
+        // and available zero/sub-100 readings are real measurement boundaries.
         for(int fault=0;fault<6;fault++){
             r=ready();
             for(int i=1;i<=210;i++){
@@ -101,25 +102,37 @@ public class SprintTest {
                 }else send(r,t,i);
                 assert r.attempt==(i<3?0:1):fault+" at "+i;
             }
-            near(r.hundred,10);near(r.twoHundred,10);near(r.elapsed,Math.sqrt(288));
+            if(fault==0 || fault==4){
+                near(r.hundred,10);near(r.twoHundred,10);near(r.elapsed,Math.sqrt(288));
+            }else if(fault==1 || fault==2 || fault==3){
+                assert r.phase==Sprint.Phase.STOPPED && r.hundred==0:
+                        "known-invalid interval or a real stop cannot yield standing 0-100";
+            }else{
+                // The second real dip is 99 at20s, followed by201 at20.1s.
+                // This new crossing contains the entire independent100-200 split.
+                near(r.hundred,10);near(r.twoHundred,.1*100/102.);
+                assert r.phase==Sprint.Phase.FINISHED && r.elapsed>Math.sqrt(288):
+                        "available lower speeds must affect actual distance integration";
+            }
         }
         r=ready();send(r,.1,10);r.validity(false);send(r,.2,200);send(r,.4,250);
         r.expire(ns(.601));assert !r.measuring() && r.hundred==0;
-        r=ready();send(r,.1,10);send(r,.2,0);send(r,.2,0);assert r.measuring();
+        r=ready();send(r,.1,10);send(r,.2,0);send(r,.2,0);assert !r.measuring();
         send(r,.3,0);assert !r.measuring();near(r.elapsed,.2);
         r=ready();send(r,.1,5);send(r,.2,Double.NaN);send(r,.6,30);
         assert r.measuring();near(r.elapsed,.6);
         r=ready();send(r,.1,5);send(r,.2,Double.NaN);send(r,.601,30);
         assert !r.measuring() && r.attempt==1;
         r=ready();send(r,.1,99);send(r,.2,101);send(r,.3,99);send(r,.4,103);
-        assert r.rolling();near(r.rollingTime,.25);
+        assert r.rolling();near(r.rollingTime,.075);
         r.gear(1);assert !r.measuring();
 
         for(int low:new int[]{0,99}){
             r=ready();send(r,.1,99);send(r,.2,101);
             send(r,.25,low);send(r,.3,low);
-            assert r.rolling() && r.measuring();near(r.kmh,101);
-            send(r,.35,104);near(r.rollingTime,.2);assert r.attempt==1;
+            assert !r.rolling();near(r.kmh,low);
+            assert low==0?!r.measuring():r.measuring();
+            send(r,.35,104);near(r.rollingTime,(104-100)*.05/(104-low));assert r.attempt==1;
         }
         // Open at rest, already in D. Android may reorder initial property delivery.
         for(String order:new String[]{"SGV","SVG","VGS","VSG","GSV","GVS"}){
@@ -153,7 +166,7 @@ public class SprintTest {
         r=new Sprint(()->{});r.resetFeed("opening","waiting");r.gear(3);r.validity(true);
         r.sample(ns(0),ns(5),0);r.unavailable("error");send(r,5.1,3);assert !r.measuring();
         r=ready();send(r,4,3);assert r.estimated && r.measuring();near(r.elapsed,0);
-        r=ready();send(r,4,30);assert !r.measuring();
+        r=ready();send(r,4,30);assert r.measuring() && r.estimated;near(r.elapsed,0);
         r=ready();r.expire(ns(2));r.resetFeed("lost","waiting");r.gear(3);r.validity(true);
         send(r,3,2);send(r,3.1,5);assert !r.measuring();
         r=ready();r.expire(ns(2));r.unavailable("lost");send(r,3,3);assert !r.measuring();

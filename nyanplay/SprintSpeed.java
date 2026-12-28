@@ -7,6 +7,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -68,7 +71,7 @@ final class SprintSpeed implements AutoCloseable {
             log("manager",0,error);
             main.post(()->{
                 if(!closed && subscription==null && adapter.isConnected() && adapter.generation()==generation)
-                    reset(error instanceof SecurityException?"ГУ запретило доступ к скорости":"Служба скорости недоступна");
+                    reset(denied(error)?"ГУ запретило доступ к скорости":"Служба скорости недоступна");
             });
         }
     }
@@ -137,6 +140,15 @@ final class SprintSpeed implements AutoCloseable {
         Log.w("Purragan","Sprint "+operation+" "+Integer.toHexString(property)+" "+error.getClass().getSimpleName());
     }
 
+    // The installed SDK wraps constructor failures (including permission
+    // denials) in RuntimeException. Inspect types only, without payload logging.
+    private static boolean denied(Throwable error){
+        Set<Throwable> visited=Collections.newSetFromMap(new IdentityHashMap<Throwable,Boolean>());
+        for(Throwable cause=error;cause!=null && visited.add(cause);cause=cause.getCause())
+            if(cause instanceof SecurityException)return true;
+        return false;
+    }
+
     private final class Subscription implements CarPropertyManager.CarPropertyEventListener {
         final CarPropertyManager manager;
         final long generation;
@@ -158,7 +170,7 @@ final class SprintSpeed implements AutoCloseable {
                 if(!registered)failure(this,id,false);
             }catch(Exception | LinkageError error){
                 log("subscribe",id,error);
-                failure(this,id,error instanceof SecurityException);
+                failure(this,id,denied(error));
             }
             synchronized(this){
                 if(registered){
@@ -208,6 +220,10 @@ final class SprintSpeed implements AutoCloseable {
             main.removeCallbacks(timeout);
             synchronized(this){for(int i=0;i<pending.length;i++)pending[i]=null;}
             for(int i=0;i<PROPERTIES.length;i++)unsubscribe(i);
+            // Finish the first pass before reconciling its remaining failures.
+            // Healthy close stays at three calls; no timers or re-subscription.
+            for(int i=0;i<PROPERTIES.length;i++)unsubscribe(i);
+            if(attempted!=0)Log.w("Purragan","Sprint cleanup unconfirmed "+Integer.toHexString(attempted));
         }
     }
 

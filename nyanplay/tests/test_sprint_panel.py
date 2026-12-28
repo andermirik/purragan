@@ -1,0 +1,100 @@
+"""Complete production Panel/Readout/Model with recorded Canvas and controlled clock.
+Does not emulate Android rasterization/layout/vsync or OEM transport.
+"""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
+root=Path(__file__).resolve().parents[1]
+java=Path('/opt/homebrew/opt/openjdk/bin')
+files={
+'android/content/Context.java':'package android.content;public class Context {}',
+'android/content/SharedPreferences.java':'''package android.content;public interface SharedPreferences {float getFloat(String k,float d);int getInt(String k,int d);Editor edit();interface Editor {Editor putFloat(String k,float v);Editor putInt(String k,int v);void apply();}}''',
+'android/os/SystemClock.java':'''package android.os;public class SystemClock {public static long now=1000;public static long elapsedRealtime(){return now;}public static long elapsedRealtimeNanos(){return now*1000000;}}''',
+'android/graphics/Paint.java':'''package android.graphics;public class Paint {public static final int ANTI_ALIAS_FLAG=1;public enum Align {LEFT,RIGHT}public int color;public Paint(int f){}public void setColor(int n){color=n;}public void setTextAlign(Align a){}public void setTypeface(Typeface t){}public void setTextSize(float f){if(!Float.isFinite(f)||f<0)throw new AssertionError("Invalid font size");}public float measureText(String s){return s.length()*10;}}''',
+'android/graphics/Typeface.java':'''package android.graphics;public class Typeface {public static final int NORMAL=0,BOLD_ITALIC=3;public static Typeface create(String s,int n){return new Typeface();}}''',
+'android/graphics/Canvas.java':'''package android.graphics;import java.util.*;public class Canvas {public final List<String> texts=new ArrayList<>();public final List<Integer> colors=new ArrayList<>();public void save(){}public void restore(){}public void scale(float a,float b){}public void translate(float a,float b){}public void skew(float a,float b){}public void drawRect(float a,float b,float c,float d,Paint p){}public void drawText(String s,float x,float y,Paint p){texts.add(s);colors.add(p.color);}}''',
+'android/graphics/drawable/Drawable.java':'''package android.graphics.drawable;public class Drawable {public int left;public void setBounds(int a,int b,int c,int d){left=a;}public void draw(android.graphics.Canvas c){}}''',
+'android/view/Gravity.java':'package android.view;public class Gravity {public static final int BOTTOM=1,END=2;}',
+'android/view/View.java':'''package android.view;import android.graphics.Canvas;import android.os.SystemClock;import java.util.*;
+public class View {public static final int VISIBLE=0,GONE=8;public int visibility=VISIBLE,invalidations,draws,width=1000,height=500;boolean dirty=true;
+public View(){}public View(android.content.Context c){}public int getWidth(){return width;}public int getHeight(){return height;}
+public void setVisibility(int n){if(visibility!=n){visibility=n;dirty=true;}}public int getVisibility(){return visibility;}
+public void invalidate(){invalidations++;dirty=true;}public void setBackground(Object o){}public void setPadding(int a,int b,int c,int d){}
+protected void onDraw(Canvas c){}public Canvas draw(){Canvas c=new Canvas();onDraw(c);draws++;dirty=false;return c;}
+public void drawDirty(){if(visibility==VISIBLE&&dirty)draw();}
+static class Task {View view;Runnable r;long at;Task(View v,Runnable r,long a){view=v;this.r=r;at=a;}}
+public static final List<Task> tasks=new ArrayList<>();public void postDelayed(Runnable r,long ms){tasks.add(new Task(this,r,SystemClock.now+ms));}
+public void removeCallbacks(Runnable r){tasks.removeIf(t->t.view==this&&t.r==r);}
+public static void advance(long ms){long end=SystemClock.now+ms;for(;;){Task next=null;for(Task t:tasks)if(t.at<=end&&(next==null||t.at<next.at))next=t;if(next==null)break;tasks.remove(next);SystemClock.now=next.at;next.r.run();}SystemClock.now=end;}}
+''',
+'android/widget/TextView.java':'''package android.widget;public class TextView extends android.view.View {String text="";public TextView(){}public TextView(android.content.Context c){super(c);}public CharSequence getText(){return text;}public void setText(String s){text=s;}public void setMinimumWidth(int n){width=n;}}''',
+'android/widget/LinearLayout.java':'''package android.widget;public class LinearLayout extends android.view.View {public LinearLayout(android.content.Context c){super(c);}public void addView(android.view.View v,Object p){}public void addView(android.view.View v,int a,int b){}public void addView(android.view.View v,int i,LayoutParams p){}public static class LayoutParams {public int rightMargin;public LayoutParams(int a,int b){}public LayoutParams(int a,int b,float w){}}}''',
+'android/widget/FrameLayout.java':'''package android.widget;public class FrameLayout extends android.view.View {public FrameLayout(android.content.Context c){super(c);}public void addView(android.view.View v,Object p){}public void addView(android.view.View v,int a,int b){}public static class LayoutParams {public LayoutParams(int a,int b,int g){}}}''',
+'android/widget/Space.java':'package android.widget;public class Space extends android.view.View {public Space(android.content.Context c){super(c);}}',
+'android/util/Log.java':'package android.util;public class Log {public static int w(String a,String b){return 0;}}',
+'dev/univ/nyanui/NyanHome.java':'''package dev.univ.nyanui;public class NyanHome {public static final int WHITE=0xffffffff,DIM=0xff888888,MINT=0xff66ffbb;public static Object panel(Object screen,int a,int b,int c,int d){return null;}}''',
+'dev/univ/nyanplay/LaunchControl.java':'''package dev.univ.nyanplay;
+import android.widget.*;import android.content.*;import android.graphics.drawable.Drawable;import java.util.*;
+public class LaunchControl extends Context {final LinearLayout body=new LinearLayout(this),header=new LinearLayout(this);final Screen screen=new Screen();final Prefs history=new Prefs();int px(int n){return n;}void surface(android.view.View v){}SharedPreferences getSharedPreferences(String n,int m){return history;}
+static class Screen {TextView button(String s,boolean b,Runnable r){TextView v=new TextView();v.setText(s);return v;}Art artwork(String n,int w,int h){return new Art();}}static class Art {Drawable getDrawable(){return new Drawable();}}
+static class Prefs implements SharedPreferences {Map<String,Number> values=new HashMap<>();int reads,writes;public float getFloat(String k,float d){reads++;return values.containsKey(k)?values.get(k).floatValue():d;}public int getInt(String k,int d){reads++;return values.containsKey(k)?values.get(k).intValue():d;}public Editor edit(){return new Editor(){Map<String,Number> next=new HashMap<>();public Editor putFloat(String k,float v){next.put(k,v);return this;}public Editor putInt(String k,int v){next.put(k,v);return this;}public void apply(){writes++;values.putAll(next);}};}}}''',
+'dev/univ/nyanplay/SprintSpeed.java':'''package dev.univ.nyanplay;public class SprintSpeed implements AutoCloseable {static int opens,closes;boolean closed;SprintSpeed(android.content.Context c,Sprint s){opens++;s.resetFeed("Ждём скорость ГУ","Ждём подтверждения скорости");}public void close(){if(!closed){closed=true;closes++;}}}''',
+'dev/univ/nyanplay/PanelTest.java':r'''package dev.univ.nyanplay;
+import android.graphics.Canvas;import android.os.SystemClock;import android.view.View;import java.lang.reflect.*;
+public class PanelTest {
+static Object field(Object o,String n)throws Exception {Field f=o.getClass().getDeclaredField(n);f.setAccessible(true);return f.get(o);}
+static void call(Object o,String n)throws Exception {Method m=o.getClass().getDeclaredMethod(n);m.setAccessible(true);m.invoke(o);}
+static void check(boolean b,String why){if(!b)throw new AssertionError(why);}
+static class Fixture {LaunchControl host=new LaunchControl();SprintPanel p;Sprint r;View display,table,button;
+Fixture()throws Exception {host.history.values.put("hundred",9);host.history.values.put("finish",20);host.history.values.put("exit",130);host.history.values.put("switch",2);host.history.values.put("rolling",8);p=new SprintPanel(host,new View());r=(Sprint)field(p,"run");display=(View)field(p,"display");table=(View)field(p,"comparison");button=(View)field(p,"button");p.open();}
+void refresh()throws Exception {call(p,"recordSplits");call(p,"refresh");}
+void valid(double speed){r.gear(3);r.validity(true);r.sample(SystemClock.elapsedRealtimeNanos(),SystemClock.elapsedRealtimeNanos(),speed);}
+void finish()throws Exception {valid(120);r.phase=Sprint.Phase.FINISHED;r.attempt=1;r.hundred=5;r.elapsed=12;r.metres=400;r.exitKmh=150;r.launchSwitch=1;refresh();}}
+static void labels()throws Exception {
+Fixture f=new Fixture();f.finish();f.r.estimated=true;f.r.reason="";f.refresh();Canvas left=f.display.draw(),right=f.table.draw();
+check(left.texts.contains("До 100 с первого отсчёта"),"Approximate observed speed segment mislabeled as standing 0–100");
+check(left.texts.contains("400 м с первого отсчёта"),"Observed distance mislabeled as standing 0–400");
+check(right.texts.contains("До 100 с первого отсчёта")&&right.texts.contains("400 м с первого отсчёта"),"Comparison labels ignore estimated origin");
+check(right.texts.contains("Несопоставимо"),"Incomplete observed result compared with exact standing history");
+int lc=right.texts.indexOf("LC · с места");check(lc>=0&&right.texts.get(lc+1).equals("—"),"Approximate run claims standing LC provenance");
+f.r.phase=Sprint.Phase.STOPPED;f.r.metres=30;f.r.reason="Машина остановилась";f.refresh();Canvas stopped=f.table.draw();
+int interrupted=stopped.texts.indexOf("Прервано · 30 м");check(interrupted>=0,"Estimated interrupted row hides STOPPED state");
+check(stopped.texts.get(interrupted+1).startsWith("≈ ")&&stopped.texts.get(interrupted+2).equals("Несопоставимо"),"Estimated stopped row lost quality or comparability marker");f.p.close();}
+static void status()throws Exception {
+Fixture f=new Fixture();f.finish();f.r.reason="Экран закрыт";f.refresh();check(f.display.draw().texts.stream().anyMatch(s->s.startsWith("Финиш")),"Retained finish hidden by old close reason");
+f.r.phase=Sprint.Phase.STOPPED;f.r.reason="Машина остановилась";f.refresh();check(f.display.draw().texts.contains("Прервано · Машина остановилась"),"Partial stop reason lost");
+Field start=Sprint.class.getDeclaredField("rollingStart");start.setAccessible(true);start.setDouble(f.r,SystemClock.now/1000.);f.r.rollingAttempt++;f.refresh();check(f.display.draw().texts.contains("Замер 100–200 км/ч"),"Old standing stop hides active rolling");
+f.r.gear(-1);f.refresh();Canvas c=f.display.draw();check(c.texts.stream().anyMatch(s->s.contains("Нет данных о передаче")),"Known prerequisite fault hidden during warning delay");check(f.button.getVisibility()==View.GONE,"Retry appeared before delay");int fault=c.texts.indexOf("Нет данных о передаче");check(fault>=0&&c.colors.get(fault)==0xffffffff,"Known fault should initially be neutral, not delayed or orange");
+for(int i=0;i<6;i++){View.advance(100);f.r.sample(SystemClock.elapsedRealtimeNanos(),SystemClock.elapsedRealtimeNanos(),120);f.refresh();}
+View.advance(99);f.r.sample(SystemClock.elapsedRealtimeNanos(),SystemClock.elapsedRealtimeNanos(),120);f.refresh();check(f.button.getVisibility()==View.GONE,"Retry before700ms");
+View.advance(1);f.refresh();check(f.button.getVisibility()==View.VISIBLE,"Retry missing after700ms");Canvas orange=f.display.draw();fault=orange.texts.indexOf("Нет данных о передаче");check(fault>=0&&orange.colors.get(fault)==0xffff906c,"Sustained fault not orange after existing delay");check(!Double.isNaN(f.r.kmh),"Ancillary fault hid fresh HUD");f.p.close();}
+static void lifecycle()throws Exception {
+Fixture f=new Fixture();check(SprintSpeed.opens>SprintSpeed.closes,"Feed not opened");f.finish();f.p.close();int closed=SprintSpeed.closes;
+check(View.tasks.isEmpty(),"Close left display callbacks");View.advance(2000);check(SprintSpeed.closes==closed,"Close repeated work");
+f.p.open();f.valid(120);f.refresh();check(f.display.draw().texts.stream().anyMatch(s->s.startsWith("Финиш")),"Reopen lost retained finish presentation");f.p.close();check(View.tasks.isEmpty(),"Reopen leaked callbacks");
+Fixture idle=new Fixture();idle.valid(0);View.advance(1000);idle.refresh();idle.display.drawDirty();idle.table.drawDirty();int writes=idle.host.history.writes,reads=idle.host.history.reads,renders=idle.display.draws+idle.table.draws;
+for(int i=0;i<100;i++){View.advance(100);idle.display.drawDirty();idle.table.drawDirty();}
+check(idle.host.history.writes==writes&&idle.host.history.reads==reads,"No-change idle touched history");check(idle.display.draws+idle.table.draws==renders,"No-change idle repainted Canvas");idle.p.close();}
+static void history()throws Exception {
+Fixture f=new Fixture();f.valid(50);f.r.attempt=1;f.r.phase=Sprint.Phase.RUNNING;f.refresh();
+f.r.hundred=7;f.refresh();int writes=f.host.history.writes;check(writes==1,"Standing split not persisted exactly once");
+f.r.rollingAttempt=1;f.refresh();f.r.twoHundred=6;f.refresh();check(f.host.history.writes==writes+1,"Rolling completion must be one write");
+Canvas table=f.table.draw();int row=table.texts.indexOf("0–100 км/ч");check(table.texts.get(row+2).equals("9,0 с"),"Rolling start replaced standing comparison baseline");
+int reads=f.host.history.reads;writes=f.host.history.writes;for(int i=0;i<100;i++)f.refresh();check(f.host.history.reads==reads&&f.host.history.writes==writes,"No-change finished splits repeated storage work");
+f.r.attempt++;f.r.estimated=true;f.r.phase=Sprint.Phase.FINISHED;f.r.hundred=3;f.r.elapsed=10;f.refresh();check(f.host.history.writes==writes,"Observed segment overwrote exact history");f.p.close();}
+static void consecutiveOpen()throws Exception {
+Fixture f=new Fixture();f.valid(50);f.r.attempt=1;f.r.phase=Sprint.Phase.RUNNING;f.r.metres=30;f.r.elapsed=2;f.refresh();
+int opens=SprintSpeed.opens,closes=SprintSpeed.closes;double distance=f.r.metres,time=f.r.elapsed;
+f.p.open();check(SprintSpeed.opens==opens&&SprintSpeed.closes==closes,"Consecutive open recreated active feed");
+check(f.r.phase==Sprint.Phase.RUNNING&&f.r.metres==distance&&f.r.elapsed==time,"Consecutive open reset active measurement");
+check(View.tasks.size()==1,"Consecutive open duplicated tick chain");View.advance(100);check(View.tasks.size()==1,"Consecutive open retained multiple tick chains");
+f.p.close();check(SprintSpeed.closes==closes+1&&View.tasks.isEmpty(),"Close did not release single feed/tick chain");}
+static void geometry()throws Exception {Fixture f=new Fixture();f.display.height=0;check(f.display.draw().texts.isEmpty(),"Zero-height canvas not skipped");f.display.height=500;f.display.width=0;check(f.display.draw().texts.isEmpty(),"Zero-width canvas not skipped");f.display.width=1;f.display.draw();f.p.close();}
+public static void main(String[] args)throws Exception {consecutiveOpen();labels();status();lifecycle();history();geometry();System.out.println("OK complete production SprintPanel: actual Canvas labels/status, clock, lifecycle, history and idle rendering");}}
+'''}
+with TemporaryDirectory() as directory:
+ folder=Path(directory);sources=[]
+ for name,body in files.items():
+  path=folder/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(body);sources.append(path)
+ subprocess.run([java/'javac','-d',folder,*sources,*[root/n for n in ('Sprint.java','SprintReadout.java','SprintPanel.java')]],check=True)
+ subprocess.run([java/'java','-ea','-cp',folder,'dev.univ.nyanplay.PanelTest'],check=True,timeout=30)

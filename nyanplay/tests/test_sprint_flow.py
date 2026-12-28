@@ -1,0 +1,98 @@
+"""Connect production SprintSpeed to production Sprint through controlled native sessions."""
+import ast
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
+
+root = Path(__file__).resolve().parents[1]
+tools = Path('/opt/homebrew/opt/openjdk/bin')
+# Reuse the SDK/queue/session doubles without executing the other test module
+# or including its Sprint stand-in. Both production classes compile unchanged.
+tree = ast.parse((root / 'tests/test_sprint_speed.py').read_text())
+assignment = next(node for node in tree.body if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == 'files' for target in node.targets))
+files = ast.literal_eval(assignment.value)
+fixture = files.pop('dev/univ/nyanplay/SprintSpeedTest.java')
+header = fixture[:fixture.index('class Sprint {')]
+sessions = fixture[fixture.index('class CarServiceAdapter {'):fixture.index('public class SprintSpeedTest {')]
+files['dev/univ/nyanplay/SprintFlowTest.java'] = header + sessions + r'''
+public class SprintFlowTest {
+ static ExecutorService worker;
+ static void pump()throws Exception {
+  for(int i=0;i<6;i++){Handler.drain();worker.submit(()->{}).get(5,TimeUnit.SECONDS);}Handler.drain();
+ }
+ static void event(Manager manager,int id,Object value)throws Exception {
+  manager.fire(id,0,0,SystemClock.now,value);pump();
+ }
+ static void speed(Manager manager,Sprint run,float value)throws Exception {
+  SystemClock.now+=100000000L;event(manager,Manager.SPEED,value);run.expire(SystemClock.now);
+ }
+ static void near(double actual,double expected){assert Math.abs(actual-expected)<1e-6:actual+" != "+expected;}
+ static void scenario(int lostProperty)throws Exception {
+  int[] updates={0};Sprint run=new Sprint(()->updates[0]++);
+  SprintSpeed feed=new SprintSpeed(new Context(),run);pump();
+  CarServiceAdapter adapter=CarServiceAdapter.last;Manager manager=new Manager();
+  adapter.connect(manager);pump();
+  event(manager,Manager.GEAR,new Object[]{0,3});event(manager,Manager.VALID,0);
+  event(manager,Manager.SPEED,0f);speed(manager,run,0);speed(manager,run,0);
+  assert run.ready();
+  for(int i=1;i<=110;i++)speed(manager,run,i);
+  assert run.phase==Sprint.Phase.RUNNING && run.rolling() && run.hundred>0 && run.metres>0;
+  double hundred=run.hundred,metres=run.metres;int attempt=run.attempt;
+  int oldRolling=run.rollingAttempt;
+  // Missing GEAR and missing VALID are independent measurement blockers.
+  manager.error(lostProperty,0);pump();
+  assert run.phase==Sprint.Phase.STOPPED && !run.measuring():"Lost prerequisite must stop measurement immediately";
+  for(int i=111;i<=116;i++){
+   speed(manager,run,i);near(run.kmh,i);
+   assert !run.measuring():"Fresh speed must not resume measurement while prerequisites are missing";
+  }
+  assert run.phase==Sprint.Phase.STOPPED && !run.measuring();
+  assert !run.reason.isEmpty();near(run.hundred,hundred);near(run.metres,metres);
+  assert run.attempt==attempt && run.speedIssue.isEmpty();
+  if(lostProperty==Manager.GEAR)event(manager,Manager.GEAR,new Integer[]{0,3});
+  else event(manager,Manager.VALID,0);
+  speed(manager,run,90);speed(manager,run,101);
+  assert run.rolling() && run.rollingAttempt==oldRolling+1;
+  assert run.attempt==attempt;near(run.hundred,hundred);near(run.metres,metres);
+  // A new native generation accepts its own feed and ignores captured old
+  // callbacks, errors and timers even when their timestamps are fresh.
+  CarPropertyManager.CarPropertyEventListener obsolete=manager.captured;
+  Runnable oldTimer=Handler.delayed.peek();adapter.disconnect();pump();
+  assert Double.isNaN(run.kmh) && !run.measuring();near(run.hundred,hundred);
+  Manager fresh=new Manager();adapter.connect(fresh);pump();
+  event(fresh,Manager.GEAR,new Object[]{0,3});event(fresh,Manager.VALID,0);speed(fresh,run,33);
+  near(run.kmh,33);String block=run.blocked();
+  obsolete.onChangeEvent(new CarPropertyValue<>(Manager.SPEED,0,0,SystemClock.now+1,45f));
+  obsolete.onErrorEvent(Manager.VALID,0);if(oldTimer!=null)oldTimer.run();pump();
+  near(run.kmh,33);assert block.equals(run.blocked());near(run.hundred,hundred);
+  assert manager.ownListeners()==0 && manager.unregistrations.size()==3;
+  assert fresh.registrations.size()==3 && adapter.gets==2;
+  feed.close();pump();assert fresh.ownListeners()==0 && fresh.unregistrations.size()==3 && adapter.closes==1;
+  double finalSpeed=run.kmh;int finalUpdates=updates[0];
+  fresh.captured.onChangeEvent(new CarPropertyValue<>(Manager.SPEED,0,0,SystemClock.now+2,46f));pump();
+  near(run.kmh,finalSpeed);assert updates[0]==finalUpdates;
+ }
+ public static void main(String[] args)throws Exception {
+  assert SprintFlowTest.class.desiredAssertionStatus();Looper.getMainLooper();
+  Field field=SprintSpeed.class.getDeclaredField("worker");field.setAccessible(true);worker=(ExecutorService)field.get(null);
+  try {
+   scenario(Manager.GEAR);scenario(Manager.VALID);
+   System.out.println("OK real SprintSpeed + real Sprint: 0->110, GEAR/VALID gaps with fresh111..116 HUD, interrupted measurement retains standing result, 90->101 rolling recovery, reconnect rejects old callbacks, close unsubscribes");
+  }finally{worker.shutdownNow();}
+ }
+}
+'''
+
+with TemporaryDirectory() as directory:
+    folder = Path(directory)
+    paths = []
+    for name, body in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        paths.append(path)
+    subprocess.run([tools / 'javac', '--release', '8', '-Xlint:-options', '-d', folder,
+                    *paths, root / 'SprintSpeed.java', root / 'Sprint.java'], check=True)
+    subprocess.run([tools / 'java', '-ea', '-cp', folder, 'dev.univ.nyanplay.SprintFlowTest'],
+                   check=True, timeout=30)

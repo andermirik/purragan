@@ -23,9 +23,10 @@ final class SprintPanel {
     private final TextView button,toggle;
     private AutoCloseable feed;
     private double oldFirst,oldFinish,oldExit,oldRolling;
-    private int oldSwitch,attempt;
+    private int oldSwitch,attempt,rollingAttempt,distanceAttempt=-1;
     private boolean savedFirst,savedFinish,savedRolling,active,showControls;
     private SprintReadout readout=new SprintReadout();
+    private SprintReadout distanceReadout=new SprintReadout();
     private long nextMetrics;
     private String speedText="—";
     private boolean lastWarning,lastReady,lastStarting,lastQuiet;
@@ -39,7 +40,7 @@ final class SprintPanel {
             if(!active)return;
             run.expire(SystemClock.elapsedRealtimeNanos());
             refresh();
-            display.postDelayed(this,readout.moving?33:100);
+            display.postDelayed(this,readout.moving || distanceReadout.moving?33:100);
         }
     };
 
@@ -47,7 +48,8 @@ final class SprintPanel {
         this.host=host;
         this.controls=controls;
         history=host.getSharedPreferences("sprint",0);
-        load();
+        loadStanding();
+        oldRolling=history.getFloat("rolling",0);
         LinearLayout row=new LinearLayout(host);
         row.setPadding(0,host.px(8),0,0);
         host.body.addView(row,new LinearLayout.LayoutParams(-1,-1));
@@ -71,8 +73,7 @@ final class SprintPanel {
         row.addView(right,new LinearLayout.LayoutParams(0,-1,42));
     }
 
-    private void load(){
-        oldRolling=history.getFloat("rolling",0);
+    private void loadStanding(){
         oldFirst=history.getFloat("hundred",0);
         oldFinish=history.getFloat("finish",0);
         oldExit=history.getFloat("exit",0);
@@ -80,6 +81,7 @@ final class SprintPanel {
     }
 
     void open(){
+        if(active)return;
         readout=new SprintReadout();
         speedText="—";
         active=true;
@@ -97,7 +99,9 @@ final class SprintPanel {
     }
 
     private void disconnect(){
-        if(feed!=null)try{feed.close();}catch(Exception | LinkageError ignored){}
+        if(feed!=null)try{feed.close();}catch(Exception | LinkageError error){
+            android.util.Log.w("Purragan","Sprint feed close "+error.getClass().getSimpleName());
+        }
         feed=null;
     }
 
@@ -112,13 +116,20 @@ final class SprintPanel {
 
     private boolean done(){return run.phase==Sprint.Phase.FINISHED;}
     private boolean running(){return run.phase==Sprint.Phase.RUNNING;}
+    private boolean stopped(){return run.phase==Sprint.Phase.STOPPED;}
 
     private void recordSplits(){
         if(run.attempt!=attempt){
             comparisonChanged=true;
             attempt=run.attempt;
-            load();
-            savedFirst=savedRolling=savedFinish=showControls=false;
+            loadStanding();
+            savedFirst=savedFinish=showControls=false;
+        }
+        if(run.rollingAttempt!=rollingAttempt){
+            comparisonChanged=true;
+            rollingAttempt=run.rollingAttempt;
+            oldRolling=history.getFloat("rolling",0);
+            savedRolling=showControls=false;
         }
         // Each split compares with its last completed counterpart, even after a partial run.
         if(run.hundred>0 && !savedFirst){
@@ -141,16 +152,25 @@ final class SprintPanel {
         int previous=readout.tenths;
         long now=SystemClock.elapsedRealtime();
         readout.update(now,run.kmh,run.retry());
+        int previousDistance=distanceReadout.tenths;
+        if(distanceAttempt!=run.attempt){
+            distanceAttempt=run.attempt;
+            distanceReadout=new SprintReadout();
+        }
+        distanceReadout.update(now,run.metres,false);
         int v=readout.tenths;
         if(v!=previous)speedText=v<0?"—":v/10+","+v%10;
-        boolean compare=run.measuring() || (attempt!=0 && !showControls);
-        toggle.setVisibility(attempt!=0 && !run.measuring()?View.VISIBLE:View.GONE);
+        boolean hasAttempt=attempt!=0 || rollingAttempt!=0;
+        boolean compare=run.measuring() || (hasAttempt && !showControls);
+        toggle.setVisibility(hasAttempt && !run.measuring()?View.VISIBLE:View.GONE);
         String action=showControls?"Сравнение":"Launch Control";
         if(!action.contentEquals(toggle.getText()))toggle.setText(action);
         comparison.setVisibility(compare?View.VISIBLE:View.GONE);
         controls.setVisibility(compare?View.GONE:View.VISIBLE);
         button.setVisibility(readout.warning?View.VISIBLE:View.GONE);
-        if((run.measuring() && now>=nextMetrics) || comparisonChanged || lastPhase!=run.phase || v!=previous || lastWarning!=readout.warning
+        if(lastPhase!=run.phase)comparisonChanged=true;
+        if((run.measuring() && now>=nextMetrics) || (compare && comparisonChanged) || lastPhase!=run.phase || v!=previous
+                || previousDistance!=distanceReadout.tenths || lastWarning!=readout.warning
                 || lastReady!=run.ready() || lastStarting!=run.starting() || lastQuiet!=run.quietZero
                 || !run.blocked().equals(lastBlock) || lastAttempt!=attempt || lastRolling!=run.rolling()
                 || !run.reason.equals(lastReason)){
@@ -175,6 +195,26 @@ final class SprintPanel {
     private static String lc(int value){return value==1?"Вкл.":value==2?"Выкл.":"—";}
     private static String seconds(double t){return String.format(Locale.ROOT,"%.1f",t).replace('.',',')+" с";}
     private static String result(double t){return t>0?seconds(t):"—";}
+    private String speedLabel(){return run.estimated?"До 100 с первого отсчёта":"0–100 км/ч";}
+    private String distanceLabel(){return run.estimated?"400 м с первого отсчёта":"0–400 м";}
+    private String standingPast(double value){return run.estimated?"Несопоставимо":result(value);}
+    private boolean standingSwitchKnown(){return run.attempt!=0 && !run.estimated;}
+
+    private String status(){
+        if(!run.blocked().isEmpty())return run.blocked();
+        if(run.ready())return "0–100 км/ч и 400 м · старт автоматически";
+        if(run.quietZero)return "Нет свежих данных скорости · стоянка";
+        if(run.starting())return "Начало движения · ждём 3 км/ч";
+        if(run.rolling())return "Замер 100–200 км/ч";
+        if(running())return run.estimated?"Замер с первого отсчёта":"Замер с места";
+        if(stopped())return "Прервано · "+run.reason;
+        if(done())return "Финиш  "+speed(run.exitKmh);
+        if(!run.reason.isEmpty())return run.reason;
+        if(run.twoHundred>0)return "100–200 за "+seconds(run.twoHundred);
+        return readout.tenths<0?"Ждём данные ГУ":readout.tenths>0?
+                "Для замера 400 м нужна полная остановка":"Ждём подтверждение остановки";
+    }
+
     private String standing(double t){return t>0 && run.estimated?"≈ "+seconds(t):result(t);}
     private static String speed(double n){return Math.round(n)+" км/ч";}
     private static String delta(double value,double old){
@@ -197,6 +237,7 @@ final class SprintPanel {
         }
         // Draw in 500-high design units. Fit individual labels on narrower aspect ratios.
         private void text(Canvas c,String s,float x,float y,float max,float size,int color,boolean right){
+            if(max<=0)return;
             p.setColor(color);
             p.setTextAlign(right?Paint.Align.RIGHT:Paint.Align.LEFT);
             p.setTypeface(size>=40?bold:normal);
@@ -213,32 +254,33 @@ final class SprintPanel {
             c.drawRect(30,y+16,w-30,y+17,p);
         }
         protected void onDraw(Canvas c){
+            if(getWidth()<=0 || getHeight()<=0)return;
             float scale=getHeight()/500f,w=getWidth()/scale;
             c.save();
             c.scale(scale,scale);
             if(table){
                 text(c,"Предыдущие результаты",30,52,w-60,32,WHITE,false);
                 row(c,w,103,"","Сейчас","Ранее");
-                row(c,w,155,"0–100 км/ч",standing(run.hundred),result(oldFirst));
+                row(c,w,155,speedLabel(),standing(run.hundred),standingPast(oldFirst));
                 row(c,w,207,"100–200 км/ч",result(run.twoHundred),result(oldRolling));
-                row(c,w,259,"0–400 м",done()?standing(run.elapsed):"—",result(oldFinish));
-                row(c,w,311,"На 400 м",done()?speed(run.exitKmh):"—",oldExit>0?speed(oldExit):"—");
-                row(c,w,363,"LC · с места",run.fromRoll?"—":lc(run.launchSwitch),oldFinish>0?lc(oldSwitch):"—");
+                row(c,w,259,stopped()?"Прервано · "+(int)run.metres+" м":distanceLabel(),
+                        done() || stopped()?standing(run.elapsed):"—",standingPast(oldFinish));
+                row(c,w,311,"На 400 м",done()?speed(run.exitKmh):"—",run.estimated?"Несопоставимо":oldExit>0?speed(oldExit):"—");
+                row(c,w,363,"LC · с места",standingSwitchKnown()?lc(run.launchSwitch):"—",run.estimated?"Несопоставимо":oldFinish>0?lc(oldSwitch):"—");
                 text(c,"LC по последнему чтению. Сравнение по отметкам.",30,426,w-60,21,DIM,false);
                 text(c,"Готовность коробки неизвестна",30,460,w-60,21,DIM,false);
             }else{
                 float col=w*.23f;
-                String timer=running()?standing(run.elapsed):"—";
-                metric(c,0,col,"Скорость, км/ч",speedText,run.measuring()?"Идёт замер":run.ready()?"Готов к замеру":"",MINT);
-                metric(c,w*.27f,col,"0–100 км/ч",run.hundred>0?standing(run.hundred):done()?"Не достигнуто":timer,
+                String timer=running() || stopped()?standing(run.elapsed):"—";
+                metric(c,0,col,"Скорость, км/ч",speedText,!run.blocked().isEmpty()?"Ждём подтверждение":run.measuring()?"Идёт замер":run.ready()?"Готов к замеру":"",MINT);
+                metric(c,w*.27f,col,speedLabel(),run.hundred>0?standing(run.hundred):
+                                !run.hundredEligible?"—":done()?"Не достигнуто":running()?timer:"—",
                         run.estimated?"":delta(run.hundred,oldFirst),run.hundred>0?MINT:DIM);
                 metric(c,w*.52f,col,"100–200 км/ч",run.rolling()?seconds(run.rollingTime):result(run.twoHundred),
                         delta(run.twoHundred,oldRolling),run.twoHundred>0?MINT:DIM);
-                metric(c,w*.77f,col,"0–400 м",done()?standing(run.elapsed):timer,
-                        run.estimated?"":delta(done()?run.elapsed:0,oldFinish),done()?MINT:DIM);
-                boolean rollingScale=run.fromRoll || (done() && (run.rolling() || run.twoHundred>0));
-                float end=w-24,mark=(float)(end*(rollingScale?(run.twoHundred>0?1:run.rolling()?
-                        Math.max(0,Math.min(1,(readout.tenths-1000)/1000.)):0):run.metres/400));
+                metric(c,w*.77f,col,distanceLabel(),done()?standing(run.elapsed):timer,
+                        stopped()?"Прервано":run.estimated?"":delta(done()?run.elapsed:0,oldFinish),done()?MINT:DIM);
+                float end=Math.max(0,w-24),progress=(float)Math.max(0,Math.min(1,distanceReadout.tenths/4000.)),mark=end*progress;
                 c.save();
                 c.translate(0,314);
                 c.skew(-.3f,0);
@@ -248,30 +290,21 @@ final class SprintPanel {
                 }
                 c.restore();
                 for(int i=0;i<5;i++){
-                    String label=rollingScale?(i==4?"200 км/ч":Integer.toString(100+i*25)):
-                            i==4?"400 м":Integer.toString(i*100);
+                    String label=i==4?"400 м":Integer.toString(i*100);
                     text(c,label,i==4?w:Math.max(0,i*end/4-16),364,99,21,DIM,i==4);
                     for(int j=0;j<6;j++){
                         p.setColor((i+j)%2==0?WHITE:0xff142231);
                         c.drawRect(w-50+10*i,270+j*10,w-40+10*i,280+j*10,p);
                     }
                 }
-                int left=Math.round(Math.max(0,w-150)*mark/end);
+                int left=Math.round(Math.max(0,w-150)*progress);
                 car.setBounds(left,213,left+150,363);
                 car.draw(c);
-                String info=readout.warning?run.blocked():
-                        run.ready()?"0–100 км/ч и 400 м · старт автоматически":
-                        run.quietZero?"Стоянка · ждём свежую скорость ГУ":
-                        run.starting()?"Начало движения · ждём 3 км/ч":
-                        run.rolling()?"Замер 100–200 км/ч":
-                        run.twoHundred>0?"100–200 за "+seconds(run.twoHundred):
-                        !run.reason.isEmpty()?run.reason:done()?"Финиш  "+speed(run.exitKmh):
-                        running()?"Замер с места":!run.retry() && !run.blocked().isEmpty()?run.blocked():
-                        readout.tenths<0?"Ждём данные ГУ":readout.tenths>0?"Для замера 400 м нужна полная остановка":"Ждём подтверждение остановки";
+                String info=status();
                 float available=readout.warning?w-button.getWidth()/scale-18:w;
                 text(c,info,0,442,available,32,readout.warning?CORAL:WHITE,false);
                 String distance=run.fromRoll?"С хода":run.attempt==0?"Старт с места":
-                        (run.estimated?"≈ с первого движения   ·   ":"")+(int)run.metres+" / 400 м";
+                        (run.estimated?"≈ с первого отсчёта   ·   ":"")+(int)run.metres+" / 400 м";
                 text(c,distance+"   ·   Оценка по скорости ГУ   ·   Только на закрытой трассе",0,483,available,20,DIM,false);
             }
             c.restore();

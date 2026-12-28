@@ -8,12 +8,12 @@ final class SprintReadout {
     boolean warning,moving;
     int tenths=-1;
 
-    void update(long now,double kmh,boolean retry){
+    void update(long now,double value,boolean retry){
         if(!retry)faultSince=-1;
         else if(faultSince<0)faultSince=now;
         warning=retry && now-faultSince>=WARNING_DELAY;
 
-        if(!Double.isFinite(kmh)){
+        if(!Double.isFinite(value)){
             if(missingSince<0)missingSince=now;
             // Do not continue acceleration when the input disappears.
             moving=false;
@@ -23,12 +23,12 @@ final class SprintReadout {
         }
         missingSince=-1;
         double current=moving?from+(target-from)*Math.min(1.,(now-started)/(double)duration):target;
-        if(kmh!=target){
+        if(value!=target){
             // Follow sparse integer readings as well as a faster feed. Never extrapolate.
             duration=Math.max(80,Math.min(220,now-started));
             started=now;
-            target=kmh;
-            if(!Double.isFinite(current) || kmh==0)current=target;
+            target=value;
+            if(!Double.isFinite(current) || value==0)current=target;
             from=current;
         }
         tenths=(int)Math.round(current*10);

@@ -28,7 +28,10 @@ public class Handler {
 'android/os/SystemClock.java': '''package android.os;
 public class SystemClock {public static long now=9000000000L;public static long elapsedRealtimeNanos(){return now;}}''',
 'android/util/Log.java': '''package android.util;
-public class Log {public static int warnings;public static int w(String tag,String message){warnings++;return 0;}}''',
+public class Log {
+ public static int warnings;public static final java.util.List<String> messages=new java.util.ArrayList<>();
+ public static int w(String tag,String message){warnings++;messages.add(message);return 0;}
+}''',
 'android/car/hardware/CarPropertyValue.java': '''package android.car.hardware;
 public class CarPropertyValue<T> {
  public static final int STATUS_AVAILABLE=0;final int id,area,status;final long time;final T value;
@@ -68,7 +71,7 @@ class CarServiceAdapter {
  interface Listener {void changed();}
  static CarServiceAdapter last;static int opens;
  volatile boolean connected,closed;volatile long generation=1;volatile Status status=Status.CONNECTING;
- Listener listener;Manager value;int gets,closes,refs=1;Runnable getHook;
+ Listener listener;Manager value;int gets,closes,refs=1;Runnable getHook;boolean allowUnconfirmedCleanup;
  static CarServiceAdapter open(Context context,Listener listener){
   opens++;CarServiceAdapter a=new CarServiceAdapter();a.listener=listener;last=a;a.changed();return a;
  }
@@ -84,7 +87,7 @@ class CarServiceAdapter {
  }
  void close(){
   assert Looper.myLooper()!=Looper.getMainLooper():"adapter closed on MAIN";
-  assert value==null || value.ownListeners()==0:"adapter revoked before unsubscribe";
+  assert allowUnconfirmedCleanup || value==null || value.ownListeners()==0:"adapter revoked before unsubscribe";
   closes++;refs--;closed=true;connected=false;status=Status.CLOSED;
  }
 }
@@ -93,7 +96,7 @@ class Manager extends CarPropertyManager {
  final List<Integer> registrations=new ArrayList<>(),unregistrations=new ArrayList<>();
  final List<Float> rates=new ArrayList<>();final Map<Integer,Set<CarPropertyEventListener>> listeners=new HashMap<>();
  final Map<Integer,CarPropertyValue> initial=new HashMap<>();
- int failId,throwId,blockId,unregisterFailure,errorBeforeInitial,errorAfterInitial;CarPropertyEventListener captured;
+ int failId,throwId,wrappedId,blockId,unregisterFailure,persistentUnregister,errorBeforeInitial,errorAfterInitial;CarPropertyEventListener captured;
  Runnable registrationHook;CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
  final CarPropertyEventListener foreign=new CarPropertyEventListener(){public void onChangeEvent(CarPropertyValue e){}public void onErrorEvent(int i,int a){}};
  public boolean registerListener(CarPropertyEventListener listener,int id,float hz)throws Exception {
@@ -106,12 +109,14 @@ class Manager extends CarPropertyManager {
   if(blockId==id){entered.countDown();if(!release.await(5,TimeUnit.SECONDS))throw new AssertionError("register not released");}
   if(registrationHook!=null){Runnable r=registrationHook;registrationHook=null;r.run();}
   if(throwId==id)throw new SecurityException("private error text must not be logged");
+  if(wrappedId==id)throw new RuntimeException(new SecurityException("private wrapped denial"));
   return failId!=id;
  }
  public void unregisterListener(CarPropertyEventListener listener,int id){
   assert Looper.myLooper()!=Looper.getMainLooper():"unregistration on MAIN";
   unregistrations.add(id);
   if(unregisterFailure==id){unregisterFailure=0;throw new IllegalStateException();}
+  if(persistentUnregister==id)throw new IllegalStateException();
   Set<CarPropertyEventListener> set=listeners.get(id);if(set!=null)set.remove(listener);
  }
  int ownListeners(){int n=0;for(Set<CarPropertyEventListener> set:listeners.values())for(CarPropertyEventListener l:set)if(l!=foreign)n++;return n;}
@@ -245,12 +250,49 @@ public class SprintSpeedTest {
   a.connect(m);pump();close(speed);
   assert a.refs==1&&m.listeners.get(Manager.SPEED).contains(m.foreign)&&m.ownListeners()==0;
  }
+ static void nativeWrappedDenial()throws Exception {
+  Sprint run=new Sprint();SprintSpeed speed=open(run);CarServiceAdapter a=CarServiceAdapter.last;
+  Manager m=new Manager();a.connect(m);
+  a.getHook=()->{throw new RuntimeException(new SecurityException("private native constructor denial"));};pump();
+  assert run.speedIssue.equals("ГУ запретило доступ к скорости"):"Native constructor wrapped denial misclassified: "+run.speedIssue;
+  close(speed);
+  run=new Sprint();speed=open(run);a=CarServiceAdapter.last;m=new Manager();m.wrappedId=Manager.GEAR;
+  a.connect(m);pump();assert run.gearIssue.equals("Нет доступа к передаче"):"Wrapped register denial misclassified";
+  close(speed);
+  run=new Sprint();speed=open(run);a=CarServiceAdapter.last;m=new Manager();a.connect(m);
+  a.getHook=()->{throw new RuntimeException(){public synchronized Throwable getCause(){return this;}};};pump();
+  assert run.speedIssue.equals("Служба скорости недоступна"):"Cyclic cause must terminate safely";
+  close(speed);
+ }
+ static void transientCleanup()throws Exception {
+  Sprint run=new Sprint();SprintSpeed speed=open(run);CarServiceAdapter a=CarServiceAdapter.last;a.refs=2;
+  Manager m=new Manager();m.listeners.computeIfAbsent(Manager.SPEED,k->new HashSet<>()).add(m.foreign);
+  a.connect(m);pump();m.unregisterFailure=Manager.GEAR;close(speed);
+  assert m.ownListeners()==0:"One-shot unregister failure left a subscription behind";
+  assert m.unregistrations.equals(Arrays.asList(Manager.SPEED,Manager.GEAR,Manager.VALID,Manager.GEAR)):
+   "Final cleanup must reconcile only failed properties after the first pass";
+  assert a.closes==1&&a.refs==1&&m.listeners.get(Manager.SPEED).contains(m.foreign);
+  assert m.registrations.size()==3:"Cleanup must not resubscribe";
+  run=new Sprint();speed=open(run);a=CarServiceAdapter.last;a.allowUnconfirmedCleanup=true;
+  m=new Manager();a.connect(m);pump();m.persistentUnregister=Manager.GEAR;int logs=android.util.Log.warnings;
+  close(speed);assert a.closes==1&&m.ownListeners()==1:"Permanent failure must release adapter without claiming cleanup";
+  assert m.unregistrations.equals(Arrays.asList(Manager.SPEED,Manager.GEAR,Manager.VALID,Manager.GEAR));
+  assert android.util.Log.warnings>logs;
+  assert android.util.Log.messages.contains("Sprint cleanup unconfirmed 2"):"Persistent cleanup must be reported as unconfirmed";
+  for(String message:android.util.Log.messages)assert !message.contains("private"):"Exception payload leaked to logs";
+ }
  public static void main(String[] args)throws Exception {
   assert SprintSpeedTest.class.desiredAssertionStatus();Looper.getMainLooper();
   Field field=SprintSpeed.class.getDeclaredField("worker");field.setAccessible(true);worker=(ExecutorService)field.get(null);
   try {
+   if(args.length>0){
+    if(args[0].equals("wrapped"))nativeWrappedDenial();
+    else if(args[0].equals("cleanup"))transientCleanup();
+    else throw new IllegalArgumentException(args[0]);
+    return;
+   }
    initialAndSteady();reconnectAndQueuedCallbacks();partialFailures();initialAndErrorOrdering();timeoutAndStatuses();
-   closeDuringRegistration();generationDuringSetup();sharedConsumer();
+   closeDuringRegistration();generationDuringSetup();sharedConsumer();nativeWrappedDenial();transientCleanup();
    System.out.println("OK production SprintSpeed: OEM adapter, three signals, buffered initial data, metadata, per-generation callbacks, reconnect, partial failure, close/register race, shared consumer");
   }finally{worker.shutdownNow();}
  }
