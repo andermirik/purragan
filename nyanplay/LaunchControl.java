@@ -3,11 +3,10 @@ package dev.univ.nyanplay;
 import android.view.Gravity;
 import android.widget.*;
 import org.json.JSONObject;
-import static dev.univ.nyanui.NyanHome.*;
+import static dev.univ.nyanui.NyanHome.WHITE;
 
 /** A manual request for the factory switch, not a command to launch the vehicle. */
 public class LaunchControl extends CarMenu {
-    private static final int CORAL=0xffffa181;
     private TextView state,detail,availability,change,refresh;
     private JSONObject snapshot;
     private volatile boolean active;
@@ -29,12 +28,12 @@ public class LaunchControl extends CarMenu {
 
     private LinearLayout controls(){
         LinearLayout card=column();
-        card.setBackground(panel(screen,0xff192938,0xff121b28,0x33ffffff,36));
+        surface(card);
         card.setPadding(px(32),px(24),px(32),px(24));
         LinearLayout top=new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(label("Launch Control",30,WHITE),-2,-1);
-        availability=label("Эксперимент",19,CORAL);
+        availability=label("Эксперимент",19,Glass.ACCENT);
         availability.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         availability.setPadding(px(16),0,0,0);
         top.addView(availability,new LinearLayout.LayoutParams(0,-1,1));
@@ -43,36 +42,34 @@ public class LaunchControl extends CarMenu {
         LinearLayout status=column();
         status.setGravity(Gravity.CENTER_VERTICAL);
         state=text("Проверяем состояние…",28,WHITE);
-        detail=text("",21,DIM);
+        detail=text("",21,Glass.SECONDARY);
         status.addView(state,-1,-2);
         status.addView(detail,-1,-2);
         card.addView(status,new LinearLayout.LayoutParams(-1,0,1));
 
         LinearLayout gearbox=new LinearLayout(this);
         gearbox.setPadding(px(22),0,px(22),0);
-        gearbox.setBackground(panel(screen,0xff101c29,0xff0e1823,0x16ffffff,18));
+        gearbox.setBackground(new Glass(screen,Glass.Style.PLOT));
         gearbox.addView(text("Готовность коробки",23,WHITE),new LinearLayout.LayoutParams(0,-1,1));
-        gearbox.addView(label("Нет данных",23,DIM),-2,-1);
+        gearbox.addView(label("Нет данных",23,Glass.SECONDARY),-2,-1);
         card.addView(gearbox,-1,px(64));
 
         LinearLayout actions=new LinearLayout(this);
         actions.setPadding(0,px(20),0,0);
-        change=screen.button("Изменить настройку",true,()->{
+        change=Glass.button(screen,"Изменить настройку",true,()->{
             if(known && !busy){
                 operate(snapshot.optInt("raw",-1)==1?"off":"on");
             }
         });
-        change.setBackground(panel(screen,0xffff9876,0xffff725c,0x50ffffff,36));
-        change.setTextColor(0xff30130e);
         change.setEnabled(false);
         actions.addView(change,new LinearLayout.LayoutParams(0,-1,1));
         actions.addView(new Space(this),px(16),0);
-        refresh=screen.button("Обновить",false,()->operate("read"));
+        refresh=Glass.button(screen,"Обновить",false,()->operate("read"));
         actions.addView(refresh,px(200),-1);
         card.addView(actions,-1,px(98));
 
         TextView warning=text("Переключатель не подтверждает готовность к старту. Только на закрытой площадке. "
-                +"Прогрей двигатель и коробку. Между попытками дай коробке остыть.",20,DIM);
+                +"Прогрей двигатель и коробку. Между попытками дай коробке остыть.",20,Glass.SECONDARY);
         warning.setPadding(0,px(20),0,0);
         card.addView(warning,-1,-2);
         return card;
@@ -110,7 +107,7 @@ public class LaunchControl extends CarMenu {
         dashboard.switchReading(known?raw:0);
         boolean acc=Boolean.TRUE.equals(result.opt("acc"));
         if(known){
-            state.setTextColor(raw==1?CORAL:WHITE);
+            state.setTextColor(raw==1?Glass.ACCENT:WHITE);
             state.setText(raw==1?"Переключатель включён":"Переключатель выключен");
             detail.setText("confirmed".equals(kind)?"Контроллер подтвердил изменение настройки":"Состояние прочитано из контроллера");
             if(!acc)detail.setText(Boolean.FALSE.equals(result.opt("acc"))?"Зажигание неактивно":"Не удалось проверить зажигание");

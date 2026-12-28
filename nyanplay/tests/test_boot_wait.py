@@ -42,6 +42,8 @@ class LocalWifiService extends Context {
  static int phase(MainActivity c){return state;}
  static String last(MainActivity c){return "waiting for ADB";}
 }
+class ProfileDsp {static int mode;static int manual(Context c){return mode;}}
+class BluetoothEqService {static int calls;static final String WAKE="wake";static void sync(Context c,boolean refresh,String reason){calls++;}}
 class InternetSession {static boolean held;static boolean active(Context c){return held;}}
 class Context {}
 class Intent {String action;Intent(String a){action=a;}String getAction(){return action;}}
@@ -72,6 +74,9 @@ public class WaitTest {
   PlaySettings.enabled=false;
   power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
   assert BootReceiver.launches==2;
+  ProfileDsp.mode=3;
+  power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
+  assert BluetoothEqService.calls==1 && BootReceiver.launches==2;
   InternetSession.held=true;
   power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
   assert BootReceiver.launches==3;

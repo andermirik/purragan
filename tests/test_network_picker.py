@@ -43,5 +43,5 @@ public class PickerTest {
 }""")
  jar=root/'toolchain/android/platforms/android-36/android.jar'
  src=root/'LIVI-main/android/app/src/main/java/dev/fio/livi/WifiNetworkPicker.java'
- subprocess.run([java/'javac','-cp',jar,'-d',d,p,t,src],check=True)
+ subprocess.run([java/'javac','-cp',jar,'-d',d,p,t,src,root/'shared/NyanHome.java',root/'shared/NyanDialog.java',root/'nyanplay/Glass.java'],check=True)
  subprocess.run([java/'java','-ea','-cp',d+':'+str(jar),'dev.fio.livi.PickerTest'],check=True)

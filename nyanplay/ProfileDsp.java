@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 /** One background transaction per profile choice or HU startup, independent of track changes. */
 final class ProfileDsp {
     static final String KEEP_STOCK="sony_user_eq";
+    private static final String MANUAL="sony_listening_mode";
     private static final String BACKUP="sony_before_profile";
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final ExecutorService WORK=Executors.newSingleThreadExecutor();
@@ -21,7 +22,7 @@ final class ProfileDsp {
 
     private final Context app;
     private final SharedPreferences prefs;
-    private final int effect;
+    private final int effect,manual;
     private AudioHistory history;
     private int changes;
     private CarServiceAdapter adapter;
@@ -32,11 +33,32 @@ final class ProfileDsp {
         app=c.getApplicationContext();
         prefs=app.getSharedPreferences(PlaySettings.PREFERENCES,0);
         this.effect=effect;
+        manual=manual(c);
     }
 
+    static int manual(Context c){
+        int value=c.getSharedPreferences(PlaySettings.PREFERENCES,0).getInt(MANUAL,0);
+        for(ProEq.Mode mode:ProEq.Mode.values())if(mode.code==value)return value;
+        return 0;
+    }
+    static void choose(Context c,int mode){
+        if(manual(c)==mode){
+            if(busy() || confirmed() || (mode==0 && !BluetoothEqService.managesBands() && !hasBackup(c)))return;
+        }else c.getSharedPreferences(PlaySettings.PREFERENCES,0).edit().putInt(MANUAL,mode).apply();
+        BluetoothEqService.sonyChanged(c);
+        LocalWifiService.watch(c);
+    }
+    static boolean busy(){return current!=null;}
+    static void follow(AudioHistory entry){
+        if(current!=null)current.history=entry;
+    }
     static int finished(){return finished;}
     static boolean hasBackup(Context context){
         return context.getSharedPreferences(PlaySettings.PREFERENCES,0).contains(BACKUP);
+    }
+    static void stockEdited(Context c){
+        // A later restore must respect a manual edit even if all three bands were set to zero.
+        if(hasBackup(c))c.getSharedPreferences(PlaySettings.PREFERENCES,0).edit().putBoolean(KEEP_STOCK,true).apply();
     }
     static String label(){return status;}
     static boolean confirmed(){return confirmed;}
@@ -57,11 +79,11 @@ final class ProfileDsp {
         cancel();
         ProfileDsp task=new ProfileDsp(context,effect);
         task.history=history;
-        if(effect==0 && !hasBackup(context)){
+        if(effect==0 && task.manual==0 && !hasBackup(context)){
             if(history!=null)history.dsp("DSP без управления");
             return;
         }
-        status=effect==0?"Возвращаем звук ГУ…":"Настраиваем DSP…";
+        status=effect==0 && hasBackup(context)?"Возвращаем звук ГУ…":"Настраиваем Sony…";
         current=task;
         MAIN.postDelayed(task::connect,effect==0?0:280);
     }
@@ -125,10 +147,11 @@ final class ProfileDsp {
                     MAIN.post(()->finish("Sony DSP недоступен",false));
                     return;
                 }
-                SonyDsp.apply(device,effect,prefs.getString(BACKUP,null),prefs.getBoolean(KEEP_STOCK,false));
+                SonyDsp.apply(device,effect,manual,prefs.getString(BACKUP,null),prefs.getBoolean(KEEP_STOCK,false));
                 device.check();
             }
-            MAIN.post(()->finish(effect==0?"":"DSP подтверждён",effect!=0));
+            boolean returning=effect==0 && manual==0;
+            MAIN.post(()->finish(returning?"":"ГУ подтвердило",!returning));
         }catch(SonyDsp.NotReady unavailable){
             if(!device.sent)MAIN.post(this::retry);
             else MAIN.post(()->finish("DSP не подтвердил запись",false));
@@ -148,11 +171,11 @@ final class ProfileDsp {
             if(!SonyDsp.supported(readValue(car,generation,byte[].class,SonyDsp.CONFIG,0)))
                 return "Sony DSP недоступен";
             int[] values=SonyDsp.read(area->readValue(car,generation,Integer.class,SonyDsp.PROPERTY,area));
-            return current==null?SonyDsp.describe(values,target):"Во время проверки DSP изменился";
+            return current==null?SonyDsp.describe(values,BluetoothEqService.managesBands()?target:null,manual(context)):"Во время проверки DSP изменился";
         }
     }
 
-    private static <T>T readValue(CarServiceAdapter car,long generation,Class<T> type,int property,int area)throws Exception{
+    static <T>T readValue(CarServiceAdapter car,long generation,Class<T> type,int property,int area)throws Exception{
         if(!car.isConnected() || generation!=car.generation())throw new SonyDsp.NotReady();
         android.car.hardware.CarPropertyValue<T> v=car.read(type,property,area);
         if(!car.isConnected() || generation!=car.generation() || v==null || v.getPropertyId()!=property

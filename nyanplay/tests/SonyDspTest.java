@@ -10,10 +10,10 @@ public final class SonyDspTest {
         final List<String> writes=new ArrayList<>();
         String saved;
         int reads,backups,fail=-1;
-        boolean denied;
+        boolean denied,manualOnly;
         public int read(int area){reads++;return values[area];}
         public void write(int area,int value){
-            assert saved!=null;
+            assert saved!=null || (manualOnly && area==SonyDsp.EFFECT);
             writes.add(area+"="+value);
             if(area!=fail)values[area]=value;
         }
@@ -25,7 +25,7 @@ public final class SonyDspTest {
         }
         void run(int effect)throws Exception{
             writes.clear();reads=0;backups=0;
-            SonyDsp.apply(this,effect,saved,false);
+            SonyDsp.apply(this,effect,0,saved,false);
         }
     }
     public static void main(String[] args)throws Exception{
@@ -35,6 +35,22 @@ public final class SonyDspTest {
         assert !SonyDsp.supported(config);
         config[33]=16;
         assert SonyDsp.supported(config);
+        Fake stock=new Fake();stock.manualOnly=true;
+        SonyDsp.apply(stock,0,3,null,false);
+        assert stock.writes.isEmpty() && stock.reads==1;
+        SonyDsp.apply(stock,0,2,null,false);
+        assert stock.writes.equals(Arrays.asList("0=2")) && stock.saved==null;
+        assert SonyDsp.describe(stock.values,null,2).contains("совпадает");
+        int[] manualBase=stock.values.clone();stock.manualOnly=false;
+        SonyDsp.apply(stock,4,2,null,false);
+        assert stock.values[0]==2 && stock.saved!=null;
+        assert SonyDsp.describe(stock.values,ProEq.Profile.GALLOP.eq,2).contains("совпадает");
+        stock.writes.clear();
+        SonyDsp.apply(stock,3,2,stock.saved,false);
+        assert stock.writes.isEmpty();
+        SonyDsp.apply(stock,0,4,stock.saved,false);
+        manualBase[0]=4;
+        assert Arrays.equals(stock.values,manualBase) && stock.saved==null;
         Fake car=new Fake();
         int[] initial=car.values.clone();
         car.run(2);
@@ -43,8 +59,8 @@ public final class SonyDspTest {
         car.run(2);
         assert car.writes.isEmpty() && car.reads==5 && car.backups==0;
         int[] live=SonyDsp.read(car);
-        assert SonyDsp.describe(live,ProEq.Profile.PURR.eq).contains("совпадает");
-        assert SonyDsp.describe(live,ProEq.Profile.GALLOP.eq).contains("отличается");
+        assert SonyDsp.describe(live,ProEq.Profile.PURR.eq,0).contains("совпадает");
+        assert SonyDsp.describe(live,ProEq.Profile.GALLOP.eq,0).contains("отличается");
         assert car.writes.isEmpty() && car.reads==10 && car.backups==0;
         car.run(4);
         assert car.writes.equals(Arrays.asList("0=4"));
@@ -61,7 +77,7 @@ public final class SonyDspTest {
         car.run(0);
         assert car.values[4]==13 && car.values[0]==4 && car.writes.isEmpty();
         car.run(2);
-        SonyDsp.apply(car,0,car.saved,true);
+        SonyDsp.apply(car,0,0,car.saved,true);
         assert car.values[4]==8 && car.values[0]==4;
         car=new Fake();
         car.denied=true;

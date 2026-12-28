@@ -35,16 +35,17 @@ final class SonyDsp {
         }
         return values;
     }
-    static String describe(int[] state,ProEq target){
+    static String describe(int[] state,ProEq target,int manualMode){
         String effect="";
         for(ProEq.Mode mode:ProEq.Mode.values())if(mode.code==state[EFFECT])effect=mode.label;
         boolean manual=state[EQ]==SoundEq.CUSTOM;
         boolean managed=target!=null && target.mode!=null;
-        boolean match=managed && target.mode.code==state[EFFECT] && manual
-                && state[LOW]==NEUTRAL && state[MID]==NEUTRAL && state[HIGH]==NEUTRAL;
+        int expected=manualMode!=0?manualMode:managed?target.mode.code:0;
+        boolean match=expected==state[EFFECT] && (!managed || (manual
+                && state[LOW]==NEUTRAL && state[MID]==NEUTRAL && state[HIGH]==NEUTRAL));
         String bands=manual?"Бас / середина / верх   "+(state[LOW]-NEUTRAL)+" / "+
                 (state[MID]-NEUTRAL)+" / "+(state[HIGH]-NEUTRAL):"Штатный пресет № "+state[EQ];
-        return "Sony DSP  ·  "+effect+(managed?(match?"  ·  совпадает":"  ·  отличается"):"")+"\n"+bands;
+        return "Sony DSP  ·  "+effect+(expected!=0?(match?"  ·  совпадает":"  ·  отличается"):"")+"\n"+bands;
     }
 
     private static int[] decode(String text){
@@ -63,18 +64,26 @@ final class SonyDsp {
         return base[0]+","+base[1]+","+base[2]+","+base[3]+","+base[4]+","+target+","+previous;
     }
 
-    static void apply(Port port,int effect,String backup,boolean keepStock)throws Exception{
+    // A manual listening mode owns only area 0. Only an attached ten-band EQ owns areas 1..4.
+    static void apply(Port port,int profile,int manual,String backup,boolean keepStock)throws Exception{
+        int effect=manual==0?profile:manual;
         if(effect!=0 && !valid(EFFECT,effect))throw new IllegalArgumentException();
         int[] old=backup==null?null:decode(backup);
-        if(effect==0 && old==null)return;
+        if(profile==0 && old==null){
+            if(manual==0)return;
+            int before=port.read(EFFECT);
+            if(!valid(EFFECT,before))throw new NotReady();
+            if(before!=manual)set(port,EFFECT,before,manual);
+            return;
+        }
         int[] now=read(port);
         int[] target={effect,SoundEq.CUSTOM,NEUTRAL,NEUTRAL,NEUTRAL};
-        boolean restoring=effect==0;
+        boolean restoring=profile==0;
         boolean ownedEffect=old!=null && (now[EFFECT]==old[5] || now[EFFECT]==old[6]);
         String committed=null;
         if(restoring){
             // Treat the three OEM bands as one unit. A manual OEM edit wins.
-            target[EFFECT]=ownedEffect?old[EFFECT]:now[EFFECT];
+            target[EFFECT]=manual!=0?manual:ownedEffect?old[EFFECT]:now[EFFECT];
             boolean owned=!keepStock && now[EQ]==SoundEq.CUSTOM;
             for(int i=HIGH;i<=LOW;i++)owned &= now[i]==NEUTRAL || now[i]==old[i];
             for(int i=EQ;i<=LOW;i++)target[i]=owned?old[i]:now[i];

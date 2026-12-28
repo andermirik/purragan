@@ -1,13 +1,21 @@
 package dev.univ.nyanplay;
 
 import dev.univ.nyanui.NyanHome;
-import static dev.univ.nyanui.NyanHome.*;
 
 final class BluetoothEqEditor extends EqPage {
     private final ProEq.Profile[] presets=ProEq.Profile.values();
-    private ProEq draft,saved,manual;
-    private String last,lastDsp,lastRace;
-    private boolean lastBluetooth,lastOn;
+    private ProEq selected,previous,previousCustom;
+    private String last,lastRace;
+    private boolean lastBluetooth,lastOn,lastPlaying,lastDeferred;
+    private Runnable action;
+    void action(Runnable next){action=next;}
+    private String spectrumHint="";
+    private boolean lastSignal;
+    void spectrumHint(String hint){
+        if(spectrumHint.equals(hint) && lastSignal==curve.hasSpectrum())return;
+        spectrumHint=hint;
+        render();
+    }
 
     BluetoothEqEditor(PlaySettings host,NyanHome screen){
         super(host,screen);
@@ -15,75 +23,70 @@ final class BluetoothEqEditor extends EqPage {
         for(int i=0;i<presets.length;i++)names[i]=presets[i].label;
         names[presets.length]="Свой";
         editor(true,names,i->{
-            if(i<presets.length)show(presets[i].eq);
-            else show(manual!=null?manual:new ProEq(mode(),draft.steps()));
+            if(i<presets.length)choose(presets[i].eq);
+            else choose(BluetoothEqService.custom(host));
         },(band,n)->{
-            int[] steps=draft.steps();
-            if(n!=steps[band]){steps[band]=n;show(new ProEq(mode(),steps));}
-        },()->{
-            BluetoothEqService.apply(host,draft);
-            saved=draft;
-            render();
-        },()->{
-            BluetoothEqService.disable(host);
-            host.showStockEq();
-            render();
-        },this::reset);
-        modeSelector(choice->{
-            if(draft.mode!=choice)show(new ProEq(choice,draft.steps()));
-        });
-        reload.setContentDescription("Отменить правки");
-        saved=BluetoothEqService.saved(host);
-        reset();
+            int[] steps=selected.steps();
+            steps[band]=n;
+            choose(new ProEq(selected.mode==null?ProEq.Mode.STEREO:selected.mode,steps));
+        },()->choose(previous,previousCustom),()->{if(action!=null)action.run();});
+        curve.onCompare=this::render;
+        selected=BluetoothEqService.saved(host);
+        if(selected==null)selected=ProEq.Profile.PURR.eq;
+        show();
     }
 
-    private ProEq.Mode mode(){return draft.mode==null?ProEq.Mode.STEREO:draft.mode;}
-
-    private void reset(){
-        manual=BluetoothEqService.custom(host);
-        show(saved!=null?saved:ProEq.Profile.PURR.eq);
+    void turnOn(){
+        BluetoothEqService.apply(host,selected);
+        show();
     }
 
-    private void show(ProEq value){
-        draft=value;
-        ProEq.Profile preset=value.preset();
-        if(preset==null)manual=value.mode==null?new ProEq(ProEq.Mode.STEREO,value.steps()):value;
-        curve.levels(value.steps(),true);
-        for(int i=0;i<presets.length;i++)select(i,preset==presets[i],true);
-        select(presets.length,preset==null,true);
-        selectMode(value.mode);
+    private void choose(ProEq next){choose(next,null);}
+    private void choose(ProEq next,ProEq restoreCustom){
+        if(next==null || selected.sameChoice(next))return;
+        previous=selected;
+        previousCustom=next.preset()==null?BluetoothEqService.custom(host):null;
+        selected=next;
+        BluetoothEqService.apply(host,next,restoreCustom);
+        show();
+    }
+
+    private void show(){
+        curve.levels(selected.steps(),true);
+        for(int i=0;i<presets.length;i++)select(i,selected.preset()==presets[i],true);
+        boolean custom=BluetoothEqService.custom(host)!=null;
+        select(presets.length,selected.preset()==null,custom);
+        host.allowRaceCustom(custom);
+        enable(undo,previous!=null);
         render();
     }
 
     private void render(){
         lastOn=BluetoothEqService.enabled(host);
-        boolean changed=!draft.sameChoice(saved);
-        boolean confirmed=BluetoothEqService.confirmed(host);
         last=BluetoothEqService.label(host);
         lastBluetooth=BluetoothEqService.bluetooth(host);
-        lastDsp=ProfileDsp.label();
         lastRace=BluetoothEqService.override();
-        active.setText(lastOn?last:"Сейчас · штатный эквалайзер");
-        boolean ready=confirmed && ((lastRace.isEmpty() && draft.mode==null) || ProfileDsp.confirmed());
-        active.setTextColor(ready && !changed?MINT:WHITE);
-        String hint;
-        if(!lastBluetooth)hint=lastDsp.isEmpty()?"Профиль для музыки по Bluetooth":lastDsp;
-        else if(!lastRace.isEmpty())hint="Super Race · "+lastRace+"   /   "+(!ProfileDsp.confirmed()?lastDsp:
-                changed?"Основной профиль не сохранён":"После выхода · "+saved.name());
-        else if(changed && lastOn)hint=draft.name()+"  ·  Изменения не применены";
-        else if(!lastOn)hint=lastDsp.isEmpty()?"Нажми «Включить», чтобы услышать профиль":lastDsp;
-        else if(draft.mode==null)hint="Выбери режим салона для управления DSP";
-        else hint=draft.name()+"  ·  "+(lastDsp.isEmpty()?"DSP не проверен":lastDsp);
+        lastPlaying=BluetoothEqService.confirmed(host);
+        lastDeferred=BluetoothEqService.delayedByRace();
+        boolean race=!lastRace.isEmpty();
+        boolean different=race && !lastRace.equals(selected.name());
+        curve.context(lastDeferred,different && !lastDeferred,selected.highBoost());
+        String current="10 полос включены  ·  "+selected.name();
+        if(different)current="Сейчас · "+lastRace+"    После Super Race · "+selected.name();
+        else if(race)current="Super Race  ·  "+lastRace;
+        active.setText(!lastBluetooth?"10 полос сохранены для Bluetooth":lastPlaying?current:last);
+        String hint=lastPlaying?"Музыка по Bluetooth":"Выбран профиль «"+selected.name()+"»";
+        if(lastPlaying && !spectrumHint.isEmpty())hint=spectrumHint;
+        lastSignal=curve.hasSpectrum();
+        boolean live=lastPlaying && lastSignal && spectrumHint.isEmpty();
+        legend(live,curve.comparing(),race);
+        if(!lastBluetooth)hint="Для CarPlay по Wi-Fi доступны 3 полосы";
         status.setText(hint);
-        undo.setVisibility(lastOn?android.view.View.VISIBLE:android.view.View.GONE);
-        enable(reload,!draft.sameChoice(saved!=null?saved:ProEq.Profile.PURR.eq));
-        apply.setText(!lastBluetooth?"Сохранить":!lastOn?"Включить":changed?"Применить":ready?"Применить снова":"Повторить");
-        enable(apply,lastBluetooth || changed || !lastOn);
     }
 
     void refresh(){
         if(lastOn!=BluetoothEqService.enabled(host) || lastBluetooth!=BluetoothEqService.bluetooth(host)
-                || !BluetoothEqService.override().equals(lastRace)
-                || !BluetoothEqService.label(host).equals(last) || !ProfileDsp.label().equals(lastDsp))render();
+                || lastPlaying!=BluetoothEqService.confirmed(host) || lastDeferred!=BluetoothEqService.delayedByRace()
+                || !BluetoothEqService.override().equals(lastRace) || !BluetoothEqService.label(host).equals(last))render();
     }
 }

@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -18,24 +20,26 @@ import static dev.univ.nyanui.NyanHome.*;
 public final class PlaySettings extends PhoneWindowActivity {
     static final String PREFERENCES="nyanplay";
     static final String WIFI_AUDIO="carplay", BLUETOOTH_AUDIO="bluetooth", HYBRID="hybrid";
-    private static final int PANEL=0xff192938, INK=0xff06252a, GOLD=0xffffc476;
+    private static final int GOLD=0xffffc476;
     private static final int MIC=4, INTERNET=6, VEHICLE=7;
-    private static final int RAIL_WIDTH=318, PAGE_INSET=48;
+    private static final int RAIL_WIDTH=318;
     // IDs are saved in instance state. The display order is independent of them.
     private static final class Tab {
         final int id;
-        final String title,art;
-        Tab(int id,String title,String art){this.id=id;this.title=title;this.art=art;}
+        final String title,art,icon;
+        Tab(int id,String title,String art,String icon){
+            this.id=id;this.title=title;this.art=art;this.icon=icon;
+        }
     }
     private static final Tab[] TABS={
-        new Tab(0,"Сеть CarPlay","purr_network"),
-        new Tab(1,"Звук и запуск","purr_sound"),
-        new Tab(MIC,"Микрофон","purr_mic"),
-        new Tab(2,"Экран CarPlay","purr_display"),
-        new Tab(VEHICLE,"Автомобиль","purr_car"),
-        new Tab(INTERNET,"Wi-Fi iPhone","purr_wifi"),
-        new Tab(5,"Обновления","purr_updates"),
-        new Tab(3,"Диагностика","purr_diagnostics")
+        new Tab(0,"Сеть CarPlay","purr_network","nav_wifi"),
+        new Tab(1,"Звук и запуск","purr_sound","nav_audio"),
+        new Tab(MIC,"Микрофон","purr_mic","nav_mic"),
+        new Tab(2,"Экран CarPlay","purr_display","nav_display"),
+        new Tab(VEHICLE,"Автомобиль","purr_car","nav_car"),
+        new Tab(INTERNET,"Интернет с iPhone","purr_wifi","nav_phone"),
+        new Tab(5,"Обновления","purr_updates","nav_update"),
+        new Tab(3,"Диагностика","purr_diagnostics","nav_pulse")
     };
     private TextView raceStatus,isgStatus;
     private final TextView[] tabs=new TextView[TABS.length];
@@ -43,6 +47,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     private int fullscreenFlags;
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if(spectrum!=null)spectrum.refresh(focused && settingsActive && page==1 && proChoice);
         if(focused && fullscreenFlags!=0)getWindow().getDecorView().setSystemUiVisibility(fullscreenFlags);
     }
     private LinearLayout list,phoneOptions,modeControls;
@@ -98,39 +103,49 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
     private TextView text(String value,int size,int color) {
         TextView v=screen.label(value,size,color);
+        v.setTypeface(Typeface.DEFAULT);
         v.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         return v;
     }
     private TextView category(Tab tab) {
-        TextView item=tabs[tab.id]=text(tab.title,25,DIM);
-        item.setSingleLine();
-        item.setPadding(px(36),0,px(14),0);
+        TextView item=tabs[tab.id]=text(tab.title,22,WHITE);
+        item.setMaxLines(1);
+        item.setAutoSizeTextTypeUniformWithConfiguration(px(18),px(22),1,android.util.TypedValue.COMPLEX_UNIT_PX);
+        item.setPadding(px(16),0,px(10),0);
+        android.graphics.drawable.Drawable glyph=getDrawable(
+                getResources().getIdentifier(tab.icon,"drawable",getPackageName())).mutate();
+        glyph.setBounds(0,0,px(26),px(26));
+        item.setCompoundDrawables(glyph,null,null,null);
+        item.setCompoundDrawablePadding(px(14));
         item.setFocusable(true);
         item.setOnClickListener(v->{
-            if(page==tab.id)return;
+            if(page==tab.id && (page!=MIC || micOrigin<0))return;
             if(page==MIC)leaveMic();
+            micOrigin=-1;
             page=tab.id;
             render();
-            if(page==MIC && !bluetoothPanel)showMicPanel(true);
         });
         return item;
     }
 
     private void navigation(LinearLayout root) {
         LinearLayout rail=box(true);
-        rail.setBackgroundColor(0xff0a141f);
-        rail.setPadding(0,px(12),0,px(12));
-        root.addView(rail,new LinearLayout.LayoutParams(px(RAIL_WIDTH),-1));
+        rail.setBackground(new Glass(screen,Glass.Style.RAIL));
+        rail.setPadding(px(11),px(9),px(11),px(9));
+        int inset=px(10);
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(px(RAIL_WIDTH)-2*inset,-1);
+        size.setMargins(inset,inset,inset,inset);
+        root.addView(rail,size);
         TextView back=CarMenu.backButton(screen,this::onBackPressed);
         back.setText("Purragan");
         back.setContentDescription("Назад в Purragan");
         back.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        back.setPadding(px(32),0,0,0);
+        back.setPadding(px(16),0,0,0);
         back.setCompoundDrawablePadding(px(16));
-        back.setTypeface(android.graphics.Typeface.create("sans-serif-black",android.graphics.Typeface.ITALIC));
-        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(31));
-        back.setBackground(CarMenu.panel(screen,0,0,0,0));
-        add(rail,back,76,0);
+        back.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(27));
+        back.setBackground(Glass.tap(screen,Glass.Style.CLEAR));
+        add(rail,back,66,0);
         ScrollView scroll=new ScrollView(this);
         scroll.setFillViewport(true);
         rail.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -140,9 +155,9 @@ public final class PlaySettings extends PhoneWindowActivity {
         for(Tab tab:TABS){
             if(tab.id==INTERNET){
                 View rule=new View(this);
-                rule.setBackgroundColor(0x24b6cede);
+                rule.setBackgroundColor(Glass.DIVIDER);
                 LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-1,Math.max(1,px(1)));
-                gap.setMargins(px(36),px(12),px(30),px(12));
+                gap.setMargins(px(16),px(10),px(16),px(10));
                 links.addView(rule,gap);
             }
             links.addView(category(tab),new LinearLayout.LayoutParams(-1,px(60),1));
@@ -157,19 +172,13 @@ public final class PlaySettings extends PhoneWindowActivity {
             TextView item=tabs[tab.id];
             if(item.getBackground()!=null && item.isSelected()==active)continue;
             item.setSelected(active);
-            item.setTextColor(active?MINT:0xffced9e4);
-            GradientDrawable fill=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                    active?new int[]{0xff184343,0xff0a1a26}:new int[]{0,0});
-            item.setBackground(new android.graphics.drawable.RippleDrawable(
-                    ColorStateList.valueOf(0x3669efd5),fill,tile(0xffffffff,0)));
-            GradientDrawable marker=active?tile(MINT,3):null;
-            if(active)marker.setBounds(0,0,px(5),px(30));
-            item.setCompoundDrawables(marker,null,null,null);
-            item.setCompoundDrawablePadding(active?px(16):0);
-            item.setPadding(px(36)-(active?px(5)+px(16):0),0,px(14),0);
+            item.setTextColor(active?WHITE:0xffe9e5e3);
+            item.setTypeface(active?Typeface.create("sans-serif-medium",Typeface.NORMAL):Typeface.DEFAULT);
+            item.getCompoundDrawables()[0].setTint(active?Glass.ACCENT:0xffcfcac7);
+            item.setBackground(Glass.tap(screen,active?Glass.Style.CURRENT:Glass.Style.CLEAR));
             if(active)item.post(()->{
                 if(item.isSelected())item.requestRectangleOnScreen(
-                        new android.graphics.Rect(0,0,item.getWidth(),item.getHeight()),true);
+                        new Rect(0,0,item.getWidth(),item.getHeight()),true);
             });
         }
         return selected;
@@ -188,6 +197,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             dock=state.getInt("dock",dock);
             fps=state.getInt("fps",fps);
             page=state.getInt("page");
+            if(page==MIC)micOrigin=state.getInt("micOrigin",-1);
             if(page<0 || page>=TABS.length)page=0;
         }
         worker=new HandlerThread("nyan-network-state");
@@ -197,7 +207,6 @@ public final class PlaySettings extends PhoneWindowActivity {
         fullscreenFlags=getWindow().getDecorView().getSystemUiVisibility();
         LinearLayout root=box(false);
         screen.addView(root,new FrameLayout.LayoutParams(-1,-1));
-        CarMenu.backdrop(screen);
         navigation(root);
         content=new FrameLayout(this);
         root.addView(content,new LinearLayout.LayoutParams(0,-1,1));
@@ -211,10 +220,12 @@ public final class PlaySettings extends PhoneWindowActivity {
         state.putInt("dock",dock);
         state.putInt("fps",fps);
         state.putInt("page",page);
+        if(page==MIC)state.putInt("micOrigin",micOrigin);
     }
 
     private void render() {
-        if(page!=1 && stockEq!=null)stockEq.pause();
+        if(page!=1 && spectrum!=null)spectrum.refresh(false);
+        if(page!=1 && stockEq!=null){stockEq.pause();cabin.pause();}
         Tab selected=selectTab();
         for(int i=0;i<pages.length;i++) {
             if(pages[i]!=null)pages[i].setVisibility(i==page?View.VISIBLE:View.GONE);
@@ -236,7 +247,10 @@ public final class PlaySettings extends PhoneWindowActivity {
             case 0: network(); break;
             case 1: sound(); break;
             case 2: display(); break;
-            case 3: diagnostics(); break;
+            case 3:
+                diagnostics();
+                if(diagnosticsScroll>0)current.scroll.post(()->current.scroll.scrollTo(0,diagnosticsScroll));
+                break;
             case MIC: microphone(); break;
             case 5: updates(current.sync); break;
             case INTERNET: internet(); break;
@@ -245,91 +259,55 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private final class SettingsPage extends LinearLayout {
-        final LinearLayout rows=box(true);
+        final LinearLayout rows;
         final TextView sync;
+        final ScrollView scroll;
 
         SettingsPage(Tab tab){
             super(PlaySettings.this);
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
-            ScrollView scroll=new ScrollView(PlaySettings.this);
-            rows.setGravity(Gravity.TOP);
-            scroll.addView(rows);
+            scroll=new ScrollView(PlaySettings.this);
+            LinearLayout stack=box(true);
+            stack.setGravity(Gravity.TOP);
+            stack.setPadding(0,px(10),px(10),px(32));
+            scroll.addView(stack);
             addView(scroll,new LinearLayout.LayoutParams(0,-1,1));
-
             if(tab.id==1){
+                rows=stack;
                 sync=null;
-                rows.setPadding(px(PAGE_INSET),px(16),px(PAGE_INSET),px(32));
                 return;
             }
-            LinearLayout header=box(false);
-            LinearLayout titles=box(true);
-            TextView title=CarMenu.heading(screen,tab.title);
-            title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-            title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(42));
-            add(titles,title,56,0);
+            LinearLayout header=pageHeader(tab,tab.title);
+            sync=tab.id==5?Glass.button(screen,"Обновить список",false,()->releases.refresh()):null;
+            if(sync!=null)header.addView(sync,-2,px(60));
+            add(stack,header,84,0);
+            rows=tab.id==5?box(true):panel(stack);
             if(tab.id==0){
                 connectionTitle=text("",25,WHITE);
-                connectionDetail=text("",21,DIM);
-                add(titles,connectionTitle,-1,8);
-                add(titles,connectionDetail,-1,2);
+                connectionDetail=text("",21,Glass.SECONDARY);
+                add(rows,connectionTitle,-1,20);
+                add(rows,connectionDetail,-1,4);
             }
-            header.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
-            sync=tab.id==5?screen.button("Обновить список",false,()->releases.refresh()):null;
-            if(sync!=null)header.addView(sync,-2,px(64));
-
-            // Keep at least 3 usable segment widths in the controls column.
-            int width=getResources().getDisplayMetrics().widthPixels;
-            int panelWidth=width-px(RAIL_WIDTH);
-            int available=panelWidth-px(PAGE_INSET);
-            int column=Math.min(px(482),Math.round(available*.30f));
-            boolean wide=available-column>=px(860);
-            boolean hasArt=tab.art!=null && getResources().getIdentifier(tab.art,"drawable",getPackageName())!=0;
-            rows.setPadding(px(PAGE_INSET),px(wide?34:18),wide && hasArt?0:px(PAGE_INSET),px(32));
-            if(hasArt){
-                int height=px(wide?260:tab.id==0?138:100);
-                int imageWidth=wide?Math.min(px(345),Math.round(width*.18f)):height*3/2;
-                ImageView art=screen.artwork(tab.art,imageWidth,height);
-                art.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-                if(wide){
-                    GradientDrawable glow=new GradientDrawable();
-                    glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-                    glow.setColors(new int[]{0xad1b3145,0x001b3145});
-                    glow.setGradientCenter(1f-column*.5f/panelWidth,.5f);
-                    glow.setGradientRadius(column);
-                    setBackground(glow);
-                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(imageWidth,height);
-                    lp.leftMargin=(column-imageWidth)/2;
-                    lp.rightMargin=column-imageWidth-lp.leftMargin;
-                    addView(art,lp);
-                }else{
-                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(imageWidth,height);
-                    lp.leftMargin=px(20);
-                    header.addView(art,lp);
-                }
-            }
-            add(rows,header,-1,0);
-            View divider=new View(PlaySettings.this);
-            divider.setBackgroundColor(0x26acbed0);
-            add(rows,divider,1,wide?22:16);
+            if(tab.id==5)add(stack,rows,-1,8);
         }
     }
 
     void section(String title) {
         TextView name=text(title,26,WHITE);
-        name.setTypeface(android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.BOLD));
+        name.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         add(list,name,38,24);
     }
 
     TextView note(String value) {
-        TextView v=text(value,21,DIM);
+        TextView v=text(value,21,Glass.SECONDARY);
         add(list,v,-1,12);
         return v;
     }
     private LinearLayout setting(String title){
         LinearLayout row=box(false);
         row.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(0x3069efd5),null,tile(0xffffffff,14)));
+                ColorStateList.valueOf(Glass.RIPPLE),null,tile(0xffffffff,14)));
         TextView label=text(title,25,WHITE);
         label.setPadding(0,0,px(18),0);
         row.addView(label,new LinearLayout.LayoutParams(0,-1,1));
@@ -338,13 +316,13 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
     TextView row(String name,String value,Runnable tap) {
         LinearLayout row=setting(name);
-        TextView tail=text(value,23,MINT);
+        TextView tail=text(value,23,Glass.ACCENT);
         row.addView(tail);
         row.setOnClickListener(v->tap.run());
         add(list,row,70,6);
         return tail;
     }
-    private void toggle(String title,String key,boolean fallback) {
+    private LinearLayout toggle(String title,String key,boolean fallback) {
         boolean current=prefs.getBoolean(key,fallback);
         LinearLayout row=setting(title);
         Switch control=new Switch(this);
@@ -352,16 +330,17 @@ public final class PlaySettings extends PhoneWindowActivity {
         control.setFocusable(false);
         control.setClickable(false);
         control.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        control.setSwitchMinWidth(px(72));
-        int[][] states={{android.R.attr.state_checked},{}};
-        control.setThumbTintList(new ColorStateList(states,new int[]{MINT,DIM}));
-        control.setTrackTintList(new ColorStateList(states,new int[]{0x8069efd5,0x405e798c}));
+        Glass.toggle(screen,control);
         row.addView(control);
         row.setContentDescription(title+(current?", включено":", выключено"));
         row.setOnClickListener(v->{
             control.toggle();
             prefs.edit().putBoolean(key,control.isChecked()).apply();
             if("boot".equals(key)) LocalWifiService.watch(this);
+            if(BluetoothEqService.TONE.equals(key)){
+                BluetoothEqService.toneChanged();
+                putText(toneStatus,BluetoothEqService.toneStatus(this));
+            }
             if(SuperRaceService.KEY.equals(key) || "super_race_sound".equals(key) || "bt_on_open".equals(key)) SuperRaceService.sync(this);
             if(HfpGainService.KEY.equals(key)) {
                 HfpGainService.sync(this);
@@ -370,6 +349,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             row.setContentDescription(title+(control.isChecked()?", включено":", выключено"));
         });
         add(list,row,72,6);
+        return row;
     }
 
     interface Choice {void pick(int index);}
@@ -390,11 +370,12 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     private LinearLayout optionTrack(String[] options,int selected,Choice change,boolean draggable) {
         LinearLayout track=box(false);
-        track.setBackground(tile(PANEL,21));
+        track.setBackground(new Glass(screen,Glass.Style.TRACK));
         track.setPadding(px(6),px(6),px(6),px(6));
         TextView[] items=new TextView[options.length];
+        View.OnTouchListener drag=draggable?new OptionDrag(track):null;
         Choice choose=index->{
-            if(items[index].isSelected())return;
+            if(items[index].isSelected() && track!=sonyTrack)return;
             highlight(items,index);
             change.pick(index);
         };
@@ -403,24 +384,55 @@ public final class PlaySettings extends PhoneWindowActivity {
             TextView item=items[i]=screen.label(options[i],24,WHITE);
             item.setFocusable(true);
             item.setOnClickListener(v->choose.pick(index));
-            if(draggable)item.setOnTouchListener((v,e)->{
-                if(e.getActionMasked()==MotionEvent.ACTION_MOVE) {
-                    int x=(int)e.getX()+v.getLeft()-track.getPaddingLeft();
-                    choose.pick(Math.max(0,Math.min(items.length-1,x/Math.max(1,v.getWidth()))));
-                }
-                return false;
-            });
+            if(drag!=null)item.setOnTouchListener(drag);
             track.addView(item,new LinearLayout.LayoutParams(0,-1,1));
         }
         highlight(items,selected);
         return track;
     }
-    private void highlight(TextView[] items,int selected) {
-        for(int i=0;i<items.length;i++) {
-            items[i].setSelected(i==selected);
-            items[i].setTextColor(i==selected?INK:WHITE);
-            items[i].setBackground(i==selected?tile(MINT,16):null);
+    // Commit once. A vertical scroll must not switch a microphone or network profile.
+    private final class OptionDrag implements View.OnTouchListener {
+        private final LinearLayout track;
+        private final int slop=ViewConfiguration.get(PlaySettings.this).getScaledTouchSlop();
+        private float x,y;
+        private boolean horizontal,cancelled;
+        OptionDrag(LinearLayout track){this.track=track;}
+
+        @Override public boolean onTouch(View item,MotionEvent event){
+            int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                x=event.getX();
+                y=event.getY();
+                horizontal=cancelled=false;
+                item.setPressed(true);
+            }else if(action==MotionEvent.ACTION_POINTER_DOWN || action==MotionEvent.ACTION_CANCEL){
+                cancelled=true;
+                item.setPressed(false);
+                track.requestDisallowInterceptTouchEvent(false);
+            }else if(!cancelled && (action==MotionEvent.ACTION_MOVE || action==MotionEvent.ACTION_UP)){
+                float dx=Math.abs(event.getX()-x),dy=Math.abs(event.getY()-y);
+                if(!horizontal && Math.max(dx,dy)>slop){
+                    item.setPressed(false);
+                    if(dy>=dx){cancelled=true;return true;}
+                    horizontal=true;
+                    track.requestDisallowInterceptTouchEvent(true);
+                }
+                if(action==MotionEvent.ACTION_UP){
+                    item.setPressed(false);
+                    track.requestDisallowInterceptTouchEvent(false);
+                    if(!horizontal)return item.performClick();
+                    int local=(int)event.getX()+item.getLeft()-track.getPaddingLeft();
+                    int index=Math.max(0,Math.min(track.getChildCount()-1,local/Math.max(1,item.getWidth())));
+                    View target=track.getChildAt(index);
+                    if(target.isEnabled())target.performClick();
+                }
+            }
+            return true;
         }
+    }
+
+    private void highlight(TextView[] items,int selected) {
+        for(int i=0;i<items.length;i++)Glass.select(screen,items[i],i==selected);
     }
 
     private void startCheck() {
@@ -444,12 +456,12 @@ public final class PlaySettings extends PhoneWindowActivity {
                     "Не удалось запустить точку ГУ.";
             add(failureBanner,text(reason,21,GOLD),-1,0);
             if("permission".equals(failure)) {
-                TextView allow=screen.button("Дать разрешение",false,()->open(new Intent(
+                TextView allow=Glass.button(screen,"Дать разрешение",false,()->open(new Intent(
                         android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))));
                 add(failureBanner,allow,64,10);
             }
             if("network".equals(failure)) {
-                TextView retry=screen.button("Варианты запуска",false,()->open(new Intent(this,MainActivity.class)
+                TextView retry=Glass.button(screen,"Варианты запуска",false,()->open(new Intent(this,MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("show_options",true)));
                 add(failureBanner,retry,64,10);
             }
@@ -466,14 +478,13 @@ public final class PlaySettings extends PhoneWindowActivity {
         phoneOptions=box(true);
         LinearLayout parent=list;
         list=phoneOptions;
-        row("Сеть iPhone и пароль","Выбрать  ›",()->open(new Intent().setClassName(
-                "dev.fio.livi","dev.fio.livi.PhoneJoin").putExtra("edit_profile",true)));
+        row("Сеть iPhone и пароль","Выбрать  ›",this::editPhoneNetwork);
         toggle("Подключаться автоматически","auto_wifi",true);
         list=parent;
         add(list,phoneOptions,-1,0);
         networkWarning=note("");
         LinearLayout footer=box(false);
-        applyButton=screen.button("Применить",true,this::applyMode);
+        applyButton=Glass.button(screen,"Применить",true,this::applyMode);
         applyButton.setMinimumWidth(px(300));
         footer.addView(applyButton,-2,px(76));
         add(list,footer,-1,28);
@@ -510,9 +521,9 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     private void internet(){
         internetHint=note("");
-        internetConnect=screen.button("Подключиться к iPhone",true,this::connectInternet);
+        internetConnect=Glass.button(screen,"Подключиться к iPhone",true,this::connectInternet);
         add(list,internetConnect,76,24);
-        internetReturn=screen.button("Вернуться в CarPlay",false,()->InternetSession.request(this,false,true));
+        internetReturn=Glass.button(screen,"Вернуться в CarPlay",false,()->InternetSession.request(this,false,true));
         add(list,internetReturn,72,12);
         section("Если iPhone не виден");
         note("Откройте на iPhone «Настройки → Режим модема», включите «Разрешать другим» и оставьте экран открытым до подключения.");
@@ -537,16 +548,33 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private void connectInternet() {
-        if(installingInternet || LocalWifiService.isBusy() || saving || (releases!=null && releases.installing))return;
+        if(LocalWifiService.isBusy() || saving || (releases!=null && releases.installing))return;
+        withPhoneReceiver(()->{
+            if(InternetSession.ready(this) && !MainActivity.hotspot())InternetSession.open(this);
+            else InternetSession.request(this,true,true);
+        });
+    }
+
+    private void editPhoneNetwork(){
+        withPhoneReceiver(()->{
+            if(pendingMode==2)open(new Intent().setClassName("dev.fio.livi","dev.fio.livi.PhoneJoin")
+                    .putExtra("edit_profile",true));
+        });
+    }
+
+    // Settings can open before MainActivity checks for a receiver update.
+    private void withPhoneReceiver(Runnable ready){
+        if(installingInternet)return;
+        int origin=page;
         installingInternet=true;
-        refreshInternet();
+        if(origin==INTERNET)refreshInternet();
         ReceiverInstaller.ensure(this,error->{
             installingInternet=false;
-            if(!settingsActive || page!=INTERNET || isFinishing() || isDestroyed())return;
+            if(!settingsActive || isFinishing() || isDestroyed())return;
+            if(page==INTERNET)refreshInternet();
+            if(page!=origin)return;
             if(error!=null)Toast.makeText(this,error,Toast.LENGTH_LONG).show();
-            else if(InternetSession.ready(this) && !MainActivity.hotspot())InternetSession.open(this);
-            else InternetSession.request(this,true,true);
-            if(settingsActive && page==INTERNET)refreshInternet();
+            else ready.run();
         });
     }
 
@@ -601,7 +629,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             putText(applyButton,"Сначала вернитесь в CarPlay");
             applyButton.setEnabled(false);
             phoneOptions.setVisibility(View.GONE);
-            putText(networkWarning,"Вернуться в CarPlay можно в разделе «Wi-Fi iPhone».");
+            putText(networkWarning,"Вернуться в CarPlay можно в разделе «Интернет с iPhone».");
             return;
         }
         int saved=selectedMode();
@@ -616,7 +644,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             applyButton.setAlpha(enabled?1f:.6f);
         }
         putText(connectionTitle,waiting?"Проверяем сеть…":state.title);
-        int color=waiting || busy?WHITE:state.good?MINT:state.enabled && pendingMode!=saved?GOLD:WHITE;
+        int color=waiting || busy?WHITE:state.good?Glass.ACCENT:state.enabled && pendingMode!=saved?GOLD:WHITE;
         if(connectionTitle.getCurrentTextColor()!=color) connectionTitle.setTextColor(color);
         putText(connectionDetail,waiting?"Сохранено · "+NetworkUi.name(saved):state.detail);
         boolean warn=enabled && ap && (pendingMode!=saved || saved!=2);
@@ -627,19 +655,37 @@ public final class PlaySettings extends PhoneWindowActivity {
         putText(networkWarning,hint);
     }
 
+    private SpectrumPanel spectrum;
+    private LinearLayout tonePanel;
+    private View raceCustom;
     private boolean proChoice;
     private LinearLayout eqTrack;
     private StockEqEditor stockEq;
     private BluetoothEqEditor bluetoothEq;
-    private TextView speakers;
+    private CabinPanel cabin;
+    private LinearLayout sonyTrack,sourceTrack;
+    private TextView sonyStatus,toneStatus;
 
-    void allowEqSwitch(boolean enabled){
-        setControlsEnabled(eqTrack,enabled);
-        speakers.setEnabled(enabled);
+    private void enableTrack(LinearLayout track,boolean enabled){
+        if(track==null)return;
+        track.setAlpha(enabled?1f:.58f);
+        setControlsEnabled(track,enabled);
     }
 
-    void showStockEq(){
-        eqTrack.getChildAt(0).performClick();
+    void allowEqSwitch(boolean enabled){
+        enableTrack(eqTrack,enabled);
+        enableTrack(sourceTrack,enabled);
+        enableTrack(sonyTrack,enabled);
+        if(cabin!=null)cabin.allow(enabled);
+    }
+
+    private void chooseEq(int index){
+        boolean pro=index==1;
+        if(proChoice==pro)return;
+        proChoice=pro;
+        if(pro)bluetoothEq.turnOn();
+        else BluetoothEqService.disable(this);
+        showEq();
     }
 
     private void showEq(){
@@ -650,67 +696,169 @@ public final class PlaySettings extends PhoneWindowActivity {
             stockEq.pause();
             bluetoothEq.refresh();
         }else if(settingsActive)stockEq.resume();
+        refreshSony();
+        if(settingsActive && cabin!=null)eqVisibilityAfterLayout();
+    }
+
+    private LinearLayout panel(LinearLayout rows){
+        LinearLayout panel=box(true);
+        panel.setBackground(new Glass(screen,Glass.Style.PANEL));
+        panel.setPadding(px(25),0,px(25),px(20));
+        add(rows,panel,-1,8);
+        return panel;
     }
 
     private void sound() {
+        LinearLayout rows=list;
+        equalizer();
+        list=tonePanel=panel(rows);
+        LinearLayout tone=toggle("Тонкомпенсация для 10 полос",BluetoothEqService.TONE,true);
+        LinearLayout.LayoutParams size=(LinearLayout.LayoutParams)tone.getLayoutParams();
+        size.height=px(67);
+        ((TextView)tone.getChildAt(0)).setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(22));
+        size.topMargin=0;
+        toneStatus=note(BluetoothEqService.toneStatus(this));
+        list=panel(rows);
+        section("Звук в салоне");
+        cabinSound();
+        list=panel(rows);
+        sourceControls();
+        list=panel(rows);
+        section("При запуске");
+        toggle("Запускать музыку iPhone при старте","bt_on_open",false);
+        toggle("Открывать CarPlay","boot",true);
+        raceMusic();
+        list=panel(rows);
+        section("Управление и проверка");
+        row("Кнопки громкости на руле","Службы Android  ›",()->open(
+                new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        audioCheck();
+        list=rows;
+        pages[1].scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->soundVisibility());
+        showEq();
+    }
+
+    private LinearLayout pageHeader(Tab tab,String name){
         LinearLayout top=box(false);
-        TextView title=CarMenu.heading(screen,"Эквалайзер");
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(33));
+        top.setBackground(new Glass(screen,Glass.Style.HEADER));
+        top.setPadding(px(21),0,px(13),0);
+        ImageView art=screen.artwork(tab.art,px(93),px(66));
+        art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        top.addView(art,px(93),px(66));
+        TextView title=CarMenu.heading(screen,name);
         title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        top.addView(title,px(232),-1);
+        title.setPadding(px(18),0,px(8),0);
+        title.setMaxLines(1);
+        title.setAutoSizeTextTypeUniformWithConfiguration(px(24),px(32),1,android.util.TypedValue.COMPLEX_UNIT_PX);
+        top.addView(title,new LinearLayout.LayoutParams(0,-1,1));
+        return top;
+    }
+
+    private void equalizer(){
+        LinearLayout top=pageHeader(TABS[1],"Эквалайзер");
         proChoice=BluetoothEqService.enabled(this);
-        eqTrack=optionTrack(new String[]{"Штатный · 3 полосы","Purragan · 10 полос"},proChoice?1:0,i->{
-            proChoice=i==1;
-            showEq();
-        },true);
+        eqTrack=optionTrack(new String[]{"Штатный · 3 полосы","Purragan · 10 полос"},proChoice?1:0,this::chooseEq,false);
         for(int i=0;i<2;i++)((TextView)eqTrack.getChildAt(i)).setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(20));
-        top.addView(eqTrack,new LinearLayout.LayoutParams(0,-1,1));
-        speakers=screen.button("Динамики  ›",false,()->open(new Intent()
-                .setClassName("com.incall.apps.setting","com.incall.apps.setting.mvp.MvpDetailActivityPage")
-                .putExtra("destination_page","sound_effect_page"),
-                "Откройте настройки звука в штатном меню автомобиля."));
-        speakers.setPadding(0,0,0,0);
-        speakers.setContentDescription("Баланс и режимы динамиков");
-        LinearLayout.LayoutParams link=new LinearLayout.LayoutParams(px(175),-1);
-        link.leftMargin=px(16);
-        top.addView(speakers,link);
-        add(list,top,70,0);
+        eqTrack.setPadding(px(5),px(5),px(5),px(5));
+        boolean wide=getResources().getDisplayMetrics().widthPixels>px(1344);
+        top.addView(eqTrack,px(wide?492:452),px(61));
+        add(list,top,84,0);
         stockEq=new StockEqEditor(this,screen);
         bluetoothEq=new BluetoothEqEditor(this,screen);
-        add(list,stockEq.body,-1,12);
-        add(list,bluetoothEq.body,-1,12);
-        showEq();
+        spectrum=new SpectrumPanel(this,bluetoothEq,prefs);
+        add(list,stockEq.body,-1,8);
+        add(list,bluetoothEq.body,-1,8);
+    }
 
-        LinearLayout source=box(false);
-        source.addView(text("Звук с iPhone",24,WHITE),px(192),-1);
+    private void cabinSound(){
+        LinearLayout sony=box(false);
+        sony.addView(text("Режим Sony",24,WHITE),px(188),-1);
+        ProEq.Mode[] modes=ProEq.Mode.values();
+        String[] names=new String[modes.length+1];
+        names[0]="Авто";
+        int selectedMode=0;
+        for(int i=0;i<modes.length;i++){
+            names[i+1]=modes[i].label;
+            if(modes[i].code==ProfileDsp.manual(this))selectedMode=i+1;
+        }
+        sonyTrack=optionTrack(names,selectedMode,i->{
+            ProfileDsp.choose(this,i==0?0:modes[i-1].code);
+            if(!proChoice)stockEq.refreshDsp();
+            refreshSony();
+        },false);
+        for(int i=0;i<names.length;i++)
+            ((TextView)sonyTrack.getChildAt(i)).setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(20));
+        sony.addView(sonyTrack,new LinearLayout.LayoutParams(0,-1,1));
+        add(list,sony,64,6);
+        sonyStatus=text("",19,Glass.SECONDARY);
+        add(list,sonyStatus,-1,8);
+        cabin=new CabinPanel(this,screen);
+        add(list,cabin.body,-1,28);
+
+    }
+
+    void showSource(){
+        SettingsPage sound=pages[1];
+        Rect target=new Rect();
+        sourceTrack.getDrawingRect(target);
+        sound.rows.offsetDescendantRectToMyCoords(sourceTrack,target);
+        sound.scroll.smoothScrollTo(0,target.top-px(60));
+    }
+
+    void openSoundPermissions(){
+        open(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:"+getPackageName())),"Откройте настройки доступа Purragan");
+    }
+
+    private void sourceControls(){
+        section("Звук с iPhone");
         String route=audioRoute(this);
         int selected=HYBRID.equals(route)?1:WIFI_AUDIO.equals(route)?2:0;
         String[] hints={"Музыка и голос по Bluetooth.",
                 "Музыка по Bluetooth. Микрофон CarPlay, если его выберет iPhone.",
-                "Музыка и голос через CarPlay по Wi-Fi."};
-        TextView hint=text(hints[selected],21,DIM);
-        LinearLayout routes=optionTrack(new String[]{"Bluetooth","Гибрид","CarPlay по Wi-Fi"},selected,i->{
+                "Для музыки по Wi-Fi доступны 3 полосы. Настройки Bluetooth сохранятся."};
+        TextView hint=text(hints[selected],21,Glass.SECONDARY);
+        sourceTrack=optionTrack(new String[]{"Bluetooth","Гибрид","CarPlay по Wi-Fi"},selected,i->{
             prefs.edit().putBoolean("wifi_audio",i==2).putBoolean("carplay_voice",i==1).apply();
             BluetoothEqService.sync(this,false,"Смена источника");
             bluetoothEq.refresh();
+            soundVisibility();
             hint.setText(hints[i]+" Применится при возврате в CarPlay.");
-        },true);
-        source.addView(routes,new LinearLayout.LayoutParams(0,-1,1));
-        add(list,source,68,14);
+            refreshSony();
+        },false);
+        add(list,sourceTrack,68,6);
         add(list,hint,-1,8);
-        raceMusic();
-        audioCheck();
-        section("При запуске");
-        toggle("Запускать музыку iPhone при старте","bt_on_open",false);
-        toggle("Открывать CarPlay","boot",true);
-        row("Громкость на руле","Службы Android  ›",()->open(
-                new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+    }
+
+    private void eqVisibilityAfterLayout(){
+        if(!proChoice)spectrum.refresh(false);
+        cabin.body.post(this::soundVisibility);
+    }
+
+    private void soundVisibility(){
+        if(!settingsActive || page!=1 || cabin==null)return;
+        cabin.resumeIfVisible();
+        spectrum.refresh(proChoice && hasWindowFocus());
+    }
+
+    private void refreshSony(){
+        if(sonyStatus==null)return;
+        tonePanel.setVisibility(proChoice?View.VISIBLE:View.GONE);
+        if(proChoice)putText(toneStatus,BluetoothEqService.toneStatus(this));
+        boolean auto=ProfileDsp.manual(this)==0;
+        ProEq profile=BluetoothEqService.effective(this);
+        String effect=auto?(profile==null || profile.mode==null?"Режим задаёт ГУ":
+                profile.mode.label+" по профилю «"+profile.name()+"»"):
+                "Один режим для 3 и 10 полос";
+        String note=ProfileDsp.label();
+        putText(sonyStatus,note.isEmpty()?effect:effect+"   ·   "+note);
+        sonyStatus.setTextColor(ProfileDsp.confirmed()?Glass.ACCENT:Glass.SECONDARY);
     }
 
     private void vehicle() {
         section("Super Race");
         toggle("Свой экран Super Race",SuperRaceService.KEY,true);
-        toggle("Звук Super Race","super_race_sound",true);
+        toggle("Звуковой эффект Super Race","super_race_sound",true);
         raceStatus=note(SuperRaceService.label());
         isgStatus=IsgMemory.controls(this);
     }
@@ -730,11 +878,14 @@ public final class PlaySettings extends PhoneWindowActivity {
     private HfpMic hfp;
     private LinearLayout btPanel,mixerPanel;
     private TextView gainNote,dspNote,hfpTitle;
-    private boolean bluetoothPanel=true;
+    private int micOrigin=-1;
 
     private void enterMic() {
+        boolean normal=micOrigin<0;
+        btPanel.setVisibility(normal?View.VISIBLE:View.GONE);
+        mixerPanel.setVisibility(normal?View.GONE:View.VISIBLE);
         if(!settingsActive)return;
-        if(!bluetoothPanel){readMic();return;}
+        if(!normal){readMic();return;}
         HfpGainService.sync(this);
         if(hfp==null)hfp=new HfpMic(this,state->{
             putText(gainNote,HfpGainService.label(this));
@@ -742,20 +893,27 @@ public final class PlaySettings extends PhoneWindowActivity {
             putText(hfpTitle,state);
         });
     }
-    private void showMicPanel(boolean normal) {
-        leaveMic();
-        bluetoothPanel=normal;
-        btPanel.setVisibility(normal?View.VISIBLE:View.GONE);
-        mixerPanel.setVisibility(normal?View.GONE:View.VISIBLE);
-        enterMic();
+    private void checkMic(){
+        if(page==MIC)leaveMic();
+        micOrigin=page;
+        page=MIC;
+        render();
+        pages[MIC].scroll.scrollTo(0,0);
     }
+
+    private void closeMicCheck(){
+        leaveMic();
+        page=micOrigin;
+        micOrigin=-1;
+        render();
+    }
+
     private void microphone() {
         LinearLayout outer=list;
         btPanel=box(true);
         mixerPanel=box(true);
         add(outer,btPanel,-1,0);
         add(outer,mixerPanel,-1,0);
-        mixerPanel.setVisibility(View.GONE);
         list=btPanel;
         toggle("Усиление микрофона",HfpGainService.KEY,true);
         gainNote=note(HfpGainService.label(this));
@@ -767,8 +925,9 @@ public final class PlaySettings extends PhoneWindowActivity {
         });
         dspNote=note(HfpDsp.label());
         hfpTitle=note("Проверяем Bluetooth…");
+        row("Проверить микрофон","Открыть  ›",this::checkMic);
         list=mixerPanel;
-        row("Диагностика микрофона","Закрыть",()->showMicPanel(true));
+        row("Диагностика микрофона","Закрыть",this::closeMicCheck);
         mixerControls();
         list=outer;
         enterMic();
@@ -788,9 +947,9 @@ public final class PlaySettings extends PhoneWindowActivity {
         });
         add(list,mcuSlider,84,8);
         LinearLayout actions=new LinearLayout(this);
-        mcuOff=screen.button("Не менять",false,()->chooseMicDsp(MicGain.NONE));
-        mcuRestore=screen.button("Вернуть",false,()->chooseMicDsp(MicGainMemory.initial(this)));
-        mcuSave=screen.button("Сохранить",true,()->chooseMicDsp(mcuChoice));
+        mcuOff=Glass.button(screen,"Не менять",false,()->chooseMicDsp(MicGain.NONE));
+        mcuRestore=Glass.button(screen,"Вернуть",false,()->chooseMicDsp(MicGainMemory.initial(this)));
+        mcuSave=Glass.button(screen,"Сохранить",true,()->chooseMicDsp(mcuChoice));
         for(TextView action:new TextView[]{mcuOff,mcuRestore,mcuSave}){
             action.setPadding(px(4),0,px(4),0);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
@@ -827,9 +986,9 @@ public final class PlaySettings extends PhoneWindowActivity {
         micLevel=row("Уровень на ГУ","Нет замера",this::toggleMeter);
         micBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         micBar.setMax(72);
-        micBar.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));
+        micBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Glass.ACCENT));
         add(list,micBar,18,4);
-        micStart=screen.button("Измерить  ·  15 с",false,this::toggleMeter);
+        micStart=Glass.button(screen,"Измерить  ·  15 с",false,this::toggleMeter);
         add(list,micStart,68,6);
         slider(MicControls.LABELS,micChannel,i->{micChannel=i;showMic();});
         micTitle=note("");
@@ -837,8 +996,8 @@ public final class PlaySettings extends PhoneWindowActivity {
         add(list,micValues,-1,0);
         micState=note("Читаем параметры ГУ…");
         LinearLayout actions=box(false);
-        micUndo=screen.button("Вернуть",false,()->changeMic(originalMic[micChannel]));
-        micApply=screen.button("Обновить",true,()->{
+        micUndo=Glass.button(screen,"Вернуть",false,()->changeMic(originalMic[micChannel]));
+        micApply=Glass.button(screen,"Обновить",true,()->{
             if(currentMic==null || currentMic[micChannel]==micChoice) readMic();
             else changeMic(micChoice);
         });
@@ -949,9 +1108,13 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants) {
         super.onRequestPermissionsResult(code,names,grants);
+        if(code==SpectrumPanel.PERMISSION){
+            if(spectrum!=null)spectrum.permissionResult();
+            return;
+        }
         if(code!=MIC_PERMISSION || page!=MIC)return;
         if(grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)
-            screen.post(()->{if(settingsActive && page==MIC && !bluetoothPanel && meter==null)toggleMeter();});
+            screen.post(()->{if(settingsActive && page==MIC && micOrigin>=0 && meter==null)toggleMeter();});
         else micLevel.setText("Нет доступа к микрофону");
     }
 
@@ -963,7 +1126,7 @@ public final class PlaySettings extends PhoneWindowActivity {
                 i->{fps=i==0?30:60;displayStatus();});
         note("30 кадров снижают нагрузку на ГУ. В режиме 60 кадров прокрутка плавнее.");
         displayHint=note("");
-        displaySave=screen.button("",true,()->{
+        displaySave=Glass.button(screen,"",true,()->{
             prefs.edit().putInt("dock",dock).putInt("fps",fps).apply();
             displayStatus();
         });
@@ -980,8 +1143,10 @@ public final class PlaySettings extends PhoneWindowActivity {
                 dock==0 || fps==0?"Без выбора сохраняется прежнее значение.":"Настройки передаются при открытии CarPlay.");
     }
 
+    private int diagnosticsScroll;
     private void resetDiagnostics() {
         if(pages[3]!=null) {
+            diagnosticsScroll=pages[3].scroll.getScrollY();
             content.removeView(pages[3]);
             pages[3]=null;
         }
@@ -989,7 +1154,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private void raceMusic(){
-        section("Музыка в Super Race");
+        section("Профиль музыки в Super Race");
         ProEq.Profile[] presets=ProEq.Profile.values();
         String[] names=new String[presets.length+2],keys=new String[names.length];
         names[0]="Без смены";
@@ -1009,7 +1174,15 @@ public final class PlaySettings extends PhoneWindowActivity {
         },false);
         for(int i=0;i<names.length;i++)
             ((TextView)track.getChildAt(i)).setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px(20));
-        note("Для 10 полос Purragan по Bluetooth. «Свой» использует сохранённую ручную настройку. При выходе вернётся основной профиль.");
+        ((LinearLayout.LayoutParams)track.getChildAt(1).getLayoutParams()).weight=1.8f;
+        ((LinearLayout.LayoutParams)track.getChildAt(0).getLayoutParams()).weight=1.3f;
+        raceCustom=track.getChildAt(custom);
+        allowRaceCustom(BluetoothEqService.custom(this)!=null);
+        note("Для 10 полос по Bluetooth. После Super Race вернётся основной профиль. Ручной режим Sony сохранится.");
+    }
+
+    void allowRaceCustom(boolean available){
+        if(raceCustom!=null)EqPage.enable(raceCustom,available);
     }
 
     private void audioCheck(){
@@ -1018,11 +1191,7 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     private void diagnostics() {
         audioCheck();
-        row("Микрофон","Проверить  ›",()->{
-            page=MIC;
-            render();
-            showMicPanel(false);
-        });
+        row("Микрофон","Проверить  ›",this::checkMic);
         wifiStatus=note("При запуске ГУ · "+LocalWifiService.bootStatus(this));
         autoplayStatus=note(SuperRaceService.musicLabel());
         row("Проверить сеть","Обновить  ›",()->{
@@ -1106,10 +1275,12 @@ public final class PlaySettings extends PhoneWindowActivity {
                 putText(autoplayStatus,SuperRaceService.musicLabel());
             }
             if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
-            if(page==MIC && bluetoothPanel)refreshMicDsp();
+            if(page==MIC && micOrigin<0)refreshMicDsp();
             if(page==1){
                 if(proChoice)bluetoothEq.refresh();
                 else stockEq.refreshDsp();
+                spectrum.refresh(proChoice && hasWindowFocus());
+                refreshSony();
             }
             if(page==INTERNET)refreshInternet();
             if(page!=0) {
@@ -1134,8 +1305,10 @@ public final class PlaySettings extends PhoneWindowActivity {
     };
 
     @Override protected void onDestroy() {
+        if(spectrum!=null)spectrum.refresh(false);
         if(releases!=null)releases.close();
         if(stockEq!=null)stockEq.destroy();
+        if(cabin!=null)cabin.destroy();
         worker.quitSafely();
         super.onDestroy();
     }
@@ -1173,7 +1346,9 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     @Override protected void onPause() {
         settingsActive=false;
+        if(spectrum!=null)spectrum.refresh(false);
         if(stockEq!=null)stockEq.pause();
+        if(cabin!=null)cabin.pause();
         if(page==MIC)leaveMic();
         generation++;
         displayed=null;
@@ -1269,6 +1444,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     @Override public void onBackPressed() {
+        if(page==MIC && micOrigin>=0){closeMicCheck();return;}
         if(saving){backAfterSave=true;return;}
         if(InternetSession.active(this)){finish();return;}
         Intent source=getIntent();

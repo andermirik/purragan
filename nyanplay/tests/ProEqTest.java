@@ -13,11 +13,12 @@ public final class ProEqTest {
     private static class Fake implements ProBinding.Engine,ProBinding.Host,ProEq.Writer {
         final List<String> operations=new ArrayList<>();
         int creates,reads,closed,checks;
-        boolean active,failed;
+        boolean active,failed,legacy;
+        public boolean protectedBands(){return !legacy;}
         BtSession before=session(TRACK),after=session(TRACK+" E:49:1");
         public BtSession read(){return reads++==0?before:after;}
-        public ProBinding.Engine create(int id,ProEq eq){
-            assert id==49;creates++;return this;
+        public ProBinding.Engine create(int id,int rate,ProEq eq){
+            assert id==49 && rate==44100;creates++;return this;
         }
         public void enable(){active=true;}
         public boolean controlled(){return active;}
@@ -27,7 +28,7 @@ public final class ProEqTest {
             if(failed)throw new IllegalStateException();
             operations.add("b"+band+"="+value);
         }
-        public void update(ProEq previous,ProEq current){current.update(previous,this);}
+        public void update(ProEq previous,ProEq current){current.update(previous,this,!legacy);}
         public void close(){closed++;active=false;}
     }
 
@@ -42,7 +43,7 @@ public final class ProEqTest {
             assert ProEq.restore(custom.key(),custom.encode()).sameChoice(custom);
             assert ProEq.restore(null,custom.encode()).mode==null;
             assert ProEq.restore("damaged",custom.encode())==null;
-            for(int i=0;i<ProEq.COUNT;i++)assert preset.eq.gain(i)+preset.eq.input()<=-1;
+            for(int i=0;i<ProEq.COUNT;i++)assert preset.eq.gain(i)+preset.eq.input(false)<=(preset==ProEq.Profile.FLAT?0:-1);
         }
         for(int sr:new int[]{44100,48000}){
             int block=1,last=-1;
@@ -53,8 +54,38 @@ public final class ProEqTest {
             }
             assert last==block/2;
         }
-        assert p.input()==-3.5f && flat.input()==-1;
-        assert p.encode().equals("0,5,2,-3,-1,0,2,1,1,1");
+        assert p.input(false)==-2 && flat.input(false)==0;
+        assert p.input(true)==-2.25f && flat.input(true)==p.input(true);
+        assert ProEq.edge(0,22050)==354 && ProEq.edge(1,22050)==2828;
+        assert ProEq.edge(2,22050)==22050 && ProEq.edge(2,24000)==24000;
+        for(int v=-1;v<=21;v++){
+            assert ProEq.Profile.FLAT.eq.compensation(v)==0;
+            int lift=p.compensation(v);
+            assert lift==(v<1 || v>=14?0:v<=6?8:14-v);
+            ProEq q=p.compensated(lift);
+            assert q.input(true)==p.input(true) && q.gain(5)==p.gain(5);
+            assert q.gain(1)==p.gain(1)+lift*.5f;
+            assert q.gain(8)==p.gain(8)+Math.round(.5f*lift)*.5f;
+        }
+        assert p.compensated(8).encode().equals("4,10,5,-1,0,0,1,1,4,2");
+        assert p.compensated(4).encode().equals("2,6,3,-1,0,0,1,1,2,1");
+        assert ProEq.threshold(0)==-11.5f && ProEq.threshold(1)==-16 && ProEq.threshold(2)==-16;
+        for(int band=0;band<ProEq.COUNT;band++){
+            Fake writer=new Fake();
+            ProEq before=flat;
+            for(int gain=1;gain<=ProEq.LIMIT;gain++){
+                int[] steps=flat.steps();steps[band]=gain;
+                ProEq next=new ProEq(steps);
+                next.update(before,writer,true);
+                assert writer.operations.equals(Arrays.asList("b"+band+"="+next.gain(band)));
+                writer.operations.clear();
+                before=next;
+            }
+        }
+        assert new ProEq(24,24,24,0,0,0,0,0,24,24).compensated(8).gain(1)==12;
+        assert p.encode().equals("0,2,1,-1,0,0,1,1,0,0");
+        assert ProEq.restore("PURR","0,5,2,-3,-1,0,2,1,1,1")==p;
+        assert ProEq.restore("STEREO","0,5,2,-3,-1,0,2,1,1,1").input(false)==-3.5f;
         assert ProEq.Band.values().length==ProEq.COUNT;
         for(ProEq.Band band:ProEq.Band.values()){
             assert !band.name.isEmpty() && band.frequency.endsWith("Гц");
@@ -69,6 +100,11 @@ public final class ProEqTest {
         assert session(TRACK+" "+TRACK).status==Status.MULTIPLE;
         assert BtSession.parse("{\"bt\":\"13|H "+TRACK+" |14\"}").status==Status.UNKNOWN;
         assert BtSession.parse("ROOT_UNAVAILABLE").status==Status.UNAVAILABLE;
+        assert !Status.IDLE.restoreStock(false) && !Status.READY.restoreStock(false);
+        for(Status unavailable:new Status[]{Status.MULTIPLE,Status.UNAVAILABLE,Status.UNKNOWN}){
+            assert unavailable.uncertain() && !unavailable.restoreStock(true) && unavailable.restoreStock(false);
+        }
+        assert Status.FAST.restoreStock(false) && Status.CONFLICT.restoreStock(false);
         ProBinding b=new ProBinding();
         Fake f=new Fake();
         assert b.attach(f,flat,()->true)==Status.READY && f.reads==2 && f.active;
@@ -95,10 +131,18 @@ public final class ProEqTest {
         assert b.attach(f,flat,()->false)==Status.IDLE && f.active && f.reads==checkpoint+1;
         ProEq boost=new ProEq(0,0,0,0,0,0,0,0,0,5);
         assert b.attach(f,boost,()->true)==Status.READY;
+        assert f.operations.equals(Arrays.asList("b9=2.5")) : f.operations;
+        f.operations.clear();
+        assert b.attach(f,flat,()->true)==Status.READY;
+        assert f.operations.equals(Arrays.asList("b9=0.0"));
+        f.operations.clear();
+        f.legacy=true;
+        assert b.attach(f,boost,()->true)==Status.READY;
+        assert b.step(boost,8)==0;
         assert f.operations.equals(Arrays.asList("in-3.5","b9=2.5"));
         f.operations.clear();
         assert b.attach(f,flat,()->true)==Status.READY;
-        assert f.operations.equals(Arrays.asList("b9=0.0","in-1.0"));
+        assert f.operations.equals(Arrays.asList("b9=0.0","in0.0"));
         f.failed=true;
         try{b.attach(f,p,()->true);throw new AssertionError();}
         catch(IllegalStateException expected){assert !f.active && f.closed==1;}
@@ -106,6 +150,23 @@ public final class ProEqTest {
             Fake stale=new Fake();stale.after=session(row);
             assert b.attach(stale,p,()->true)!=Status.READY && stale.closed==1 && !stale.active;
         }
+        ProBinding live=new ProBinding();
+        Fake music=new Fake();
+        assert live.attach(music,p,()->true)==Status.READY;
+        int reads=music.reads;
+        for(int i=1;i<=8;i++)assert live.step(p,8)==i;
+        for(String event:music.operations)assert !event.startsWith("in") : event;
+        music.operations.clear();
+        for(int i=0;i<1000;i++)assert live.step(p,8)==8;
+        assert music.reads==reads && music.operations.isEmpty() && music.creates==1;
+        assert live.attach(music,p,()->true,true)==Status.READY && music.operations.isEmpty();
+        assert live.step(p,0)==7;
+        assert live.attach(music,ProEq.Profile.FLAT.eq,()->true)==Status.READY;
+        assert live.step(ProEq.Profile.FLAT.eq,0)==0;
+        music.failed=true;
+        try{live.step(p,8);throw new AssertionError();}
+        catch(IllegalStateException expected){assert !music.active && music.closed==1;}
+        assert live.step(p,8)==0;
         Fake conflict=new Fake();
         conflict.before=session(TRACK+" E:49:1");
         assert b.attach(conflict,p,()->true)==Status.CONFLICT && conflict.creates==0;

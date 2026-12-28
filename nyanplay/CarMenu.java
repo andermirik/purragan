@@ -3,10 +3,7 @@ package dev.univ.nyanplay;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
-import android.content.res.ColorStateList;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -23,7 +20,6 @@ public class CarMenu extends PhoneWindowActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         screen=new NyanHome(this,true);
-        backdrop(screen);
         fullscreen=getWindow().getDecorView().getSystemUiVisibility();
         LinearLayout root=column();
         root.setPadding(px(56),px(28),px(56),px(24));
@@ -42,11 +38,6 @@ public class CarMenu extends PhoneWindowActivity {
         setContentView(screen);
     }
 
-    static void backdrop(NyanHome screen) {
-        screen.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff122535,0xff0a131e,0xff090f19}));
-    }
-
     static TextView heading(NyanHome screen,String title) {
         TextView view=screen.label(title,38,WHITE);
         view.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));
@@ -55,7 +46,7 @@ public class CarMenu extends PhoneWindowActivity {
     }
 
     static TextView backButton(NyanHome screen,Runnable back) {
-        TextView button=screen.button("Назад",false,back);
+        TextView button=Glass.button(screen,"Назад",false,back);
         android.graphics.drawable.Drawable arrow=screen.getContext().getDrawable(
                 screen.getResources().getIdentifier("nav_back","drawable",screen.getContext().getPackageName())).mutate();
         arrow.setTint(WHITE);
@@ -64,13 +55,6 @@ public class CarMenu extends PhoneWindowActivity {
         button.setCompoundDrawablePadding(screen.px(10));
         button.setPadding(screen.px(18),0,screen.px(20),0);
         return button;
-    }
-
-    static RippleDrawable panel(NyanHome screen,int start,int end,int border,int radius) {
-        GradientDrawable surface=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{start,end});
-        surface.setCornerRadius(screen.px(radius));
-        surface.setStroke(Math.max(1,screen.px(1)),border);
-        return new RippleDrawable(ColorStateList.valueOf(0x4669efd5),surface,null);
     }
 
     protected String title() { return "Purragan"; }
@@ -82,11 +66,7 @@ public class CarMenu extends PhoneWindowActivity {
     }
     protected TextView label(String name,int size,int color) { return screen.label(name,size,color); }
     protected void surface(View view) {
-        GradientDrawable tile=new GradientDrawable();
-        tile.setColor(0xe6162534);
-        tile.setCornerRadius(px(28));
-        tile.setStroke(px(1),0x30acbed0);
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3069efd5),tile,null));
+        view.setBackground(new Glass(screen,Glass.Style.PANEL));
     }
 
     static Intent pageIntent(Activity host,Intent source,Class<?> page) {
@@ -126,15 +106,15 @@ public class CarMenu extends PhoneWindowActivity {
         if(side<=0)return;
         LinearLayout tiles=new LinearLayout(this);
         tiles.setGravity(Gravity.CENTER);
-        tile(tiles,"Настройки","purr_settings",side,0xff22525c,0xff142c3c,()->openPage(PlaySettings.class));
-        tile(tiles,"Super Purr","purr_race",side,0xff643831,0xff291e2a,()->openPage(SuperPurr.class));
+        tile(tiles,"Настройки","purr_settings",side,Glass.Style.MENU,()->openPage(PlaySettings.class));
+        tile(tiles,"Super Purr","purr_race",side,Glass.Style.RACE,()->openPage(SuperPurr.class));
         body.addView(tiles,new LinearLayout.LayoutParams(-2,side));
     }
 
-    private void tile(LinearLayout parent,String name,String icon,int side,int top,int bottom,Runnable action) {
+    private void tile(LinearLayout parent,String name,String icon,int side,Glass.Style style,Runnable action) {
         LinearLayout tile=column();
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(panel(screen,top,bottom,0x33ffffff,40));
+        tile.setBackground(Glass.tap(screen,style));
         int edge=Math.round(side*.69f);
         tile.addView(screen.artwork(icon,edge,edge),new LinearLayout.LayoutParams(edge,edge));
         TextView caption=heading(screen,name);

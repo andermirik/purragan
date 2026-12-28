@@ -13,6 +13,7 @@ final class AudioCheck {
     private final Context app;
     private final NyanDialog progress;
     private final ProEq target;
+    private final int sony;
     private final int revision=ProfileDsp.finished();
     private CarServiceAdapter car;
     private volatile boolean closed;
@@ -25,6 +26,7 @@ final class AudioCheck {
         this.host=host;
         app=host.getApplicationContext();
         target=BluetoothEqService.effective(app);
+        sony=ProfileDsp.manual(app);
         progress=new NyanDialog(host,"Диагностика звука","Читаем штатный DSP и текущий поток Bluetooth…");
     }
 
@@ -85,7 +87,7 @@ final class AudioCheck {
         ProEq now=BluetoothEqService.effective(app);
         String race=BluetoothEqService.override();
         String live=target==null?"Без профиля Purragan":race.isEmpty()?target.name():"Super Race · "+race;
-        if(revision!=ProfileDsp.finished() || (target==null?now!=null:!target.sameChoice(now)))
+        if(sony!=ProfileDsp.manual(app) || revision!=ProfileDsp.finished() || (target==null?now!=null:!target.sameChoice(now)))
             live="Настройки изменились во время проверки. Повторите замер.";
         else live+="\n"+dsp+"\n"+music;
         NyanDialog done=new NyanDialog(host,"Диагностика звука","Сейчас  ·  "+live+"\n\n"+AudioHistory.report(app));

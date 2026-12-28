@@ -32,6 +32,8 @@ public final class LocalWifiService extends Service {
                 awake=true;
                 if(PlaySettings.boot(LocalWifiService.this) || InternetSession.active(LocalWifiService.this))
                     new BootReceiver().onReceive(LocalWifiService.this,intent);
+                else if(ProfileDsp.manual(LocalWifiService.this)!=0)
+                    BluetoothEqService.sync(LocalWifiService.this,false,BluetoothEqService.WAKE);
             }
         }
     };
@@ -39,8 +41,11 @@ public final class LocalWifiService extends Service {
         if("boot".equals(key) && !PlaySettings.boot(this) && !isBusy())stopIdle(0);
     };
 
+    private static boolean needsWake(Context c){
+        return PlaySettings.boot(c) || InternetSession.active(c) || ProfileDsp.manual(c)!=0;
+    }
     static void watch(Context context) {
-        if((PlaySettings.boot(context)||InternetSession.active(context))==watching)return;
+        if(needsWake(context)==watching)return;
         try {context.startForegroundService(new Intent(context,LocalWifiService.class).putExtra("watch",true));}
         catch(RuntimeException denied) {
             bootNote(context,"Android не запустил ожидание включения ГУ ("+denied.getClass().getSimpleName()+")");
@@ -59,11 +64,11 @@ public final class LocalWifiService extends Service {
     }
 
     private void stopIdle(int id) {
-        watching=PlaySettings.boot(this)||InternetSession.active(this);
+        watching=needsWake(this);
         if(watching) {
             startForeground(61,new Notification.Builder(this,"wifi_prepare")
                     .setSmallIcon(getApplicationInfo().icon).setContentTitle("Purragan")
-                    .setContentText(InternetSession.active(this)?"Интернет через iPhone · CarPlay приостановлен":"Автооткрытие CarPlay включено").build());
+                    .setContentText(InternetSession.active(this)?"Интернет через iPhone · CarPlay приостановлен":PlaySettings.boot(this)?"Автооткрытие CarPlay включено":"Восстановление звука Sony").build());
         } else {
             stopForeground(true);
             if(id==0)stopSelf();else stopSelf(id);
@@ -265,7 +270,7 @@ public final class LocalWifiService extends Service {
         startForeground(61,new Notification.Builder(this,"wifi_prepare")
                 .setSmallIcon(getApplicationInfo().icon).setContentTitle("Purragan")
                 .setContentText("Подготовка точки Wi-Fi").build());
-        watching=PlaySettings.boot(this)||InternetSession.active(this);
+        watching=needsWake(this);
         if(intent!=null && intent.hasExtra(dev.univ.nyanui.NyanHome.INTERNET_ACTION)) {
             internet(intent,id);
             return START_STICKY;

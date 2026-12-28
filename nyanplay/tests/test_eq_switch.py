@@ -5,7 +5,7 @@ from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
 src=(root/'PlaySettings.java').read_text()
-methods=src[src.index('    private boolean proChoice;'):src.index('    private void sound()')]
+methods=src[src.index('    private boolean proChoice;'):src.index('    private LinearLayout panel(')]
 sound=src[src.index('    private void sound()'):src.index('    private void vehicle()')]
 assert 'add(list,stockEq.body' in sound and 'add(list,bluetoothEq.body' in sound
 assert 'Activity.class' not in sound
@@ -18,9 +18,12 @@ public class View {
  public static final int VISIBLE=0,GONE=8;
  public boolean enabled=true;
  public int visibility;
+ public float alpha=1;
+ public void setAlpha(float v){alpha=v;}
  public void setVisibility(int n){visibility=n;}
  public void setEnabled(boolean v){enabled=v;}
- public void postDelayed(Runnable job,int ms){}
+ public Runnable timeout;
+ public void postDelayed(Runnable job,int ms){timeout=job;}
 }''',
 'android/provider/Settings.java':'''package android.provider;
 public class Settings {public static class Global {
@@ -45,38 +48,43 @@ class LinearLayout extends View {
  TextView getChildAt(int i){return first;}
 }
 class Curve {
+ Runnable onCompare;
+ boolean comparing(){return false;}
+ void context(boolean delayed,boolean replacing,boolean boosted){}
+ boolean hasSpectrum(){return false;}
  interface Change {void step(int i,int n);}
  int[] levels;
  void levels(int[] a,boolean ready){levels=a==null?null:a.clone();}
 }
+class CabinPanel {void allow(boolean enabled){} void resume(){}}
 class ProfileDsp {
- static int revision;
- static boolean backup;
- static boolean hasBackup(PlaySettings host){return backup;}
+ static int revision,edits;
+ static void stockEdited(PlaySettings host){edits++;}
+ static boolean busy;
+ static boolean busy(){return busy;}
  static int finished(){return revision;}
- static void cancel(){}
  static String label(){return "DSP подтверждён";}
- static boolean confirmed(){return true;}
 }
 class EqPage {
  final PlaySettings host;
- TextView apply=new TextView(),undo=new TextView(),reload=new TextView(),status=new TextView(),active=new TextView();
+ TextView undo=new TextView(),reload=new TextView(),status=new TextView(),active=new TextView();
  LinearLayout body=new LinearLayout();
  Curve curve=new Curve();
  java.util.function.IntConsumer preset;
  Curve.Change change;
- java.util.function.Consumer<ProEq.Mode> choose;
- ProEq.Mode selected;
- void modeSelector(java.util.function.Consumer<ProEq.Mode> action){choose=action;}
- void selectMode(ProEq.Mode mode){selected=mode;}
+ java.util.function.IntConsumer factory;
+ void factoryPresets(java.util.function.IntConsumer pick){factory=pick;}
+ void selectFactory(int index,boolean ready){}
+ void legend(boolean visible,boolean compare,boolean showProfile){}
  EqPage(PlaySettings host,NyanHome screen){this.host=host;}
- void editor(boolean pro,String[] names,java.util.function.IntConsumer pick,Curve.Change edit,Runnable save,Runnable back,Runnable reset){
-  preset=pick;change=edit;apply.action=save;undo.action=back;reload.action=reset;
+ void editor(boolean pro,String[] names,java.util.function.IntConsumer pick,Curve.Change edit,Runnable back,Runnable reset){
+  preset=pick;change=edit;undo.action=back;reload.action=reset;
  }
  void select(int i,boolean selected,boolean ready){}
  void enable(View v,boolean b){v.setEnabled(b);}
 }
 class BluetoothEqService {
+ static boolean delayedByRace(){return false;}
  static String override(){return "";}
  static boolean on,bt=true;
  static ProEq profile,manual;
@@ -87,8 +95,9 @@ class BluetoothEqService {
  static String label(PlaySettings c){return !on?"Обработка выключена":bt?"Ищем музыку Bluetooth…":"Ожидаем звук по Bluetooth";}
  static ProEq saved(PlaySettings c){return profile;}
  static ProEq custom(PlaySettings c){return manual;}
+ static void apply(PlaySettings c,ProEq eq,ProEq custom){if(custom!=null)manual=custom;apply(c,eq);}
  static void apply(PlaySettings c,ProEq eq){writes++;profile=eq;on=true;if(eq.preset()==null)manual=eq;}
- static void disable(PlaySettings c,boolean keepStock){assert keepStock;ProfileDsp.backup=false;disable(c);}
+ static void sync(PlaySettings c,boolean refresh,String label){}
  static void disable(PlaySettings c){writes++;on=false;}
 }
 class CarServiceAdapter {
@@ -111,7 +120,7 @@ class CarServiceAdapter {
    public int getEqMode(){return mode;}
    public void setEqMode(int n){if(failWrite)throw new IllegalStateException();mode=n;writes++;}
    public float getEqBandFreq(int band){return raw[5-band];}
-   public void setEqBandFreq(int band,float n){raw[5-band]=(int)n;writes++;}
+   public void setEqBandFreq(int band,float n){if(failWrite)throw new IllegalStateException();raw[5-band]=(int)n;writes++;}
   };
  }
 }
@@ -122,76 +131,68 @@ class PlaySettings {
  Object getContentResolver(){return this;}
  void setControlsEnabled(View v,boolean b){v.setEnabled(b);}
  boolean settingsActive=true;
+ void refreshSony(){}
+ void eqVisibilityAfterLayout(){}
+ void allowRaceCustom(boolean enabled){}
 '''+methods+'''
  void test()throws Exception{
-  eqTrack=new LinearLayout();speakers=new TextView();
-  eqTrack.first.action=()->{proChoice=false;showEq();};
+  eqTrack=new LinearLayout();
   stockEq=new StockEqEditor(this,new NyanHome());
-  BluetoothEqService.profile=ProEq.decode("0,4,2,-2,-1,0,1,1,2,0");
+  BluetoothEqService.profile=ProEq.Profile.PURR.eq;
+  BluetoothEqService.on=true;
   bluetoothEq=new BluetoothEqEditor(this,new NyanHome());
-  assert java.util.Arrays.equals(bluetoothEq.curve.levels,BluetoothEqService.profile.steps());
-  bluetoothEq.preset.accept(0);
-  assert bluetoothEq.curve.levels[1]==5 && BluetoothEqService.profile.steps()[1]==4;
-  bluetoothEq.reload.performClick();
-  assert bluetoothEq.curve.levels[1]==4 && BluetoothEqService.writes==0;
-  BluetoothEqService.profile=null;
-  bluetoothEq=new BluetoothEqEditor(this,new NyanHome());
-  assert java.util.Arrays.equals(bluetoothEq.curve.levels,ProEq.Profile.PURR.eq.steps());
   proChoice=true;
-  for(int n=0;n<1000;n++)showEq();
+  for(int n=0;n<1000;n++){showEq();chooseEq(1);bluetoothEq.preset.accept(0);}
   assert CarServiceAdapter.opens==0 && BluetoothEqService.writes==0;
-  BluetoothEqService.bt=false;bluetoothEq.refresh();assert bluetoothEq.apply.text.equals("Сохранить");
-  showStockEq();drain();drain();BluetoothEqService.bt=true;
-  proChoice=true;showEq();assert bluetoothEq.apply.text.equals("Включить");
-  bluetoothEq.preset.accept(1);assert bluetoothEq.selected==ProEq.Mode.SURGE;
-  bluetoothEq.preset.accept(2);assert bluetoothEq.selected==ProEq.Mode.SURROUND;
-  bluetoothEq.preset.accept(3);assert bluetoothEq.selected==ProEq.Mode.STEREO;
-  assert bluetoothEq.curve.levels[1]==3;
-  bluetoothEq.apply.performClick();
-  assert BluetoothEqService.on && BluetoothEqService.profile==ProEq.Profile.EVENING.eq;
+  bluetoothEq.preset.accept(2);
+  assert BluetoothEqService.profile==ProEq.Profile.CONCERT.eq && BluetoothEqService.writes==1;
   bluetoothEq.change.step(1,8);
-  bluetoothEq.choose.accept(ProEq.Mode.SURROUND);
-  bluetoothEq.preset.accept(0);
-  bluetoothEq.preset.accept(4);assert bluetoothEq.selected==ProEq.Mode.SURROUND;
-  assert BluetoothEqService.writes==1 && bluetoothEq.curve.levels[1]==8;
-  showStockEq();drain();drain();
-  assert BluetoothEqService.on && CarServiceAdapter.writes==0;
+  assert BluetoothEqService.profile.steps()[1]==8 && BluetoothEqService.writes==2;
+  bluetoothEq.undo.performClick();
+  assert BluetoothEqService.profile==ProEq.Profile.CONCERT.eq;
+  bluetoothEq.preset.accept(5);
+  assert BluetoothEqService.profile.steps()[1]==8;
+  ProfileDsp.busy=true;
+  chooseEq(0);
+  assert !BluetoothEqService.on && CarServiceAdapter.opens==0 && !stockEq.undo.enabled;
+  ProfileDsp.busy=false;ProfileDsp.revision++;stockEq.refreshDsp();drain();drain();
   assert stockEq.body.visibility==0 && bluetoothEq.body.visibility==8;
-  stockEq.apply.performClick();
-  assert !BluetoothEqService.on && CarServiceAdapter.writes==0;
-  ProfileDsp.revision++;stockEq.refreshDsp();drain();
-  stockEq.refreshDsp();assert main.isEmpty();
-  stockEq.preset.accept(1);assert stockEq.apply.enabled;
-  stockEq.change.step(0,2);
-  proChoice=true;showEq();
-  assert bluetoothEq.curve.levels[1]==8;
-  bluetoothEq.reload.performClick();assert bluetoothEq.curve.levels[1]==3;
-  bluetoothEq.apply.performClick();
-  showStockEq();drain();drain();assert stockEq.curve.levels[0]==2;
-  stockEq.apply.performClick();assert !eqTrack.enabled && BluetoothEqService.on;
-  drain();assert !BluetoothEqService.on && eqTrack.enabled;
-  assert CarServiceAdapter.raw[0]==9 && CarServiceAdapter.mode==7;
-  ProfileDsp.backup=true;
-  stockEq.undo.performClick();drain();assert CarServiceAdapter.mode==1 && !ProfileDsp.backup;
-  proChoice=true;showEq();bluetoothEq.apply.performClick();
-  showStockEq();drain();drain();stockEq.preset.accept(2);
-  stockEq.apply.performClick();
+  assert CarServiceAdapter.writes==0 && ProfileDsp.edits==0;
+  for(int n=0;n<1000;n++){showEq();stockEq.refreshDsp();}
+  assert main.isEmpty() && CarServiceAdapter.opens==1;
+  stockEq.preset.accept(2);
+  assert !eqTrack.enabled && eqTrack.alpha<1;
+  drain();stockEq.body.timeout.run();assert stockEq.undo.enabled;assert eqTrack.enabled && eqTrack.alpha==1 && CarServiceAdapter.mode==7 && CarServiceAdapter.raw[0]==10;
+  assert stockEq.active.text.endsWith("Бас");
+  int written=CarServiceAdapter.writes;
+  stockEq.preset.accept(2);
+  assert main.isEmpty() && CarServiceAdapter.writes==written && ProfileDsp.edits==1;
+  stockEq.change.step(1,1);drain();
+  assert stockEq.active.text.endsWith("Вручную");
+  assert CarServiceAdapter.writes==written+1 && CarServiceAdapter.raw[1]==8;
+  stockEq.undo.performClick();drain();assert CarServiceAdapter.raw[1]==7;
+  stockEq.factory.accept(2);drain();assert CarServiceAdapter.mode==2;
+  assert stockEq.active.text.contains("Заводской") && stockEq.active.text.endsWith("Рок");
+  chooseEq(1);assert BluetoothEqService.on && BluetoothEqService.profile.steps()[1]==8;
+  chooseEq(0);drain();drain();
+  assert !stockEq.undo.enabled;
+  stockEq.preset.accept(0);
   Runnable stale=main.poll(3,TimeUnit.SECONDS);assert stale!=null;
-  stockEq.pause();stale.run();assert BluetoothEqService.on;
-  showStockEq();drain();drain();
+  stockEq.body.timeout.run();
+  assert eqTrack.enabled && stockEq.active.text.contains("не подтвердило");
+  stale.run();assert !stockEq.undo.enabled;
+  stockEq.pause();assert !BluetoothEqService.on;
+  showEq();drain();drain();
   CarServiceAdapter.failWrite=true;
-  stockEq.undo.performClick();drain();
-  assert !stockEq.apply.enabled && BluetoothEqService.on;
-  stockEq.apply.action.run();assert BluetoothEqService.on;
+  stockEq.preset.accept(1);drain();
+  assert !stockEq.undo.enabled && stockEq.active.text.contains("не подтвердило");
   CarServiceAdapter.failWrite=false;
-  stockEq.reload.performClick();drain();assert stockEq.apply.enabled;
-  stockEq.pause();CarServiceAdapter.denied=true;showStockEq();drain();
-  assert stockEq.apply.enabled;stockEq.apply.performClick();assert !BluetoothEqService.on;
-  proChoice=true;showEq();BluetoothEqService.bt=false;bluetoothEq.refresh();
-  assert bluetoothEq.apply.text.equals("Сохранить");
-  bluetoothEq.apply.performClick();assert BluetoothEqService.on;
+  stockEq.reload.performClick();drain();
+  stockEq.pause();CarServiceAdapter.denied=true;showEq();drain();
+  assert !stockEq.undo.enabled && stockEq.active.text.contains("Нет данных");
+  BluetoothEqService.bt=false;chooseEq(1);
+  assert BluetoothEqService.on && bluetoothEq.active.text.contains("сохранены");
   BluetoothEqService.bt=true;bluetoothEq.refresh();assert bluetoothEq.active.text.startsWith("Ищем");
-  bluetoothEq.undo.performClick();assert !BluetoothEqService.on && !proChoice;
  }
  public static void main(String[] args)throws Exception{
   PlaySettings s=new PlaySettings();
@@ -208,4 +209,4 @@ with tempfile.TemporaryDirectory() as work:
     subprocess.run(['javac','-d',work,*files,root/'compile-only/car/CarAudioManager.java',
         *[root/name for name in ('StockEqEditor.java','BluetoothEqEditor.java','SoundEq.java','ProEq.java')]],cwd=work,check=True)
     subprocess.run(['java','-ea','-cp',work,'dev.univ.nyanplay.PlaySettings'],cwd=work,check=True)
-print('OK inline EQ: 1000 renders, no hidden reads or writes, two drafts, apply/restore, delayed callback, denial, BT/Wi-Fi/BT')
+print('OK inline EQ: 1000 renders, no hidden writes, tap to switch, one edit, factory preset, undo, delayed callback, denial, BT/Wi-Fi/BT')

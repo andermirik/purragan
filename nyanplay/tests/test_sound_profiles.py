@@ -10,6 +10,7 @@ assert 'BluetoothEqService.sync(app,' in Path('BootReceiver.java').read_text()
 test="""
 package dev.univ.nyanplay;
 import java.util.*;
+import dev.univ.nyanplay.BtSession.Status;
 class SharedPreferences {
  Map<String,Object> map=new HashMap<>();
  int writes;
@@ -42,18 +43,27 @@ class AudioHistory {
    assert startup==("Загрузка ГУ".equals(reason)||"Пробуждение ГУ".equals(reason));
    return new AudioHistory();
  }
- static void skipped(Context c,String reason,boolean startup,String why){}
+ static AudioHistory stock(Context c,String r,boolean start,String n){return begin(c,r,start,n);}
+ boolean bound;
+ boolean needsCheck(){return !bound;}
+ void dsp(String result){}
 }
 class ProfileDsp {
- static void schedule(Context c,int mode,AudioHistory ignored){schedule(c,mode);}
- static final String KEEP_STOCK="stock";
- static int dsp;
+ static AudioHistory journal;
+ static void schedule(Context c,int mode,AudioHistory entry){journal=entry;schedule(c,mode);}
+ static boolean backup;
+ static int dsp,calls;
+ static boolean busy(){return false;}
+ static void follow(AudioHistory entry){}
+ static boolean confirmed(){return true;}
+ static boolean hasBackup(Context c){return backup;}
+ static int manual(Context c){return 0;}
  static void cancel(){dsp=-1;}
- static void schedule(Context c,int mode){dsp=mode;}
+ static void schedule(Context c,int mode){dsp=mode;calls++;}
 }
 class BluetoothEqService extends Context {
  Boolean supported; String track="no";
- int requests;
+ int requests,boundToken,generation;
  void request(int ms){requests++;}
 """+methods+boot+"""
  public static void main(String[] args){
@@ -61,41 +71,88 @@ class BluetoothEqService extends Context {
   assert enabled(c) && saved(c)==ProEq.Profile.PURR.eq;
   sync(c,true);assert c.starts==1;
   instance=c;c.restoreProfile(BOOT);
-  assert ProfileDsp.dsp==2 && c.requests==1;
+  assert ProfileDsp.calls==0 && c.requests==1;
+  AudioHistory boot=c.attempt;
+  c.coordinate(boot,true);
+  assert managesBands() && ProfileDsp.dsp==2 && ProfileDsp.journal==boot;
+  boot.bound=true;
+  c.coordinate(boot,false);
+  assert !managesBands() && ProfileDsp.dsp==0 && ProfileDsp.journal==null;
+  c.coordinate(boot,true);assert ProfileDsp.dsp==2 && ProfileDsp.journal==null;
   for(int i=0;i<1000;i++)sync(c,false);
   assert c.starts==1 && c.requests==1 && c.prefs.writes==0;
   ProEq own=new ProEq(ProEq.Mode.SURGE,0,1,2,3,4,5,6,7,8,9);
+  int[] events={0};
+  Runnable listener=()->events[0]++;
+  observe(listener,true);
   apply(c,own);assert c.prefs.writes==1 && saved(c).sameChoice(own);
-  c.restoreProfile(WAKE);assert ProfileDsp.dsp==4;
+  assert pending() && label(c).startsWith("Применяем") && events[0]==1;
+  publish("ok",Status.READY);
+  publish("ok",Status.READY);
+  assert confirmed(c) && events[0]==2;
+  observe(listener,false);
+  publish("idle",Status.IDLE);
+  assert idle() && !confirmed(c) && events[0]==2;
+  ProfileDsp.backup=true;
+  int beforeWake=ProfileDsp.calls;
+  c.restoreProfile(WAKE);assert ProfileDsp.calls==beforeWake;
+  c.coordinate(c.attempt,true);assert ProfileDsp.dsp==4 && ProfileDsp.calls==beforeWake+1;
+  c.restoreProfile(WAKE);c.coordinate(c.attempt,false);assert ProfileDsp.dsp==0;
+  ProfileDsp.backup=false;
   apply(c,ProEq.Profile.CONCERT.eq);
-  c.restoreProfile(WAKE);assert ProfileDsp.dsp==3 && custom(c).sameChoice(own);
+  c.restoreProfile(WAKE);c.coordinate(c.attempt,true);assert ProfileDsp.dsp==3 && custom(c).sameChoice(own);
   assert ProEq.Profile.GALLOP.label.equals("Драйв");
   c.modeRegistered=true;chooseRace(c,"GALLOP");
   int writes=c.prefs.writes,requests=c.requests;
   c.track="yes";c.raceChanged();
-  assert c.target==ProEq.Profile.GALLOP.eq && c.racing && ProfileDsp.dsp==4;
+  c.coordinate(boot,true);assert ProfileDsp.dsp==3;
+  c.coordinate(c.attempt,true);
+  assert c.target==ProEq.Profile.GALLOP.eq && c.racing && delayedByRace() && ProfileDsp.dsp==4;
   for(int i=0;i<1000;i++)c.raceChanged();
   assert c.requests==requests+1 && c.prefs.writes==writes;
   assert saved(c)==ProEq.Profile.CONCERT.eq && custom(c).sameChoice(own);
-  c.restoreProfile(WAKE);assert c.target==ProEq.Profile.GALLOP.eq;
-  chooseRace(c,"CUSTOM");assert c.target.sameChoice(own);
-  c.track="no";c.raceChanged();
+  c.restoreProfile(WAKE);c.coordinate(c.attempt,true);assert c.target==ProEq.Profile.GALLOP.eq;
+  publish("active",Status.READY);
+  int startsBefore=c.starts;
+  apply(c,ProEq.Profile.EVENING.eq);
+  apply(c,ProEq.Profile.CONCERT.eq);
+  assert c.starts==startsBefore && confirmed(c);
+  c.generation++;
+  apply(c,ProEq.Profile.CONCERT.eq);
+  assert c.starts==startsBefore+1;
+  c.boundToken=c.generation;
+  chooseRace(c,"CUSTOM");assert c.target.sameChoice(own) && !delayedByRace();
+  publish("active",Status.READY);
+  ProEq replacement=new ProEq(ProEq.Mode.STEREO,0,2,2,2,2,2,2,2,2,2);
+  apply(c,replacement);
+  assert pending() && c.starts==startsBefore+2;
+  c.restoreProfile(WAKE);
+  assert c.target.sameChoice(replacement);
+  publish("active",Status.READY);
+  apply(c,ProEq.Profile.CONCERT.eq,own);
+  assert pending() && c.starts==startsBefore+3;
+  c.restoreProfile(WAKE);
+  assert c.target.sameChoice(own) && custom(c).sameChoice(own);
+  c.track="no";c.raceChanged();c.coordinate(c.attempt,true);
   assert !c.racing && c.target==ProEq.Profile.CONCERT.eq && ProfileDsp.dsp==3;
   c.track="yes";c.raceChanged();chooseRace(c,"");
   assert c.target==ProEq.Profile.CONCERT.eq && !c.racing;
   chooseRace(c,"unknown");assert !c.racing;
   c.wifi=true;sync(c,false);assert ProfileDsp.dsp==0;
-  c.restoreProfile(WAKE);assert ProfileDsp.dsp==0 && saved(c)==ProEq.Profile.CONCERT.eq;
-  c.wifi=false;assert instance==null;sync(c,false);instance=c;c.restoreProfile(WAKE);assert ProfileDsp.dsp==3;
-  disable(c,true);assert !enabled(c) && c.prefs.getBoolean(ProfileDsp.KEEP_STOCK,false);
+  c.restoreProfile(WAKE);c.coordinate(c.attempt,true);assert ProfileDsp.dsp==0 && saved(c)==ProEq.Profile.CONCERT.eq;
+  int dspCalls=ProfileDsp.calls;
+  apply(c,own);apply(c,ProEq.Profile.CONCERT.eq);
+  assert ProfileDsp.calls==dspCalls;
+  c.wifi=false;assert instance==null;sync(c,false);instance=c;c.restoreProfile(WAKE);c.coordinate(c.attempt,true);assert ProfileDsp.dsp==3;
+  disable(c);assert !enabled(c);
   int starts=c.starts;sync(c,true);c.restoreProfile(WAKE);
   assert c.starts==starts && ProfileDsp.dsp==0;
   instance=c;c.prefs.map.clear();c.prefs.edit().putBoolean(ENABLED,false).apply();
   assert !enabled(c) && saved(c)==null;
   c.prefs.edit().putBoolean(ENABLED,true).putString(CURVE,own.encode()).apply();
-  c.restoreProfile(WAKE);assert saved(c).mode==null && ProfileDsp.dsp==0;
-  chooseRace(c,"GALLOP");assert c.racing && ProfileDsp.dsp==4;
-  c.track="no";c.raceChanged();assert c.target.mode==null && ProfileDsp.dsp==0;
+  c.restoreProfile(WAKE);c.coordinate(c.attempt,true);assert saved(c).mode==null && ProfileDsp.dsp==0;
+  chooseRace(c,"GALLOP");c.coordinate(c.attempt,true);assert c.racing && ProfileDsp.dsp==4;
+  c.track="no";c.raceChanged();c.coordinate(c.attempt,true);assert c.target.mode==null && ProfileDsp.dsp==0;
   apply(c,ProEq.Profile.PURR.eq);assert custom(c).same(own);
   c.prefs.edit().putString(CURVE,"invalid").apply();
   starts=c.starts;sync(c,true);assert saved(c)==null && c.starts==starts;
@@ -106,5 +163,5 @@ class BluetoothEqService extends Context {
 with tempfile.TemporaryDirectory() as work:
     stub=Path(work,"BluetoothEqService.java")
     stub.write_text(test)
-    subprocess.run(["javac","-d",work,"ProEq.java",stub],check=True)
+    subprocess.run(["javac","-d",work,"ProEq.java","BtSession.java",stub],check=True)
     subprocess.run(["java","-ea","-cp",work,"dev.univ.nyanplay.BluetoothEqService"],check=True)

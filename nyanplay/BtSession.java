@@ -23,6 +23,8 @@ final class BtSession {
         CONFLICT("Эта сессия уже использует другой эффект");
         final String message;
         Status(String message){this.message=message;}
+        boolean uncertain(){return this==UNKNOWN || this==MULTIPLE || this==UNAVAILABLE;}
+        boolean restoreStock(boolean retrying){return !retrying && this!=IDLE && this!=READY;}
     }
     final Status status;
     final int pid,id,rate,effects;

@@ -2,10 +2,8 @@ package dev.univ.nyanui;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import dev.univ.nyanplay.Glass;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -19,7 +17,8 @@ public final class NyanHome extends FrameLayout {
     private final TextView message;
     private final TextView action;
     private final Activity host;
-    public static final int MINT=0xff69efd5, WHITE=0xfff6f9ff, DIM=0xffacbed0;
+    public static final int AMBER=0xffffb078, WHITE=0xfffaf7f5, DIM=0xffc4bdba;
+    public static final int WIFI_SIGNAL=0xff59d982;
 
     // Only the stock hint overlay follows our foreground state. No microphone request.
     public static void foreground(Activity activity,boolean visible) {
@@ -54,13 +53,8 @@ public final class NyanHome extends FrameLayout {
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         setClickable(true);
-        GradientDrawable sky=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xff123e46,0xff0a1926,0xff050911});
-        sky.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        sky.setGradientCenter(menu?.22f:.5f,.32f);
-        sky.setGradientRadius(px(560));
         if (menu) {
-            setBackground(sky);
+            setBackgroundResource(getResources().getIdentifier("purr_glow","drawable",a.getPackageName()));
             message=null;
             action=null;
             return;
@@ -87,11 +81,7 @@ public final class NyanHome extends FrameLayout {
         gear.setContentDescription("Настройки");
         gear.setImageResource(getResources().getIdentifier("nyan_settings","drawable",a.getPackageName()));
         gear.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        GradientDrawable tile=new GradientDrawable();
-        tile.setColor(0x15ffffff);
-        tile.setStroke(px(1),0x38ffffff);
-        tile.setCornerRadius(px(21));
-        gear.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),tile,null));
+        gear.setBackground(Glass.buttonBackground(scale,false));
         int pad=px(19);
         gear.setPadding(pad,pad,pad,pad);
         gear.setOnClickListener(v->a.startActivity(settingsIntent().putExtra("from_home",true)));
@@ -121,7 +111,10 @@ public final class NyanHome extends FrameLayout {
         while(options.outWidth/(options.inSampleSize*2)>=width
                 && options.outHeight/(options.inSampleSize*2)>=height)options.inSampleSize*=2;
         options.inJustDecodeBounds=false;
-        image.setImageBitmap(android.graphics.BitmapFactory.decodeResource(getResources(),resource,options));
+        options.inMutable="purr_wifi".equals(name);
+        android.graphics.Bitmap artwork=android.graphics.BitmapFactory.decodeResource(getResources(),resource,options);
+        if(options.inMutable && artwork!=null)tintWifi(artwork);
+        image.setImageBitmap(artwork);
         if(image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
             android.graphics.drawable.BitmapDrawable bitmap=(android.graphics.drawable.BitmapDrawable)image.getDrawable();
             bitmap.setFilterBitmap(true);
@@ -132,13 +125,26 @@ public final class NyanHome extends FrameLayout {
         return image;
     }
 
+    // Theme the cyan signal in the shared phone illustration once at decode time.
+    // Preserve the original shading, edge coverage and the rest of the artwork.
+    private static void tintWifi(android.graphics.Bitmap bitmap){
+        int w=bitmap.getWidth(),h=bitmap.getHeight();
+        int[] pixels=new int[w*h];
+        bitmap.getPixels(pixels,0,w,0,0,w,h);
+        for(int i=0;i<pixels.length;i++){
+            int p=pixels[i],r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            int signal=Math.min(g,b)-r;
+            if(signal<=24)continue;
+            int green=r+signal*((AMBER>>8)&255)/255;
+            int blue=r+signal*(AMBER&255)/255;
+            pixels[i]=(p&0xff000000)|((r+signal)<<16)|(green<<8)|blue;
+        }
+        bitmap.setPixels(pixels,0,w,0,0,w,h);
+    }
+
     public TextView button(String name,boolean primary,Runnable task) {
-        TextView v=label(name,24,primary?0xff042628:WHITE);
-        GradientDrawable bg=new GradientDrawable();
-        bg.setColor(primary?MINT:0x15ffffff);
-        bg.setCornerRadius(px(36));
-        bg.setStroke(px(1),0x38ffffff);
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),bg,null));
+        TextView v=label(name,24,primary?AMBER:WHITE);
+        v.setBackground(Glass.buttonBackground(scale,primary));
         v.setPadding(px(32),0,px(32),0);
         v.setOnClickListener(t->task.run());
         v.setFocusable(true);

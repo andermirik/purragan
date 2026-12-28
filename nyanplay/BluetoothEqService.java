@@ -59,37 +59,67 @@ public final class BluetoothEqService extends Service {
         if(!bluetooth(c))return "Ожидаем звук по Bluetooth";
         return status;
     }
-    private static volatile boolean active;
-    static boolean confirmed(Context c){return active && enabled(c) && bluetooth(c);}
-    private static void publish(String message,boolean ready){active=ready;status=message;}
-    static void apply(Context c,ProEq target){
+    // null means work is in progress. IDLE is settled and can be rechecked manually.
+    private static volatile Status connection=Status.IDLE;
+    private static final String PROFILE="Выбор профиля";
+    private static volatile Runnable observer;
+    static void observe(Runnable listener,boolean showing){
+        if(showing)observer=listener;
+        else if(observer==listener)observer=null;
+    }
+    static boolean pending(){return connection==null;}
+    static boolean idle(){return connection==Status.IDLE;}
+    static boolean confirmed(Context c){return connection==Status.READY && enabled(c) && bluetooth(c);}
+    static boolean delayedByRace(){
+        BluetoothEqService s=instance;
+        return s!=null && s.racing && s.target!=null && s.target.preset()!=null;
+    }
+    private static void publish(String message,Status result){
+        boolean changed=connection!=result || !message.equals(status);
+        status=message;
+        connection=result;
+        Runnable listener=observer;
+        if(changed && listener!=null)listener.run();
+    }
+    private static void starting(String reason){
+        publish(PROFILE.equals(reason)?"Применяем профиль…":"Ищем музыку Bluetooth…",null);
+    }
+    static void apply(Context c,ProEq target){apply(c,target,null);}
+    static void apply(Context c,ProEq target,ProEq restoreCustom){
         SharedPreferences.Editor edit=prefs(c).edit().putString(CURVE,target.encode()).putBoolean(ENABLED,true);
         if(target.mode!=null){
             edit.putString(CHOICE,target.key());
-            ProEq manual=target.preset()==null?target:saved(c);
+            ProEq manual=target.preset()==null?target:restoreCustom!=null?restoreCustom:saved(c);
             if(manual!=null && manual.preset()==null){
                 ProEq.Mode mode=manual.mode==null?ProEq.Mode.STEREO:manual.mode;
                 edit.putString(CUSTOM,mode.name()+":"+manual.encode());
             }
         }
         edit.apply();
-        sync(c,true,"Выбор профиля");
+        // Editing a future profile must not restart the currently playing one.
+        BluetoothEqService s=instance;
+        if(!bluetooth(c) && s==null)return;
+        if(s!=null && s.racing && confirmed(c) && s.boundToken==s.generation && s.inRace()){
+            ProEq temporary=ProEq.race(raceChoice(c),custom(c));
+            if(temporary!=null && temporary.sameChoice(s.target))return;
+        }
+        sync(c,true,PROFILE);
     }
-    static void disable(Context c){disable(c,false);}
-    static void disable(Context c,boolean keepStock){
-        SharedPreferences.Editor edit=prefs(c).edit().putBoolean(ENABLED,false);
-        if(keepStock)edit.putBoolean(ProfileDsp.KEEP_STOCK,true);
-        edit.apply();
+    static void disable(Context c){
+        prefs(c).edit().putBoolean(ENABLED,false).apply();
         sync(c,false,"Отключение профиля");
     }
     static void sync(Context c,boolean refresh){sync(c,refresh,"Открытие приложения");}
     static void sync(Context c,boolean refresh,String reason){
         Intent intent=new Intent(c,BluetoothEqService.class).setAction(reason);
         if(!enabled(c) || !bluetooth(c) || saved(c)==null){
-            AudioHistory.skipped(c,reason,isStartup(reason),!enabled(c)?"Обработка выключена":
-                    !bluetooth(c)?"Звук по Wi-Fi":"Нет сохранённого профиля");
-            ProfileDsp.schedule(c,0);
-            publish(enabled(c)?"Проверьте профиль и источник":OFF,false);
+            if(instance==null && "Открытие приложения".equals(reason)
+                    && (ProfileDsp.busy() || ProfileDsp.confirmed() ||
+                    (ProfileDsp.manual(c)==0 && !ProfileDsp.hasBackup(c))))return;
+            String name=!bluetooth(c)?"Звук по Wi-Fi":!enabled(c)?"Штатный эквалайзер":"Нет сохранённого профиля";
+            AudioHistory stock=AudioHistory.stock(c,reason,isStartup(reason),name);
+            ProfileDsp.schedule(c,0,stock);
+            publish(enabled(c)?"Проверьте профиль и источник":OFF,Status.IDLE);
             if(instance!=null){
                 instance=null;
                 c.stopService(intent);
@@ -97,12 +127,12 @@ public final class BluetoothEqService extends Service {
             return;
         }
         if(instance!=null && !refresh)return;
-        ProfileDsp.cancel();
-        publish("Ищем музыку Bluetooth…",false);
+        if(instance==null)ProfileDsp.cancel();
+        starting(reason);
         try{c.startForegroundService(intent);}
         catch(RuntimeException denied){
-            publish("ГУ не запустило эквалайзер",false);
-            AudioHistory.skipped(c,reason,isStartup(reason),status);
+            publish("ГУ не запустило эквалайзер",Status.UNAVAILABLE);
+            ProfileDsp.schedule(c,0,AudioHistory.stock(c,reason,isStartup(reason),status));
         }
     }
 
@@ -110,13 +140,153 @@ public final class BluetoothEqService extends Service {
     private static boolean isStartup(String reason){return BOOT.equals(reason) || WAKE.equals(reason);}
     private volatile ProEq target;
     private volatile AudioHistory attempt;
-    private boolean racing,modeRegistered;
+    private volatile boolean racing;
+    private boolean modeRegistered;
+    // Main-thread state. Pausing a track is not a request to change the car's tone controls.
+    private boolean coordinated;
+    private int appliedMode;
+    static void sonyChanged(Context c){
+        BluetoothEqService s=instance;
+        int mode=s!=null && s.coordinated?s.appliedMode:0;
+        ProfileDsp.schedule(c,mode);
+    }
+    static boolean managesBands(){
+        BluetoothEqService s=instance;
+        return s!=null && s.coordinated && s.appliedMode!=0;
+    }
     // The playback debouncer clears its own Handler queue. Do not lose mode notifications.
     private final android.database.ContentObserver raceObserver=new android.database.ContentObserver(
             new Handler(Looper.getMainLooper())){
         @Override public void onChange(boolean self){raceChanged();}
     };
+    static final String TONE="bt_eq_loudness";
+    // CarAudioManager.getVolumeSettingsKeyForGroup(1), media in C281 audio_config.xml.
+    private static final String MEDIA_VOLUME="android.car.VOLUME_GROUP/1";
+    private android.database.ContentObserver volumeObserver;
+    private static final String MOVING="Подстраиваем звук…";
+    private volatile String correction="";
+    private volatile int boundToken=-1;
+    private final Runnable readTone=this::refreshTone;
+    private final Runnable ramp=this::stepTone;
+    private int mediaLevel,goal;
+    private boolean automatic,legacyOnly,ramping;
+    private void stopTone(){
+        boundToken=-1;
+        worker.removeCallbacks(ramp);
+        ramping=false;
+        correction="";
+    }
+
+    static String toneStatus(Context c){
+        if(!enabled(c))return "Для 10 полос Purragan";
+        if(!bluetooth(c))return "Сохранится для музыки по Bluetooth";
+        BluetoothEqService s=instance;
+        if(s!=null && connection==Status.READY && !s.correction.isEmpty())return s.correction;
+        return prefs(c).getBoolean(TONE,true)?"На тихой музыке добавит бас и верх. С 14 без поправки.":"Без поправки по громкости";
+    }
+
+    static void toneChanged(){
+        BluetoothEqService s=instance;
+        if(s!=null && s.worker!=null)s.worker.post(s.readTone);
+    }
+
+    // Only the EQ worker touches the ramp. No metadata scans, service restarts or MCU writes.
+    private void refreshTone(){
+        if(!current(boundToken))return;
+        automatic=prefs(this).getBoolean(TONE,true);
+        mediaLevel=-1;
+        if(automatic && volumeObserver!=null){
+            try{mediaLevel=android.provider.Settings.Global.getInt(getContentResolver(),MEDIA_VOLUME,-1);}
+            catch(RuntimeException denied){mediaLevel=-1;}
+        }
+        goal=automatic && binding.protectedBands()?target.compensation(mediaLevel):0;
+        if(!ramping)stepTone();
+    }
+
+    private void stepTone(){
+        ramping=false;
+        int token=boundToken;
+        if(!current(token))return;
+        if(!binding.attached()){stopTone();return;}
+        ProEq base=target;
+        try{
+            int applied=binding.step(base,goal);
+            if(!current(token))return;
+            if(!binding.attached()){
+                stopTone();
+                report(token,attempt,"ГУ отозвало управление эффектом",Status.CONFLICT,false);
+                return;
+            }
+            if(applied!=goal){
+                correction=MOVING;
+                ramping=true;
+                worker.postDelayed(ramp,35);
+            }else if(!binding.protectedBands()){
+                correction="Базовая защита. Тонкомпенсация недоступна.";
+            }else if(!automatic){
+                correction="Без поправки по громкости";
+            }else if(base==ProEq.Profile.FLAT.eq){
+                correction="«Ровно» играет без тонкомпенсации";
+            }else if(mediaLevel<0 || mediaLevel>20){
+                correction="Нет данных о громкости ГУ. Звук без поправки.";
+            }else{
+                ProEq adjusted=base.compensated(applied);
+                correction="Громкость "+mediaLevel+" из 20  ·  "+(applied==0?"Без поправки":
+                        "Удар "+ProEq.db(adjusted.gain(1)-base.gain(1))+" дБ  ·  Звон "+
+                                ProEq.db(adjusted.gain(8)-base.gain(8))+" дБ");
+            }
+        }catch(RuntimeException | LinkageError failure){
+            stopTone();
+            if(!current(token))return;
+            if(failure instanceof SecurityException){
+                report(token,attempt,"ГУ отказало в доступе",Status.UNAVAILABLE,false);
+                return;
+            }
+            legacyOnly=true; // Avoid retrying a failed live adjustment in a loop.
+            report(token,attempt,"Повторное подключение эквалайзера…",Status.UNAVAILABLE,true);
+            if(current(token))worker.postDelayed(()->check(token,false),1200);
+        }
+    }
+
     private final ProBinding binding=new ProBinding();
+    private final SpectrumTap spectrum=new SpectrumTap();
+
+    // The UI allows only one frame in flight. All effect reads share the EQ worker.
+    static BluetoothEqService spectrumSource(){
+        BluetoothEqService s=instance;
+        return s!=null && connection==Status.READY && s.boundToken==s.generation && s.worker!=null
+                && s.playback!=PlaybackState.STATE_PAUSED && s.playback!=PlaybackState.STATE_STOPPED?s:null;
+    }
+
+    boolean spectrumFrame(SpectrumTap.Frame frame,java.util.function.Consumer<SpectrumTap.Result> done){
+        int ticket=generation;
+        return worker.post(()->{
+            SpectrumTap.Result state=SpectrumTap.Result.WAIT;
+            if(!frame.cancelled && this==spectrumSource() && current(ticket)){
+                frame.override=delayedByRace();
+                frame.applied=binding.applied();
+                frame.protectedBands=binding.protectedBands();
+                // Editing Flat makes a manual preset, which will also receive compensation.
+                frame.lift=automatic && frame.protectedBands?ProEq.manualCompensation(mediaLevel):0;
+                if(frame.applied!=null)
+                    state=spectrum.read(binding.sessionId(),frame);
+            }
+            if(frame.cancelled || ticket!=generation || this!=spectrumSource()){
+                spectrum.close(frame);
+                state=SpectrumTap.Result.WAIT;
+            }
+            SpectrumTap.Result result=state;
+            if(!frame.cancelled)results.post(()->{
+                if(!frame.cancelled)done.accept(ticket==generation && this==spectrumSource()
+                        ?result:SpectrumTap.Result.WAIT);
+            });
+        });
+    }
+    void stopSpectrum(SpectrumTap.Frame frame){
+        frame.cancelled=true;
+        worker.post(()->spectrum.close(frame));
+    }
+
     private final HandlerThread thread=new HandlerThread("purragan-bt-eq");
     private final Handler main=new Handler(Looper.getMainLooper());
     private Handler worker;
@@ -145,13 +315,20 @@ public final class BluetoothEqService extends Service {
                 playback=state.getState();
                 if(playback==PlaybackState.STATE_PLAYING || playback==PlaybackState.STATE_PAUSED
                         || playback==PlaybackState.STATE_STOPPED)request(320);
+            }else if((SINK+"PLAYING_STATE_CHANGED").equals(action)){
+                // BluetoothA2dpSink uses the same PLAYING states as BluetoothA2dp.
+                int state=intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1);
+                if(state==android.bluetooth.BluetoothA2dp.STATE_PLAYING)playback=PlaybackState.STATE_PLAYING;
+                else if(state==android.bluetooth.BluetoothA2dp.STATE_NOT_PLAYING)playback=PlaybackState.STATE_PAUSED;
+                request(350);
             }else if((SINK+"CONNECTION_STATE_CHANGED").equals(action)){
                 playback=-1;
                 if(intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1)==BluetoothProfile.STATE_DISCONNECTED){
                     generation++;
                     main.removeCallbacksAndMessages(null);
                     releaseNow(generation);
-                    publish(Status.IDLE.message,false);
+                    publish(Status.IDLE.message,Status.IDLE);
+                    if(attempt!=null)coordinate(attempt,false);
                 }else request(450);
             }else request(350);
         }
@@ -171,6 +348,16 @@ public final class BluetoothEqService extends Service {
         instance=this;
         thread.start();
         worker=new Handler(thread.getLooper());
+        volumeObserver=new android.database.ContentObserver(worker){
+            @Override public void onChange(boolean self){
+                worker.removeCallbacks(readTone);
+                worker.post(readTone);
+            }
+        };
+        try{
+            getContentResolver().registerContentObserver(
+                    android.provider.Settings.Global.getUriFor(MEDIA_VOLUME),false,volumeObserver);
+        }catch(RuntimeException denied){volumeObserver=null;}
         String channel="purragan_eq";
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(channel,"Эквалайзер Bluetooth",NotificationManager.IMPORTANCE_LOW));
@@ -229,10 +416,32 @@ public final class BluetoothEqService extends Service {
         racing=race!=null;
         target=next;
         attempt=AudioHistory.begin(this,reason,isStartup(reason),(racing?"Super Race  ·  ":"")+next.name());
-        ProfileDsp.schedule(this,next.mode==null?0:next.mode.code,attempt);
+        if(isStartup(reason))coordinated=false;
+        // Decide once on the first settled playback result. Restoring a saved OEM curve here
+        // would briefly apply it over an active EQ each time the head unit wakes.
+        if(!coordinated)appliedMode=-1;
         if(Boolean.FALSE.equals(supported))supported=null;
-        publish("Ищем музыку Bluetooth…",false);
+        starting(reason);
         request(100);
+    }
+
+    private void coordinate(AudioHistory entry,boolean ready){
+        if(attempt!=entry || instance!=this)return;
+        int mode=ready && target.mode!=null?target.mode.code:0;
+        // The journal belongs to the first successful binding. A later disconnect or
+        // reconnection still changes the DSP, but cannot rewrite that startup result.
+        boolean log=entry.needsCheck();
+        if(coordinated==ready && appliedMode==mode){
+            if(!log)return;
+            if(ready && ProfileDsp.confirmed())entry.dsp("Режим Sony не менялся");
+            else if(ProfileDsp.busy())ProfileDsp.follow(entry);
+            else if(ready)ProfileDsp.schedule(this,mode,entry);
+            else entry.dsp("Штатные полосы");
+            return;
+        }
+        coordinated=ready;
+        appliedMode=mode;
+        ProfileDsp.schedule(this,mode,log?entry:null);
     }
 
     static ProEq effective(Context c){
@@ -248,16 +457,25 @@ public final class BluetoothEqService extends Service {
         BluetoothEqService service=instance;
         if(expected==null)return "Обработка Bluetooth выключена или выбран Wi-Fi";
         if(service==null)return "Служба эквалайзера не запущена";
-        int ticket=service.generation;
-        java.util.function.BooleanSupplier same=()->valid.getAsBoolean() && service.current(ticket)
-                && expected.sameChoice(service.target);
+        service.spectrum.beforeInspection();
+        try{return service.inspectActive(c,expected,valid);}
+        finally{service.spectrum.afterInspection();}
+    }
+    private String inspectActive(Context c,ProEq expected,java.util.function.BooleanSupplier valid)throws Exception{
+        int ticket=generation,attached=boundToken;
+        String tone=correction;
+        java.util.function.BooleanSupplier same=()->valid.getAsBoolean() && current(ticket)
+                && expected.sameChoice(target);
         BtSession before=sample(c,same);
         if(!same.getAsBoolean())return "Поток или профиль изменился";
         if(before.status!=Status.READY)return before.status.message;
-        String result=service.binding.inspect(before,expected);
+        String result=binding.inspect(before,expected);
         BtSession after=sample(c,same);
-        return same.getAsBoolean() && before.same(after) && before.effects==after.effects
-                ?result:"Поток изменился во время проверки";
+        if(!same.getAsBoolean() || !before.same(after) || before.effects!=after.effects)
+            return "Поток изменился во время проверки";
+        if(!tone.equals(correction) || boundToken!=attached || tone.equals(MOVING))
+            return "Звук меняется. Повторите проверку.";
+        return attached==ticket?result+"\n"+tone:result;
     }
 
     private void request(int delay){
@@ -271,8 +489,24 @@ public final class BluetoothEqService extends Service {
         return instance==this && generation==token && enabled(this) && bluetooth(this);
     }
 
+    private void report(int token,AudioHistory entry,String message,Status result,boolean retrying){
+        // The debounce handler clears its own queue. Commit this result on a separate handler.
+        results.post(()->{
+            if(!current(token) || entry!=attempt)return;
+            boolean first=entry.needsCheck(),ready=result==Status.READY;
+            publish(retrying?"Подключаем повторно…":message,retrying?null:result);
+            boolean initialIdle=result==Status.IDLE && !retrying && appliedMode<0;
+            if((ready && (first || !coordinated)) || result.restoreStock(retrying) || initialIdle)
+                coordinate(entry,ready);
+            entry.music(message,ready);
+        });
+    }
+    private final Handler results=new Handler(Looper.getMainLooper());
+
     private void check(int token,boolean retry){
         if(!current(token))return;
+        // Visualizer is itself an effect. Keep the existing 0 -> 1 ownership check.
+        spectrum.close();
         ProEq target=this.target;
         AudioHistory entry=attempt;
         if(target==null || entry==null){binding.release();return;}
@@ -280,36 +514,44 @@ public final class BluetoothEqService extends Service {
             if(supported==null)supported=MusicProcessor.available();
             if(!current(token))return;
             if(Boolean.FALSE.equals(supported)){
-                entry.music("Нет DynamicsProcessing",false);
-                publish("На ГУ нет DynamicsProcessing. Доступен штатный EQ",false);
+                report(token,entry,"Доступны только 3 полосы",Status.UNAVAILABLE,false);
                 return;
             }
             ProBinding.Host host=new ProBinding.Host(){
                 public BtSession read()throws Exception{
                     return sample(BluetoothEqService.this,()->current(token));
                 }
-                public MusicProcessor create(int id,ProEq eq){
-                    return new MusicProcessor(id,eq,e->worker.post(()->{
+                public MusicProcessor create(int id,int rate,ProEq eq){
+                    return MusicProcessor.open(id,rate,eq,legacyOnly,e->worker.post(()->{
                         if(binding.owns(e)){
+                            spectrum.close();
+                            stopTone();
                             binding.release();
-                            if(instance==BluetoothEqService.this)publish("ГУ отозвало управление эффектом",false);
+                            report(generation,attempt,"ГУ отозвало управление эффектом",Status.CONFLICT,false);
                         }
                     }));
                 }
             };
             Status result=binding.attach(host,target,()->current(token) && target==this.target,entry.needsCheck());
             if(!current(token))return;
-            entry.music(result.message,result==Status.READY);
-            publish(result==Status.READY?"Активен · "+binding.details():result.message,result==Status.READY);
-            if(result==Status.IDLE && retry && playback==PlaybackState.STATE_PLAYING)
-                worker.postDelayed(()->check(token,false),1200);
+            stopTone();
+            if(result==Status.READY){
+                boundToken=token;
+                refreshTone();
+                if(boundToken!=token || !current(token))return;
+            }
+            boolean retrying=retry && (result.uncertain()
+                    || (result==Status.IDLE && playback==PlaybackState.STATE_PLAYING));
+            report(token,entry,result==Status.READY?"Активен · "+binding.details():result.message,result,retrying);
+            if(retrying)worker.postDelayed(()->check(token,false),1200);
         }catch(Exception | LinkageError failure){
             if(!current(token))return;
+            stopTone();
             binding.release();
             if(current(token)){
                 String message=failure instanceof SecurityException?"ГУ отказало в доступе":"ГУ не подтвердило эффект";
-                entry.music(message,false);
-                publish(message,false);
+                report(token,entry,message,Status.UNAVAILABLE,retry);
+                if(retry)worker.postDelayed(()->check(token,false),1200);
             }
         }
     }
@@ -317,13 +559,16 @@ public final class BluetoothEqService extends Service {
     private void releaseNow(int token){
         // A pending diagnostic read must not delay bypass.
         new Thread(()->{
+            if(token!=generation)return;
+            spectrum.close();
             synchronized(binding){if(token==generation)binding.release();}
         },"purragan-eq-release").start();
     }
 
     @Override public void onDestroy(){
-        if(instance==this){instance=null;publish("Служба остановлена",false);}
+        if(instance==this){instance=null;publish("Служба остановлена",Status.IDLE);}
         generation++;
+        if(volumeObserver!=null)getContentResolver().unregisterContentObserver(volumeObserver);
         if(modeRegistered)getContentResolver().unregisterContentObserver(raceObserver);
         if(wakeRegistered)unregisterReceiver(wake);
         if(registered)unregisterReceiver(receiver);

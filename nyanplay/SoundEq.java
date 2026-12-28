@@ -5,10 +5,10 @@ import java.util.Arrays;
 /** UNI-V OEM EQ. Values are steps relative to neutral, not calibrated dB. */
 final class SoundEq {
     static final int CUSTOM=7, LIMIT=7;
-    private static final String[] MODES={"Стандарт","Поп","Рок","Джаз","Классика","Вокал"};
+    static final String[] MODES={"Стандарт","Поп","Рок","Джаз","Классика","Вокал"};
 
     enum Profile {
-        PURR("Purragan",2,0,1), FLAT("Ровно",0,0,0), BASS("Бас",3,0,0), VOICE("Вокал",-1,2,0);
+        PURR("Purragan",2,0,1), FLAT("Ровно",0,0,0), BASS("Бас",3,0,0), VOICE("Голос",-1,2,0);
         final String label;
         private final int[] levels;
         Profile(String label,int... levels){this.label=label;this.levels=levels;}
@@ -37,6 +37,7 @@ final class SoundEq {
             this.levels=levels.clone();
             for(int step:this.levels)if(step < -LIMIT || step>LIMIT)throw new IllegalArgumentException();
         }
+        State factory(int index){return new State(part,index+1-part,levels);}
         State custom(int[] steps){return new State(part,CUSTOM,steps);}
         int[] levels(){return levels.clone();}
         String name(){return mode==CUSTOM?"Вручную":MODES[mode-1+part];}

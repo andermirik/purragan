@@ -568,9 +568,9 @@ public class LiviActivity extends NativeActivity {
         button.setText("Включить музыку по Bluetooth");
         button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 26);
         button.setGravity(android.view.Gravity.CENTER);
-        button.setTextColor(0xff082129);
+        button.setTextColor(0xff281507);
         android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
-        pill.setColor(0xff6ce6d5);
+        pill.setColor(dev.univ.nyanui.NyanHome.AMBER);
         pill.setCornerRadius(44);
         button.setBackground(pill);
         button.setElevation(10);

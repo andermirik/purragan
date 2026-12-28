@@ -23,11 +23,11 @@ final class GainSlider extends LinearLayout {
         bar=new SeekBar(getContext());
         bar.setMax(max-min);
         bar.setContentDescription(title);
-        bar.setProgressTintList(ColorStateList.valueOf(MINT));
-        bar.setThumbTintList(ColorStateList.valueOf(MINT));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x55acbed0));
-        minus=screen.button("−",false,()->change.accept(min+bar.getProgress()-1));
-        plus=screen.button("+",false,()->change.accept(min+bar.getProgress()+1));
+        bar.setProgressTintList(ColorStateList.valueOf(Glass.ACCENT));
+        bar.setThumbTintList(ColorStateList.valueOf(Glass.ACCENT));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x55c4bdba));
+        minus=Glass.button(screen,"−",false,()->change.accept(min+bar.getProgress()-1));
+        plus=Glass.button(screen,"+",false,()->change.accept(min+bar.getProgress()+1));
         for(TextView step:new TextView[]{minus,plus}){
             step.setPadding(0,0,0,0);
             step.setContentDescription(title+(step==minus?" меньше":" больше"));
@@ -36,7 +36,7 @@ final class GainSlider extends LinearLayout {
         addView(minus,side,side);
         addView(bar,new LayoutParams(0,-1,1));
         addView(plus,side,side);
-        value=screen.label("",29,MINT);
+        value=screen.label("",29,Glass.ACCENT);
         addView(value,screen.px(82),-1);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onStartTrackingTouch(SeekBar bar){}

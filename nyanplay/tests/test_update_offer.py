@@ -36,6 +36,11 @@ class Offer {
     ConnectivityManager cm=new ConnectivityManager();
     ConnectivityManager getSystemService(int id){return cm;}
     static class NyanHome {static int WHITE;}
+    static class Glass {
+        static Object button(Offer screen,String label,boolean primary,Runnable action){
+            return screen.button(label,primary,action);
+        }
+    }
     static class InternetSession {static boolean active(Offer host){return held;}}
     static class LinearLayout {
         static class LayoutParams {LayoutParams(int w,int h){} int topMargin;}

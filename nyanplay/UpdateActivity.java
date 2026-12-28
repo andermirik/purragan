@@ -46,9 +46,9 @@ final class UpdatePanel extends android.content.ContextWrapper {
         catch(PackageManager.NameNotFoundException impossible){throw new IllegalStateException(impossible);}
         archive=new File(getFilesDir(),"update.apk");
         cache=new android.util.AtomicFile(new File(getCacheDir(),"releases.json"));
-        status=line(content,"",21,NyanHome.DIM,0);
+        status=line(content,"",21,Glass.SECONDARY,0);
         progress=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(NyanHome.MINT));
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(Glass.ACCENT));
         content.addView(progress,-1,screen.px(12));
         progress.setVisibility(View.GONE);
         rows=column(content);
@@ -72,7 +72,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
     private void button(String text,Runnable action){
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,screen.px(68));
         lp.topMargin=screen.px(12);
-        rows.addView(screen.button(text,rows.getChildCount()==0,action),lp);
+        rows.addView(Glass.button(screen,text,rows.getChildCount()==0,action),lp);
     }
     private void post(Runnable action){host.runOnUiThread(()->{
         if(!closed && !host.isDestroyed() && !host.isFinishing())action.run();
@@ -123,7 +123,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
                 "Включите режим модема на iPhone. При подключении CarPlay временно отключится.",21,NyanHome.WHITE,10);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,screen.px(72));
         lp.topMargin=screen.px(14);
-        prompt.addView(screen.button(held?"Переподключиться к iPhone":"Подключиться к iPhone",
+        prompt.addView(Glass.button(screen,held?"Переподключиться к iPhone":"Подключиться к iPhone",
                 true,host::connectForUpdates),lp);
     }
 
@@ -221,10 +221,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
         LinearLayout panel=column(rows);
         int p=screen.px(24);
         panel.setPadding(p,p,p,p);
-        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xff162534);
-        bg.setCornerRadius(screen.px(22));
-        panel.setBackground(bg);
+        panel.setBackground(new Glass(screen,Glass.Style.PLOT));
         ((LinearLayout.LayoutParams)panel.getLayoutParams()).topMargin=screen.px(20);
         return panel;
     }
@@ -233,7 +230,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
         line(panel,"Purragan "+own.versionName,31,NyanHome.WHITE,0);
         int resource=getResources().getIdentifier("changes_"+own.versionName.replace('.','_'),"string",getPackageName());
         if(resource!=0){
-            line(panel,"Что нового",22,NyanHome.MINT,16);
+            line(panel,"Что нового",22,Glass.ACCENT,16);
             TextView notes=line(panel,getString(resource),21,NyanHome.WHITE,8);
             notes.setTypeface(android.graphics.Typeface.DEFAULT);
             notes.setLineSpacing(screen.px(5),1f);
@@ -287,7 +284,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
                 parent=feature();
                 String heading=offer?"Purragan "+version:order==0&&!stale?"У вас последняя версия. Можно мурчать.":"Версия "+version;
                 line(parent,heading,31,NyanHome.WHITE,0);
-                line(parent,detail,20,NyanHome.DIM,4);
+                line(parent,detail,20,Glass.SECONDARY,4);
                 first=false;
             }else{
                 if(history.getChildCount()==0)line(history,"История версий",27,NyanHome.WHITE,28);
@@ -304,13 +301,13 @@ final class UpdatePanel extends android.content.ContextWrapper {
                     title.setText(caption+(expand?"     −":"     ＋"));
                 });
             }
-            line(parent,"Что нового",22,NyanHome.MINT,16);
+            line(parent,"Что нового",22,Glass.ACCENT,16);
             TextView desc=line(parent,notes,21,NyanHome.WHITE,6);
             desc.setTypeface(android.graphics.Typeface.DEFAULT);
             desc.setLineSpacing(screen.px(3),1f);
             desc.setMaxLines(3);
             desc.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            TextView more=line(parent,"Читать полностью",21,NyanHome.MINT,0);
+            TextView more=line(parent,"Читать полностью",21,Glass.ACCENT,0);
             more.setMinHeight(screen.px(56));
             more.setFocusable(true);
             more.setVisibility(View.GONE);
@@ -326,10 +323,10 @@ final class UpdatePanel extends android.content.ContextWrapper {
             if(offer && !stale){
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,screen.px(68));
                 lp.topMargin=screen.px(16);
-                parent.addView(screen.button("Установить "+version,true,()->download(url,size,digest)),lp);
+                parent.addView(Glass.button(screen,"Установить "+version,true,()->download(url,size,digest)),lp);
             }
         }
-        if(first){installed();line(rows,"Доступных версий пока нет",22,NyanHome.DIM,16);}
+        if(first){installed();line(rows,"Доступных версий пока нет",22,Glass.SECONDARY,16);}
     }
     private void download(String url,long size,String digest){
         if(loading || installing)return;

@@ -10,7 +10,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import java.util.Locale;
-import static dev.univ.nyanui.NyanHome.*;
+import static dev.univ.nyanui.NyanHome.WHITE;
+import static dev.univ.nyanplay.Glass.ACCENT;
+import static dev.univ.nyanplay.Glass.SECONDARY;
 
 /** Presentation and lifetime of the three splits. No commands to the vehicle. */
 final class SprintPanel {
@@ -56,7 +58,7 @@ final class SprintPanel {
         FrameLayout left=new FrameLayout(host);
         display=new Display(false);
         left.addView(display,-1,-1);
-        button=host.screen.button("Повторить подключение",false,()->{if(active && run.retry())connect();});
+        button=Glass.button(host.screen,"Повторить подключение",false,()->{if(active && run.retry())connect();});
         left.addView(button,new FrameLayout.LayoutParams(-2,host.px(72),Gravity.BOTTOM|Gravity.END));
         button.setMinimumWidth(host.px(325));
         row.addView(left,new LinearLayout.LayoutParams(0,-1,58));
@@ -66,7 +68,7 @@ final class SprintPanel {
         comparison=new Display(true);
         host.surface(comparison);
         right.addView(comparison,-1,-1);
-        toggle=host.screen.button("Launch Control",false,()->{showControls=!showControls;refresh();});
+        toggle=Glass.button(host.screen,"Launch Control",false,()->{showControls=!showControls;refresh();});
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,host.px(60));
         params.rightMargin=host.px(18);
         host.header.addView(toggle,1,params);
@@ -247,9 +249,9 @@ final class SprintPanel {
             c.drawText(s,x,y,p);
         }
         private void row(Canvas c,float w,float y,String title,String now,String old){
-            text(c,title,30,y,w*.39f,24,DIM,false);
+            text(c,title,30,y,w*.39f,24,SECONDARY,false);
             text(c,now,w*.69f,y,w*.245f,24,WHITE,true);
-            text(c,old,w-30,y,w*.235f,24,DIM,true);
+            text(c,old,w-30,y,w*.235f,24,SECONDARY,true);
             p.setColor(0x33ffffff);
             c.drawRect(30,y+16,w-30,y+17,p);
         }
@@ -267,33 +269,33 @@ final class SprintPanel {
                         done() || stopped()?standing(run.elapsed):"—",standingPast(oldFinish));
                 row(c,w,311,"На 400 м",done()?speed(run.exitKmh):"—",run.estimated?"Несопоставимо":oldExit>0?speed(oldExit):"—");
                 row(c,w,363,"LC · с места",standingSwitchKnown()?lc(run.launchSwitch):"—",run.estimated?"Несопоставимо":oldFinish>0?lc(oldSwitch):"—");
-                text(c,"LC по последнему чтению. Сравнение по отметкам.",30,426,w-60,21,DIM,false);
-                text(c,"Готовность коробки неизвестна",30,460,w-60,21,DIM,false);
+                text(c,"LC по последнему чтению. Сравнение по отметкам.",30,426,w-60,21,SECONDARY,false);
+                text(c,"Готовность коробки неизвестна",30,460,w-60,21,SECONDARY,false);
             }else{
                 float col=w*.23f;
                 String timer=running() || stopped()?standing(run.elapsed):"—";
-                metric(c,0,col,"Скорость, км/ч",speedText,!run.blocked().isEmpty()?"Ждём подтверждение":run.measuring()?"Идёт замер":run.ready()?"Готов к замеру":"",MINT);
+                metric(c,0,col,"Скорость, км/ч",speedText,!run.blocked().isEmpty()?"Ждём подтверждение":run.measuring()?"Идёт замер":run.ready()?"Готов к замеру":"",ACCENT);
                 metric(c,w*.27f,col,speedLabel(),run.hundred>0?standing(run.hundred):
                                 !run.hundredEligible?"—":done()?"Не достигнуто":running()?timer:"—",
-                        run.estimated?"":delta(run.hundred,oldFirst),run.hundred>0?MINT:DIM);
+                        run.estimated?"":delta(run.hundred,oldFirst),run.hundred>0?ACCENT:SECONDARY);
                 metric(c,w*.52f,col,"100–200 км/ч",run.rolling()?seconds(run.rollingTime):result(run.twoHundred),
-                        delta(run.twoHundred,oldRolling),run.twoHundred>0?MINT:DIM);
+                        delta(run.twoHundred,oldRolling),run.twoHundred>0?ACCENT:SECONDARY);
                 metric(c,w*.77f,col,distanceLabel(),done()?standing(run.elapsed):timer,
-                        stopped()?"Прервано":run.estimated?"":delta(done()?run.elapsed:0,oldFinish),done()?MINT:DIM);
+                        stopped()?"Прервано":run.estimated?"":delta(done()?run.elapsed:0,oldFinish),done()?ACCENT:SECONDARY);
                 float end=Math.max(0,w-24),progress=(float)Math.max(0,Math.min(1,distanceReadout.tenths/4000.)),mark=end*progress;
                 c.save();
                 c.translate(0,314);
                 c.skew(-.3f,0);
                 for(float x=4;x<end;x+=16){
-                    p.setColor(x<=mark?CORAL:0xff405465);
+                    p.setColor(x<=mark?ACCENT:SECONDARY & 0x60ffffff);
                     c.drawRect(x,0,x+12,14,p);
                 }
                 c.restore();
                 for(int i=0;i<5;i++){
                     String label=i==4?"400 м":Integer.toString(i*100);
-                    text(c,label,i==4?w:Math.max(0,i*end/4-16),364,99,21,DIM,i==4);
+                    text(c,label,i==4?w:Math.max(0,i*end/4-16),364,99,21,SECONDARY,i==4);
                     for(int j=0;j<6;j++){
-                        p.setColor((i+j)%2==0?WHITE:0xff142231);
+                        p.setColor((i+j)%2==0?WHITE:0xff18181a);
                         c.drawRect(w-50+10*i,270+j*10,w-40+10*i,280+j*10,p);
                     }
                 }
@@ -305,12 +307,12 @@ final class SprintPanel {
                 text(c,info,0,442,available,32,readout.warning?CORAL:WHITE,false);
                 String distance=run.fromRoll?"С хода":run.attempt==0?"Старт с места":
                         (run.estimated?"≈ с первого отсчёта   ·   ":"")+(int)run.metres+" / 400 м";
-                text(c,distance+"   ·   Оценка по скорости ГУ   ·   Только на закрытой трассе",0,483,available,20,DIM,false);
+                text(c,distance+"   ·   Оценка по скорости ГУ   ·   Только на закрытой трассе",0,483,available,20,SECONDARY,false);
             }
             c.restore();
         }
         private void metric(Canvas c,float x,float width,String caption,String value,String note,int color){
-            text(c,caption,x,42,width,25,DIM,false);
+            text(c,caption,x,42,width,25,SECONDARY,false);
             if(x==0){
                 p.setTypeface(bold);
                 p.setTextSize(68);

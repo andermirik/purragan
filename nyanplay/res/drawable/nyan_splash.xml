@@ -2,7 +2,7 @@
     <item>
         <shape>
             <gradient android:type="radial" android:gradientRadius="88%p" android:centerY="0.32"
-                android:startColor="#123E46" android:centerColor="#0A1926" android:endColor="#050911"/>
+                android:startColor="#44291E" android:centerColor="#211916" android:endColor="#0B0B0C"/>
         </shape>
     </item>
     <item android:gravity="center" android:width="600dp" android:height="600dp">

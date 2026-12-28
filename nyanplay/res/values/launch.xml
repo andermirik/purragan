@@ -1,7 +1,9 @@
 <resources>
-    <style name="NyanLaunch" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+    <style name="Purragan" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:colorAccent">#FFB078</item>
+    </style>
+    <style name="NyanLaunch" parent="@style/Purragan">
         <item name="android:windowBackground">@drawable/nyan_splash</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:colorAccent">#69EFD5</item>
     </style>
 </resources>

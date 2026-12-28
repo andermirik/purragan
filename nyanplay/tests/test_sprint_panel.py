@@ -32,7 +32,14 @@ public static void advance(long ms){long end=SystemClock.now+ms;for(;;){Task nex
 'android/widget/FrameLayout.java':'''package android.widget;public class FrameLayout extends android.view.View {public FrameLayout(android.content.Context c){super(c);}public void addView(android.view.View v,Object p){}public void addView(android.view.View v,int a,int b){}public static class LayoutParams {public LayoutParams(int a,int b,int g){}}}''',
 'android/widget/Space.java':'package android.widget;public class Space extends android.view.View {public Space(android.content.Context c){super(c);}}',
 'android/util/Log.java':'package android.util;public class Log {public static int w(String a,String b){return 0;}}',
-'dev/univ/nyanui/NyanHome.java':'''package dev.univ.nyanui;public class NyanHome {public static final int WHITE=0xffffffff,DIM=0xff888888,MINT=0xff66ffbb;public static Object panel(Object screen,int a,int b,int c,int d){return null;}}''',
+'dev/univ/nyanui/NyanHome.java':'''package dev.univ.nyanui;public class NyanHome {public static final int WHITE=0xffffffff;}''',
+'dev/univ/nyanplay/Glass.java':'''package dev.univ.nyanplay;
+class Glass {
+ static final int ACCENT=0xffdd8800, SECONDARY=0xff888888;
+ static android.widget.TextView button(LaunchControl.Screen screen,String title,boolean primary,Runnable click){
+  return screen.button(title,primary,click);
+ }
+}''',
 'dev/univ/nyanplay/LaunchControl.java':'''package dev.univ.nyanplay;
 import android.widget.*;import android.content.*;import android.graphics.drawable.Drawable;import java.util.*;
 public class LaunchControl extends Context {final LinearLayout body=new LinearLayout(this),header=new LinearLayout(this);final Screen screen=new Screen();final Prefs history=new Prefs();int px(int n){return n;}void surface(android.view.View v){}SharedPreferences getSharedPreferences(String n,int m){return history;}

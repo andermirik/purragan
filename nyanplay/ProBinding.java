@@ -7,6 +7,7 @@ import static dev.univ.nyanplay.BtSession.Status;
 final class ProBinding {
     interface Engine {
         boolean controlled();
+        boolean protectedBands();
         int matchedBands(ProEq target);
         void enable();
         void update(ProEq previous,ProEq next);
@@ -14,18 +15,20 @@ final class ProBinding {
     }
     interface Host {
         BtSession read() throws Exception;
-        Engine create(int session,ProEq curve);
+        Engine create(int session,int rate,ProEq curve);
     }
 
     private Engine engine;
     private BtSession session;
     private ProEq curve;
+    private int lift;
 
     synchronized void release(){
         if(engine!=null)engine.close();
         engine=null;
         session=null;
         curve=null;
+        lift=0;
     }
     synchronized boolean owns(Engine candidate){return engine==candidate;}
     Status attach(Host host,ProEq target,BooleanSupplier valid)throws Exception{
@@ -41,10 +44,12 @@ final class ProBinding {
                 boolean ok=false;
                 try{
                     if(candidate.effects!=1 || !engine.controlled())return Status.CONFLICT;
-                    if(!target.same(curve))engine.update(curve,target);
+                    if(target==ProEq.Profile.FLAT.eq)lift=0;
+                    ProEq applied=target.compensated(lift);
+                    if(!applied.same(curve))engine.update(curve,applied);
                     if(!engine.controlled())return Status.CONFLICT;
-                    if(!verify || engine.matchedBands(target)==ProEq.COUNT){
-                        curve=target;
+                    if(!verify || engine.matchedBands(applied)==ProEq.COUNT){
+                        curve=applied;
                         ok=true;
                         return Status.READY;
                     }
@@ -59,7 +64,7 @@ final class ProBinding {
         if(candidate==null)return attach(host,target,valid,false);
         if(candidate.status!=Status.READY)return candidate.status;
         if(candidate.effects!=0)return Status.CONFLICT;
-        Engine pending=host.create(candidate.id,target);
+        Engine pending=host.create(candidate.id,candidate.rate,target);
         try{
             if(!valid.getAsBoolean())return Status.IDLE;
             // AudioFlinger can create an orphan chain if the track has just gone away.
@@ -82,12 +87,35 @@ final class ProBinding {
         }
     }
 
+    synchronized int sessionId(){return session==null?0:session.id;}
+    synchronized ProEq applied(){return curve;}
+    synchronized boolean attached(){return engine!=null;}
+    synchronized boolean protectedBands(){return engine!=null && engine.protectedBands();}
+
+    // A media volume event never starts a session or touches the vehicle DSP.
+    synchronized int step(ProEq base,int goal){
+        if(engine==null || !engine.protectedBands())return 0;
+        if(lift==goal)return lift;
+        int next=lift+Integer.signum(goal-lift);
+        ProEq adjusted=base.compensated(next);
+        try{
+            if(!engine.controlled()){release();return 0;}
+            if(!adjusted.same(curve))engine.update(curve,adjusted);
+            curve=adjusted;
+            lift=next;
+            return lift;
+        }catch(RuntimeException | LinkageError failure){
+            release();
+            throw failure;
+        }
+    }
+
     synchronized String inspect(BtSession sample,ProEq target){
         if(sample.status!=Status.READY)return sample.status.message;
         if(!sample.same(session) || engine==null)return "На текущем потоке нет EQ Purragan";
         if(sample.effects!=1 || !engine.controlled())return "Нет контроля над эффектом сессии";
-        int count=engine.matchedBands(target);
-        if(count<0)return "Вход или лимитер отличается от профиля";
+        int count=engine.matchedBands(target.compensated(lift));
+        if(count<0)return "Параметры обработки отличаются от профиля";
         return "Bluetooth  ·  "+count+" из "+ProEq.COUNT+" полос совпадают\n"+details();
     }
 

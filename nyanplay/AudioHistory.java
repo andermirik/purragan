@@ -42,6 +42,14 @@ final class AudioHistory {
         entry.save();
         return entry;
     }
+    static synchronized AudioHistory stock(Context c,String reason,boolean startup,String name){
+        finishStartup();
+        current=new AudioHistory(c,reason,startup,name);
+        current.bt="";
+        current.bound=true;
+        current.save();
+        return current;
+    }
     static synchronized void skipped(Context c,String reason,boolean startup,String why){
         finishStartup();
         current=new AudioHistory(c,reason,startup,why);

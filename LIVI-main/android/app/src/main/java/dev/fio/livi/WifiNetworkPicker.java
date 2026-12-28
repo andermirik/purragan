@@ -8,6 +8,8 @@ import android.os.Handler;
 import android.widget.*;
 import android.view.*;
 import android.util.TypedValue;
+import dev.univ.nyanui.NyanDialog;
+import dev.univ.nyanui.NyanHome;
 import java.util.function.Consumer;
 import java.util.*;
 
@@ -47,7 +49,7 @@ final class WifiNetworkPicker {
     private final WifiManager wifi;
     private final EditText name;
     private final Handler handler=new Handler();
-    private AlertDialog dialog;
+    private NyanDialog dialog;
     private TextView status;
     private BaseAdapter inline;
     private String saved;
@@ -79,10 +81,10 @@ final class WifiNetworkPicker {
 
     void attach(LinearLayout panel,String profile,Consumer<String> select){
         saved=profile;
-        status=label("",19,0xffacbed0);
+        status=label("",19,NyanHome.DIM);
         panel.addView(status,-1,px(64));
         ListView list=new ListView(host);
-        list.setDivider(new android.graphics.drawable.ColorDrawable(0x24ffffff));
+        list.setDivider(new android.graphics.drawable.ColorDrawable(0x1afbf1ea));
         list.setDividerHeight(px(1));
         inline=new BaseAdapter(){
             public int getCount(){return entries.size();}
@@ -96,11 +98,11 @@ final class WifiNetworkPicker {
                     row.setGravity(Gravity.CENTER_VERTICAL);
                     row.setPadding(px(12),0,px(12),0);
                     row.setMinimumHeight(px(84));
-                    TextView title=label("",24,0xfff6f9ff);
+                    TextView title=label("",24,NyanHome.WHITE);
                     title.setSingleLine(true);
                     title.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-                    row.addView(label("",18,0xffacbed0));
+                    row.addView(label("",18,NyanHome.DIM));
                     LinearLayout meter=new LinearLayout(host);
                     meter.setGravity(Gravity.BOTTOM);
                     for(int i=0;i<4;i++){
@@ -115,7 +117,7 @@ final class WifiNetworkPicker {
                 ((TextView)row.getChildAt(1)).setText(n.band());
                 LinearLayout meter=(LinearLayout)row.getChildAt(2);
                 int bars=n.level>=-55?4:n.level>=-67?3:n.level>=-78?2:1;
-                for(int i=0;i<4;i++)meter.getChildAt(i).setBackgroundColor(i<bars?0xff69efd5:0xff435767);
+                for(int i=0;i<4;i++)meter.getChildAt(i).setBackgroundColor(i<bars?NyanHome.WIFI_SIGNAL:0xff615953);
                 row.setContentDescription(n.label()+", сигнал "+bars+" из 4");
                 return row;
             }
@@ -136,21 +138,21 @@ final class WifiNetworkPicker {
     void show() {
         LinearLayout content=new LinearLayout(host);
         content.setOrientation(LinearLayout.VERTICAL);
-        int padding=px(26);
-        content.setPadding(padding,0,padding,0);
-        content.setLayoutParams(new LinearLayout.LayoutParams(-1,px(360)));
-        dialog=new AlertDialog.Builder(host,android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Доступные сети").setView(content)
-                .setPositiveButton("Ввести вручную",(d,w)->name.requestFocus())
-                .setNegativeButton("Закрыть",null).setNeutralButton("Обновить",null).create();
-        dialog.setOnDismissListener(d->close());
-        dialog.show();
-        dialog.getWindow().setLayout(px(830),px(540));
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->scan());
+        NyanDialog picker=new NyanDialog(host,"Доступные сети","",content);
+        picker.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog=picker;
+        picker.action("Закрыть",false,picker::dismiss);
+        picker.action("Обновить",false,this::scan);
+        picker.action("Ввести вручную",true,()->{
+            picker.dismiss();
+            name.requestFocus();
+        });
+        picker.setOnDismissListener(d->close());
+        picker.show();
         attach(content,null,ssid->{
             name.setText(ssid);
             name.setSelection(name.length());
-            dialog.dismiss();
+            picker.dismiss();
         });
     }
 
@@ -209,6 +211,6 @@ final class WifiNetworkPicker {
             host.unregisterReceiver(receiver);
             registered=false;
         }
-        if(dialog!=null) {AlertDialog old=dialog;dialog=null;old.dismiss();}
+        if(dialog!=null) {NyanDialog old=dialog;dialog=null;old.dismiss();}
     }
 }
