@@ -93,7 +93,7 @@ files = {
     }''',
     'dev/univ/nyanplay/HorizonHeader': '''final class HorizonHeader {
         boolean disabled;
-        HorizonHeader(LaunchControl host){}
+        static HorizonHeader instance; HorizonHeader(LaunchControl host){instance=this;}
         void draw(android.graphics.Canvas c,int raw,boolean pending,boolean compact,String note){}
     }''',
     'dev/univ/nyanplay/SuperRaceService': '''final class SuperRaceService {
@@ -177,6 +177,7 @@ files = {
 import android.view.View;
 import static dev.univ.nyanplay.LaunchControlBridge.*;
 
+import android.os.SystemClock;
 public class LifecycleTest {
     static final int ON=1,OFF=2;
     static SprintPanel enter(LaunchControl page,boolean opt,String ticket,Bundle state){
@@ -260,8 +261,30 @@ public class LifecycleTest {
         assert updates==panel.updates:"Late confirmation updated stopped screen";
     }
 
+    static void sparseZero(){
+        SuperPurr page=new SuperPurr();SprintPanel panel=enter(page,false,null,null);
+        panel.parked();dispatch("read").deliver(OFF);idle();
+        View button=rocket(page);
+        String label=button.description;
+        assert !HorizonHeader.instance.disabled;
+        for(int i=0;i<3;i++){
+            SystemClock.now+=600_000_000L;
+            panel.run.expire(SystemClock.now);page.updateLaunch();
+            assert panel.run.quietZero && !button.enabled:"a quiet zero cannot enable LC";
+            assert !HorizonHeader.instance.disabled:"OFF changed tint on an expired zero";
+            assert label.equals(button.description):"sparse zeros changed the LC note";
+            SystemClock.now+=390_000_000L;panel.parked();
+            assert button.enabled && label.equals(button.description) && !HorizonHeader.instance.disabled;
+        }
+        panel.run.gear(3);
+        SystemClock.now+=100_000_000L;
+        panel.run.sample(SystemClock.now,SystemClock.now,1);page.updateLaunch();
+        assert !button.enabled && label.equals(button.description):"nudge changed readback or enabled LC";
+        stop(page);released();
+    }
+
     public static void main(String[] args){
-        pauseResumeOff();explicitEntryOnly();configurationChange();lateConfirmation();
+        sparseZero();pauseResumeOff();explicitEntryOnly();configurationChange();lateConfirmation();
         System.out.println("OK SuperPurr + LaunchControl + LaunchSession: immediate tick, tickets, pause, stop, restore, late ON");
     }
 }'''

@@ -1,4 +1,4 @@
-"""Run the production SprintSpeed against controlled SDK sessions and MAIN/worker queues."""
+"""Exercise the production speed and telemetry feeds on controlled SDK sessions and queues."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
@@ -20,7 +20,7 @@ public class Handler {
  public static final ConcurrentLinkedQueue<Runnable> immediate=new ConcurrentLinkedQueue<>(),delayed=new ConcurrentLinkedQueue<>();
  public Handler(Looper looper){}
  public boolean post(Runnable r){immediate.add(r);return true;}
- public boolean postDelayed(Runnable r,long ms){assert ms==2500;delayed.add(r);return true;}
+ public boolean postDelayed(Runnable r,long ms){assert ms==2500 || ms==1000;delayed.add(r);return true;}
  public void removeCallbacks(Runnable r){immediate.remove(r);delayed.remove(r);}
  public static void drain(){Runnable r;while((r=immediate.poll())!=null)r.run();}
  public static void expire(){Runnable r;while((r=delayed.poll())!=null)immediate.add(r);drain();}
@@ -45,6 +45,7 @@ public abstract class CarPropertyManager {
  public interface CarPropertyEventListener {void onChangeEvent(CarPropertyValue event);void onErrorEvent(int id,int area);}
  public abstract boolean registerListener(CarPropertyEventListener listener,int id,float hz)throws Exception;
  public abstract void unregisterListener(CarPropertyEventListener listener,int id);
+ public abstract <T> CarPropertyValue<T> getProperty(Class<T> type,int id,int area);
 }''',
 'dev/univ/nyanplay/SprintSpeedTest.java': r'''package dev.univ.nyanplay;
 import android.content.Context;
@@ -71,7 +72,7 @@ class CarServiceAdapter {
  interface Listener {void changed();}
  static CarServiceAdapter last;static int opens;
  volatile boolean connected,closed;volatile long generation=1;volatile Status status=Status.CONNECTING;
- Listener listener;Manager value;int gets,closes,refs=1;Runnable getHook;boolean allowUnconfirmedCleanup;
+ Listener listener;Manager value;int gets,closes,refs=1,otherListeners;Runnable getHook;boolean allowUnconfirmedCleanup;
  static CarServiceAdapter open(Context context,Listener listener){
   opens++;CarServiceAdapter a=new CarServiceAdapter();a.listener=listener;last=a;a.changed();return a;
  }
@@ -87,7 +88,7 @@ class CarServiceAdapter {
  }
  void close(){
   assert Looper.myLooper()!=Looper.getMainLooper():"adapter closed on MAIN";
-  assert allowUnconfirmedCleanup || value==null || value.ownListeners()==0:"adapter revoked before unsubscribe";
+  assert allowUnconfirmedCleanup || value==null || value.ownListeners()==otherListeners:"adapter revoked before unsubscribe";
   closes++;refs--;closed=true;connected=false;status=Status.CLOSED;
  }
 }
@@ -96,7 +97,17 @@ class Manager extends CarPropertyManager {
  final List<Integer> registrations=new ArrayList<>(),unregistrations=new ArrayList<>();
  final List<Float> rates=new ArrayList<>();final Map<Integer,Set<CarPropertyEventListener>> listeners=new HashMap<>();
  final Map<Integer,CarPropertyValue> initial=new HashMap<>();
- int failId,throwId,wrappedId,blockId,unregisterFailure,persistentUnregister,errorBeforeInitial,errorAfterInitial;CarPropertyEventListener captured;
+ CarPropertyValue extraInitial;Runnable readHook;
+ final Map<String,Integer> fallback=new HashMap<>();final List<String> reads=new ArrayList<>();
+ public <T> CarPropertyValue<T> getProperty(Class<T> type,int id,int area){
+  assert Looper.myLooper()!=Looper.getMainLooper():"property read on MAIN";
+  assert type==Integer.class && !listeners.getOrDefault(id,Collections.emptySet()).isEmpty();
+  String key=id+":"+area;reads.add(key);
+  if(readHook!=null){Runnable r=readHook;readHook=null;r.run();}
+  Integer value=fallback.get(key);
+  return value==null?null:new CarPropertyValue<>(id,area,0,SystemClock.now,type.cast(value));
+ }
+ int failId,throwId,wrappedId,temporaryId,blockId,unregisterFailure,persistentUnregister,errorBeforeInitial,errorAfterInitial;CarPropertyEventListener captured;
  Runnable registrationHook;CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
  final CarPropertyEventListener foreign=new CarPropertyEventListener(){public void onChangeEvent(CarPropertyValue e){}public void onErrorEvent(int i,int a){}};
  public boolean registerListener(CarPropertyEventListener listener,int id,float hz)throws Exception {
@@ -105,11 +116,13 @@ class Manager extends CarPropertyManager {
   listeners.computeIfAbsent(id,k->new HashSet<>()).add(listener);
   if(errorBeforeInitial==id)listener.onErrorEvent(id,0);
   if(initial.containsKey(id))listener.onChangeEvent(initial.get(id));
+  if(extraInitial!=null&&extraInitial.getPropertyId()==id)listener.onChangeEvent(extraInitial);
   if(errorAfterInitial==id)listener.onErrorEvent(id,0);
   if(blockId==id){entered.countDown();if(!release.await(5,TimeUnit.SECONDS))throw new AssertionError("register not released");}
   if(registrationHook!=null){Runnable r=registrationHook;registrationHook=null;r.run();}
   if(throwId==id)throw new SecurityException("private error text must not be logged");
   if(wrappedId==id)throw new RuntimeException(new SecurityException("private wrapped denial"));
+  if(temporaryId==id)throw new IllegalStateException("private temporary failure");
   return failId!=id;
  }
  public void unregisterListener(CarPropertyEventListener listener,int id){
@@ -129,8 +142,11 @@ class Manager extends CarPropertyManager {
  static CarPropertyValue event(int id,Object raw){return new CarPropertyValue<>(id,0,0,8000000000L,raw);}
 }
 public class SprintSpeedTest {
- static ExecutorService worker;
- static void barrier()throws Exception {worker.submit(()->{}).get(5,TimeUnit.SECONDS);}
+ static ExecutorService worker,telemetryWorker;
+ static void barrier()throws Exception {
+  worker.submit(()->{}).get(5,TimeUnit.SECONDS);
+  if(telemetryWorker!=null)telemetryWorker.submit(()->{}).get(5,TimeUnit.SECONDS);
+ }
  static void pump()throws Exception {for(int i=0;i<6;i++){Handler.drain();barrier();}Handler.drain();}
  static SprintSpeed open(Sprint run)throws Exception {SprintSpeed speed=new SprintSpeed(new Context(),run);pump();return speed;}
  static void close(SprintSpeed speed)throws Exception {speed.close();pump();}
@@ -281,6 +297,160 @@ public class SprintSpeedTest {
   assert android.util.Log.messages.contains("Sprint cleanup unconfirmed 2"):"Persistent cleanup must be reported as unconfirmed";
   for(String message:android.util.Log.messages)assert !message.contains("private"):"Exception payload leaked to logs";
  }
+ static final int RPM=291504901,TEMP=557855232,ACCEL=561001538,WING=692121656,MISSING=Integer.MIN_VALUE;
+ static CarPropertyValue sample(int id,int area,Object value){
+  return new CarPropertyValue<>(id,area,0,SystemClock.now,value);
+ }
+ static Manager preloaded(){
+  Manager m=new Manager();
+  m.initial.put(RPM,sample(RPM,0,3200f));
+  m.initial.put(TEMP,sample(TEMP,0,176));
+  m.initial.put(ACCEL,sample(ACCEL,0,new byte[]{127,2,0}));
+  m.initial.put(WING,sample(WING,3,68));
+  m.extraInitial=sample(WING,4,3);
+  return m;
+ }
+ static void assertEmpty(SprintTelemetry t){
+  assert t.rpm==-1&&t.coolant==MISSING&&t.lateral==MISSING&&t.longitudinal==MISSING&&t.spoiler==-1:
+    "retired session left telemetry on the display";
+ }
+ static void telemetryPending()throws Exception {
+  for(int rejected:new int[]{0,RPM,TEMP,ACCEL,WING}){
+   SprintTelemetry t=new SprintTelemetry();TelemetryFeed feed=new TelemetryFeed(new Context(),t);pump();
+   CarServiceAdapter a=CarServiceAdapter.last;assert a.gets==0;assertEmpty(t);
+   Manager m=preloaded();if(rejected==TEMP||rejected==ACCEL)m.throwId=rejected;else m.failId=rejected;
+   a.connect(m);pump();
+   assert m.registrations.size()==4 && m.registrations.containsAll(Arrays.asList(RPM,TEMP,ACCEL,WING));
+   assert m.reads.isEmpty():"a pending callback or a rejected listener must suppress fallback reads "+m.reads;
+   assert t.rpm==(rejected==RPM?-1:3200);
+   assert t.coolant==(rejected==TEMP?MISSING:84);
+   assert t.lateral==(rejected==ACCEL?MISSING:0) && t.longitudinal==(rejected==ACCEL?MISSING:0);
+   assert t.spoiler==(rejected==WING?-1:67):"wing position lost while accepting both areas: "+t.spoiler;
+   assert m.ownListeners()==(rejected==0?4:3);
+   if(rejected==0){
+    // Both initial areas must survive registration. 3 means retracting,
+    // so the last position expires if the mechanism stops reporting.
+    SystemClock.now+=1000000001L;t.changed(SystemClock.now);
+    assert t.spoiler==-1:"pending area 4 (motion) was lost";
+    m.fire(WING,4,0,++SystemClock.now,1);m.fire(WING,3,0,++SystemClock.now,46);pump();
+    SystemClock.now+=1000000001L;t.changed(SystemClock.now);
+    assert t.spoiler==45:"an idle position is an on-change reading";
+    m.fire(WING,4,0,++SystemClock.now,2);pump();
+    SystemClock.now+=1000000001L;t.changed(SystemClock.now);assert t.spoiler==-1;
+   }
+   for(int i=0;i<100;i++)a.changed();pump();
+   assert a.gets==1&&m.registrations.size()==4&&m.reads.isEmpty():"unchanged generation repeated SDK work";
+   feed.close();feed.close();pump();assert m.ownListeners()==0&&a.closes==1;
+  }
+ }
+ static void telemetryReconnect()throws Exception {
+  SprintTelemetry t=new SprintTelemetry();TelemetryFeed feed=new TelemetryFeed(new Context(),t);pump();
+  CarServiceAdapter a=CarServiceAdapter.last;Manager old=preloaded();a.connect(old);pump();
+  CarPropertyManager.CarPropertyEventListener oldRpm=old.listeners.get(RPM).iterator().next();
+  CarPropertyManager.CarPropertyEventListener oldWing=old.listeners.get(WING).iterator().next();
+  old.fire(RPM,0,0,++SystemClock.now,5000f);
+  a.disconnect();Manager fresh=new Manager();a.connect(fresh);pump();
+  assert old.ownListeners()==0&&old.unregistrations.size()==4;
+  assertEmpty(t);
+  oldRpm.onChangeEvent(sample(RPM,0,4200f));oldWing.onChangeEvent(sample(WING,3,12));pump();assertEmpty(t);
+  fresh.fire(RPM,0,0,++SystemClock.now,2600f);pump();assert t.rpm==2600;
+  oldRpm.onErrorEvent(RPM,0);pump();assert t.rpm==2600;
+  a.disconnect();pump();assertEmpty(t);assert fresh.ownListeners()==0 && a.closes==0;
+  feed.close();pump();assert a.closes==1;
+ }
+ static void telemetryRetry()throws Exception {
+  assert Handler.delayed.isEmpty();
+  SprintTelemetry t=new SprintTelemetry();TelemetryFeed feed=new TelemetryFeed(new Context(),t);pump();
+  CarServiceAdapter a=CarServiceAdapter.last;Manager m=preloaded();
+  m.temporaryId=RPM;m.failId=WING;m.wrappedId=TEMP;a.connect(m);pump();
+  CarPropertyManager.CarPropertyEventListener rejected=m.captured;
+  assert t.rpm==-1 && t.coolant==MISSING && t.spoiler==-1 && t.lateral==0;
+  assert Handler.delayed.size()==1 && m.registrations.size()==4 && m.ownListeners()==1;
+  m.temporaryId=m.failId=m.wrappedId=0;
+  for(int i=0;i<100;i++)a.changed();pump();
+  assert m.registrations.size()==4 && Handler.delayed.size()==1;
+  Handler.expire();pump();
+  assert m.registrations.equals(Arrays.asList(RPM,ACCEL,TEMP,WING,RPM,WING));
+  assert a.gets==1 && t.rpm==3200 && t.spoiler==67 && t.coolant==MISSING && m.ownListeners()==3;
+  rejected.onChangeEvent(sample(WING,3,101));pump();
+  assert t.spoiler==67:"a stale callback was reused after retry";
+  assert Handler.delayed.isEmpty() && m.reads.isEmpty();
+  Manager denied=preloaded();denied.throwId=RPM;denied.wrappedId=TEMP;a.connect(denied);pump();
+  assert Handler.delayed.isEmpty() && denied.registrations.size()==4;
+  Manager permanent=preloaded();permanent.temporaryId=RPM;a.connect(permanent);pump();
+  Handler.expire();pump();Handler.expire();pump();
+  assert permanent.registrations.size()==5 && Handler.delayed.isEmpty():"an unavailable sensor turned into polling";
+  Manager superseded=preloaded();superseded.failId=RPM;a.connect(superseded);pump();
+  assert Handler.delayed.size()==1;
+  Manager fresh=preloaded();a.connect(fresh);pump();
+  assert Handler.delayed.isEmpty() && t.rpm==3200;
+  assert superseded.ownListeners()==0 && superseded.registrations.size()==4;
+  Manager closing=preloaded();closing.temporaryId=RPM;a.connect(closing);pump();
+  assert Handler.delayed.size()==1;
+  feed.close();pump();Handler.expire();pump();
+  assert closing.ownListeners()==0 && closing.registrations.size()==4 && Handler.delayed.isEmpty();
+  assertEmpty(t);
+ }
+ static void telemetryDisconnectDuringSetup()throws Exception {
+  SprintTelemetry t=new SprintTelemetry();TelemetryFeed feed=new TelemetryFeed(new Context(),t);pump();
+  CarServiceAdapter a=CarServiceAdapter.last;Manager blocked=preloaded();blocked.blockId=WING;
+  a.connect(blocked);Handler.drain();assert blocked.entered.await(5,TimeUnit.SECONDS);
+  try{
+   Handler.drain();assert t.coolant==84 && t.rpm==3200;
+   a.disconnect();Handler.drain();assertEmpty(t);
+   blocked.fire(TEMP,0,0,++SystemClock.now,184);Handler.drain();assertEmpty(t);
+  }finally{blocked.release.countDown();}
+  pump();assert blocked.ownListeners()==0;assertEmpty(t);
+  Manager fresh=preloaded();a.connect(fresh);pump();assert t.coolant==84 && t.spoiler==67;
+  feed.close();pump();assertEmpty(t);
+ }
+ static void telemetryFallback()throws Exception {
+  SprintTelemetry t=new SprintTelemetry();TelemetryFeed feed=new TelemetryFeed(new Context(),t);pump();
+  CarServiceAdapter a=CarServiceAdapter.last;Manager m=new Manager();
+  m.fallback.put(TEMP+":0",180);m.fallback.put(WING+":3",26);m.fallback.put(WING+":4",3);
+  a.connect(m);pump();
+  assert m.reads.size()==3 && m.reads.containsAll(Arrays.asList(TEMP+":0",WING+":3",WING+":4")):m.reads;
+  assert t.rpm==-1&&t.coolant==87&&t.spoiler==25;
+  m.fire(WING,3,0,++SystemClock.now,101);pump();assert t.spoiler==100;
+  m.fire(WING,3,0,++SystemClock.now,1);pump();assert t.spoiler==0;
+  m.fire(WING,6,0,++SystemClock.now,50);pump();assert t.spoiler==0;
+  m.fire(TEMP,0,0,++SystemClock.now,184);pump();assert t.coolant==90;
+  assert m.reads.size()==3;
+  Manager partial=preloaded();partial.extraInitial=null;partial.fallback.put(WING+":4",1);
+  a.connect(partial);pump();
+  assert partial.reads.equals(Collections.singletonList(WING+":4")) && t.spoiler==67;
+  Manager race=preloaded();race.initial.remove(TEMP);race.fallback.put(TEMP+":0",180);
+  race.readHook=()->race.fire(TEMP,0,0,++SystemClock.now,184);
+  a.connect(race);pump();assert t.coolant==90:"a late cache reply overwrote the live callback";
+  Manager rejected=new Manager();rejected.failId=WING;rejected.throwId=TEMP;a.connect(rejected);pump();
+  assert rejected.reads.isEmpty():"a failed registration must not be bypassed by a fallback read";
+  feed.close();pump();assert rejected.ownListeners()==0&&a.closes==1;
+ }
+ static void telemetryAlongsideSpeed()throws Exception {
+  Sprint run=new Sprint();SprintSpeed speed=open(run);CarServiceAdapter speedAdapter=CarServiceAdapter.last;
+  Manager m=preloaded();m.initialValues();speedAdapter.connect(m);pump();assert run.kmh==12.5;
+  SprintTelemetry t=new SprintTelemetry();TelemetryFeed feed=new TelemetryFeed(new Context(),t);pump();
+  CarServiceAdapter a=CarServiceAdapter.last;
+  // This adapter shares the manager with the actual speed subscription below.
+  a.otherListeners=3;a.connect(m);pump();
+  assert m.ownListeners()==7&&t.rpm==3200;
+  CarPropertyManager.CarPropertyEventListener retired=m.listeners.get(RPM).iterator().next();
+  feed.close();pump();
+  assert a.closes==1&&speedAdapter.closes==0&&m.ownListeners()==3;
+  assert m.unregistrations.size()==4&&m.unregistrations.containsAll(Arrays.asList(RPM,TEMP,ACCEL,WING));
+  assertEmpty(t);retired.onChangeEvent(sample(RPM,0,6000f));
+  m.fire(Manager.SPEED,0,0,++SystemClock.now,53f);pump();assert run.kmh==53;assertEmpty(t);
+  // A slow optional registration cannot block speed or keep its client alive after close.
+  SprintTelemetry waiting=new SprintTelemetry();TelemetryFeed stalled=new TelemetryFeed(new Context(),waiting);pump();
+  CarServiceAdapter blocked=CarServiceAdapter.last;blocked.otherListeners=3;
+  m.blockId=RPM;blocked.connect(m);Handler.drain();assert m.entered.await(5,TimeUnit.SECONDS);
+  try{
+   m.fire(Manager.SPEED,0,0,++SystemClock.now,56f);Handler.drain();assert run.kmh==56;
+   stalled.close();assert blocked.closes==0;assertEmpty(waiting);
+  }finally{m.release.countDown();}
+  pump();assert blocked.closes==1&&m.ownListeners()==3;assertEmpty(waiting);
+  close(speed);assert m.ownListeners()==0&&speedAdapter.closes==1;
+ }
  public static void main(String[] args)throws Exception {
   assert SprintSpeedTest.class.desiredAssertionStatus();Looper.getMainLooper();
   Field field=SprintSpeed.class.getDeclaredField("worker");field.setAccessible(true);worker=(ExecutorService)field.get(null);
@@ -294,7 +464,12 @@ public class SprintSpeedTest {
    initialAndSteady();reconnectAndQueuedCallbacks();partialFailures();initialAndErrorOrdering();timeoutAndStatuses();
    closeDuringRegistration();generationDuringSetup();sharedConsumer();nativeWrappedDenial();transientCleanup();
    System.out.println("OK production SprintSpeed: OEM adapter, three signals, buffered initial data, metadata, per-generation callbacks, reconnect, partial failure, close/register race, shared consumer");
-  }finally{worker.shutdownNow();}
+   Field telemetry=TelemetryFeed.class.getDeclaredField("worker");telemetry.setAccessible(true);
+   telemetryWorker=(ExecutorService)telemetry.get(null);
+   telemetryPending();telemetryReconnect();telemetryRetry();telemetryDisconnectDuringSetup();
+   telemetryFallback();telemetryAlongsideSpeed();
+   System.out.println("OK TelemetryFeed: both wing areas, independent registration, bounded initial reads, generation reset and stale callbacks, release alongside speed");
+  }finally{worker.shutdownNow();if(telemetryWorker!=null)telemetryWorker.shutdownNow();}
  }
 }
 '''
@@ -308,6 +483,6 @@ with TemporaryDirectory() as directory:
         path.write_text(body)
         paths.append(path)
     subprocess.run([tools / 'javac', '--release', '8', '-Xlint:-options', '-d', folder,
-                    *paths, root / 'SprintSpeed.java'], check=True)
+                    *paths, root / 'SprintSpeed.java', root / 'TelemetryFeed.java', root / 'SprintTelemetry.java'], check=True)
     subprocess.run([tools / 'java', '-ea', '-cp', folder, 'dev.univ.nyanplay.SprintSpeedTest'],
                    check=True, timeout=30)

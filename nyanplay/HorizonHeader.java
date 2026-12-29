@@ -137,11 +137,9 @@ final class HorizonHeader {
         if(known){
             label(c,active?"Вкл.":"Выкл.",compact?1753:1638,81,compact?78:66,25,
                     active?PALE:0xffdce1ea,Paint.Align.RIGHT,bold);
-            if(!compact && disabled){
-                label(c,"—",1690,81,62,28,MIST,Paint.Align.CENTER,normal);
-            }else if(!compact){
+            if(!compact){
                 capsule(c,1651,49.5f,1729,92.5f,null,active?0xffff9b50:0xff54575f,0x24ffffff);
-                p.setColor(0xfffafaf8);
+                p.setColor(disabled || !active?0xffc7cbd3:0xfffafaf8);
                 c.drawCircle(active?1707.5f:1672.5f,71,17,p);
             }
         }else{

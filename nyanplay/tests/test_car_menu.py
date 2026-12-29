@@ -10,8 +10,32 @@ source = (root.parent/'LIVI-main/android/app/src/main/java/dev/fio/livi/LiviActi
 start = source.index('    private void openCarPlaySettings(String failure) {')
 end = source.index('\n    private void updateHome()', start)
 method = source[start:end].replace('private void openCarPlaySettings', 'public void openCarPlaySettings')
+menu = (root/'CarMenu.java').read_text()
+tiles = menu[menu.index('    private void buildTiles('):menu.index('    private void tile(')]
+assert tiles.count('tile(tiles,')==2 and 'LaunchSession.AUTO' not in tiles and 'Switch' not in tiles
+settings = (root/'PlaySettings.java').read_text()
+vehicle = settings[settings.index('    private void vehicle()'):settings.index('    private static final int MIC_PERMISSION')]
+toggles = settings[settings.index('    private LinearLayout toggle('):settings.index('    interface Choice')]
 files = {
-'android/content/Context.java': 'package android.content; public class Context {}',
+'android/content/SharedPreferences.java': '''package android.content;
+public interface SharedPreferences {
+ boolean getBoolean(String key,boolean fallback);
+ Editor edit();
+ interface Editor {Editor putBoolean(String key,boolean value);void apply();}
+}''',
+'android/content/Context.java': '''package android.content;
+public class Context {
+ public static final int MODE_PRIVATE=0;
+ public static class Store implements SharedPreferences,SharedPreferences.Editor {
+  public java.util.Map<String,Boolean> values=new java.util.HashMap<>();
+  public boolean getBoolean(String k,boolean fallback){return values.getOrDefault(k,fallback);}
+  public Editor edit(){return this;}
+  public Editor putBoolean(String k,boolean value){values.put(k,value);return this;}
+  public void apply(){}
+ }
+ public static final Store sprint=new Store();
+ public SharedPreferences getSharedPreferences(String name,int mode){assert name.equals("sprint") && mode==0;return sprint;}
+}''',
 'android/content/Intent.java': '''package android.content;
 public class Intent {
  public static final int FLAG_ACTIVITY_SINGLE_TOP=0x20000000;
@@ -99,6 +123,62 @@ public class HostUiTest extends android.app.Activity {
   assert missing.attempts.size()==1; // Connection error never falls back into the menu.
  }
 }''',
+'dev/univ/nyanplay/VehicleUi.java': '''package dev.univ.nyanplay;
+import android.content.*;
+class VehicleUi extends Context {
+ static class View {static final int IMPORTANT_FOR_ACCESSIBILITY_NO=2;}
+ static class Switch {
+  boolean checked;
+  Switch(Context host){}
+  void setChecked(boolean value){checked=value;}
+  void toggle(){checked=!checked;}
+  boolean isChecked(){return checked;}
+  void setFocusable(boolean b){} void setClickable(boolean b){} void setImportantForAccessibility(int v){}
+ }
+ static class LinearLayout {
+  java.util.function.Consumer<View> click;
+  String label;
+  void setContentDescription(String s){label=s;}
+  void setOnClickListener(java.util.function.Consumer<View> c){click=c;}
+  void addView(Switch s){}
+ }
+ static class Glass {static void toggle(Object screen,Switch s){}}
+ static class SuperRaceService {
+  static final String KEY="race";
+  static String label(){return "";}
+  static void sync(Context c){throw new AssertionError();}
+ }
+ static class IsgMemory {static String controls(Context c){return "";}}
+ static class LocalWifiService {static void watch(Context c){throw new AssertionError();}}
+ static class BluetoothEqService {
+  static final String TONE="tone";
+  static void toneChanged(){throw new AssertionError();}
+  static String toneStatus(Context c){return "";}
+ }
+ static class HfpGainService {
+  static final String KEY="gain";
+  static void sync(Context c){throw new AssertionError();}
+  static String label(Context c){return "";}
+ }
+ static class Hint {void setText(String s){}}
+ Store prefs=new Store();
+ Object screen,list,toneStatus;
+ String raceStatus,isgStatus,section;
+ LinearLayout launch;
+ Hint gainNote;
+ boolean warning;
+ VehicleUi(){vehicle();}
+ void section(String title){section=title;}
+ String note(String s){if(s.contains("закрытой трассе") && s.contains("выключен"))warning=true;return s;}
+ LinearLayout setting(String title){
+  LinearLayout row=new LinearLayout();
+  if(title.contains("Launch Control")){assert section.equals("Super Purr") && launch==null;launch=row;}
+  return row;
+ }
+ void putText(Object v,String s){}
+ void add(Object list,LinearLayout row,int height,int gap){}
+''' + toggles + vehicle + '''
+}''',
 'dev/univ/nyanplay/MenuTest.java': '''package dev.univ.nyanplay;
 public class MenuTest {
  public static void main(String[] args){
@@ -112,13 +192,22 @@ public class MenuTest {
    menu.openPage(page);assert menu.attempts.size()==1; // Double tap is ignored.
   }
   CarMenu opted=new CarMenu();
-  try{
-   java.lang.reflect.Field field=CarMenu.class.getDeclaredField("launchOnEntry");
-   field.setAccessible(true);field.setBoolean(opted,true);
-  }catch(ReflectiveOperationException e){throw new AssertionError(e);}
+  VehicleUi vehicle=new VehicleUi();
+  assert vehicle.warning && vehicle.launch.label.endsWith("выключено") && vehicle.sprint.values.isEmpty();
+  vehicle.launch.click.accept(null);
+  assert vehicle.launch.label.endsWith("включено") && vehicle.prefs.values.isEmpty();
+  assert vehicle.sprint.values.get("launch_while_open");
+  VehicleUi reopened=new VehicleUi();
+  assert reopened.launch.label.endsWith("включено");
+  CarMenu settings=new CarMenu();settings.openPage(PlaySettings.class);
+  assert settings.attempts.get(0).getStringExtra(LaunchSession.ENTRY)==null;
   opted.openPage(SuperPurr.class);
   String ticket=opted.attempts.get(0).getStringExtra(LaunchSession.ENTRY);
   assert ticket!=null && LaunchSession.consume(ticket) && !LaunchSession.consume(ticket);
+  reopened.launch.click.accept(null);
+  CarMenu off=new CarMenu();off.openPage(SuperPurr.class);
+  assert off.attempts.get(0).getStringExtra(LaunchSession.ENTRY)==null;
+  System.out.println("OK Vehicle settings → saved opt-in → Super Purr one-shot entry → saved opt-out");
   CarMenu denied=new CarMenu();denied.security=true;denied.openPage(SuperPurr.class);
   assert !denied.finished && denied.attempts.size()==1;
   CarMenu missing=new CarMenu();missing.missingAll=true;missing.openPage(PlaySettings.class);

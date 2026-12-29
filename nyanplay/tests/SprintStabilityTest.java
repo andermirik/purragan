@@ -44,8 +44,11 @@ public final class SprintStabilityTest {
         int attempt=sprint.attempt;
         double hundred=sprint.hundred,metres=sprint.metres,elapsed=sprint.elapsed;
         sprint.expire(ns(11.6));
-        check(sprint.phase==Sprint.Phase.STOPPED,"A true speed gap must stop standing integration");
+        check(sprint.recovering() && Double.isNaN(sprint.kmh),"Freeze until the second boundary arrives");
+        near(sprint.metres,metres,"Silence cannot add distance");
+        near(sprint.elapsed,elapsed,"Silence cannot add time");
         sample(sprint,11.7,90);sample(sprint,11.8,101);
+        check(sprint.phase==Sprint.Phase.STOPPED,"Do not bridge a large change or a threshold");
         check(sprint.attempt==attempt,"Rolling recross after gap must retain standing attempt");
         near(sprint.hundred,hundred,"Rolling recross after gap must retain 0-100");
         near(sprint.metres,metres,"No standing distance may be invented across speed gap");
@@ -132,7 +135,9 @@ public final class SprintStabilityTest {
         speedOnly.expire(ns(11.5));
         check(speedOnly.phase==Sprint.Phase.RUNNING,"500ms inclusive remains allowed for missing speed alone");
         speedOnly.expire(ns(11.500000001));
-        check(speedOnly.phase==Sprint.Phase.STOPPED,"Missing speed stops strictly beyond 500ms");
+        check(speedOnly.recovering() && Double.isNaN(speedOnly.kmh),"HUD expires strictly beyond 500ms");
+        speedOnly.expire(ns(12.000000001));
+        check(speedOnly.phase==Sprint.Phase.STOPPED && !speedOnly.recovering(),"No indefinite waiting for speed");
     }
 
     private static void missedStart(){

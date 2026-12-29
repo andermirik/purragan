@@ -323,7 +323,10 @@ public final class PlaySettings extends PhoneWindowActivity {
         return tail;
     }
     private LinearLayout toggle(String title,String key,boolean fallback) {
-        boolean current=prefs.getBoolean(key,fallback);
+        return toggle(title,prefs,key,fallback);
+    }
+    private LinearLayout toggle(String title,SharedPreferences store,String key,boolean fallback) {
+        boolean current=store.getBoolean(key,fallback);
         LinearLayout row=setting(title);
         Switch control=new Switch(this);
         control.setChecked(current);
@@ -335,7 +338,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         row.setContentDescription(title+(current?", включено":", выключено"));
         row.setOnClickListener(v->{
             control.toggle();
-            prefs.edit().putBoolean(key,control.isChecked()).apply();
+            store.edit().putBoolean(key,control.isChecked()).apply();
             if("boot".equals(key)) LocalWifiService.watch(this);
             if(BluetoothEqService.TONE.equals(key)){
                 BluetoothEqService.toneChanged();
@@ -860,6 +863,11 @@ public final class PlaySettings extends PhoneWindowActivity {
         toggle("Свой экран Super Race",SuperRaceService.KEY,true);
         toggle("Звуковой эффект Super Race","super_race_sound",true);
         raceStatus=note(SuperRaceService.label());
+
+        section("Super Purr");
+        toggle("Включать Launch Control при входе в Super Purr",getSharedPreferences("sprint",MODE_PRIVATE),LaunchSession.AUTO,false);
+        note("Только на закрытой трассе. Если Purragan включит режим, при выходе он запросит выключение.");
+
         isgStatus=IsgMemory.controls(this);
     }
 

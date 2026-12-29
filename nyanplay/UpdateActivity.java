@@ -100,15 +100,16 @@ final class UpdatePanel extends android.content.ContextWrapper {
     private volatile boolean closed;
     private Future<?> task;
     private File archive;
-    private static class Problem extends IOException {Problem(String message){super(message);}}
+    private static class Problem extends ReleaseDownload.Problem {Problem(String message){super(message);}}
 
     private static final class NoWifi extends Problem {
         NoWifi(){super("Нет подключения к Wi-Fi.");}
     }
 
     private static boolean offerConnection(Exception error){
-        return error instanceof NoWifi || error instanceof java.net.UnknownHostException
-                || error instanceof java.net.SocketTimeoutException || error instanceof java.net.SocketException;
+        Throwable cause=error instanceof ReleaseDownload.Problem && error.getCause()!=null?error.getCause():error;
+        return cause instanceof NoWifi || cause instanceof java.net.UnknownHostException
+                || cause instanceof java.net.SocketTimeoutException || cause instanceof java.net.SocketException;
     }
 
     private void connectionOffer(Exception error,boolean cached){
@@ -175,7 +176,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
             loading=false;
             show(catalog,offerConnection(e));
             offline=true;
-            status.setText((e instanceof Problem || e instanceof ReleaseDownload.Problem)?e.getMessage():"Загрузка прервалась. Проверьте Wi-Fi и попробуйте снова.");
+            status.setText(e instanceof ReleaseDownload.Problem?e.getMessage():"Загрузка прервалась. Проверьте Wi-Fi и попробуйте снова.");
             connectionOffer(e,catalog!=null);
         });
     }
@@ -209,7 +210,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
                 final JSONArray fallback=saved;
                 post(()->{
                     show(fallback,true);
-                    String reason=e instanceof Problem || e instanceof ReleaseDownload.Problem?
+                    String reason=e instanceof ReleaseDownload.Problem?
                             e.getMessage():"Не удалось обновить список версий.";
                     status.setText(reason+(fallback!=null?"    ·    Список сохранён ранее":""));
                     connectionOffer(e,fallback!=null);

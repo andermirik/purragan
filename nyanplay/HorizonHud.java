@@ -17,7 +17,11 @@ final class HorizonHud {
     private final int[] digits=new int[22];
     private final Split first=new Split(), rolling=new Split(), finish=new Split();
     private String progress="",remaining="",exitText="";
-    boolean retry;
+    boolean retry,lastZero;
+    SprintTelemetry gauges;
+    private boolean staleRevs,staleSide,staleAlong;
+    private int revs=-2,water,side,along,wing=-2;
+    private String rpmText,waterText,sideText,alongText,wingText;
     private int shownMetres=-1,exit=-1;
 
     /** Only format a label when a split or its baseline changes, never on a ticking clock. */
@@ -43,35 +47,37 @@ final class HorizonHud {
         boolean stopped=run.phase==Sprint.Phase.STOPPED;
         boolean standing=timed || done || stopped;
         boolean approximate=standing && run.estimated;
-        first.update(run.hundred,approximate?0:oldFirst);
+        boolean late=standing && run.lateStart, firstApproximate=standing && run.hundredEstimated();
+        boolean live=SprintReadout.showRolling(run);
+        first.update(run.hundred,firstApproximate?0:oldFirst);
         finish.update(done?run.elapsed:0,approximate?0:oldFinish);
-        rolling.update(run.twoHundred,oldRolling);
+        rolling.update(run.twoHundred,run.rollingEstimated?0:oldRolling);
         distance(c,run,distanceTenths,status,statusColor);
 
-        label(c,"Скорость",91,211,445,34,MIST,LEFT,false);
-        number(c,speedTenths<0?-1:speedTenths/10,false,87,381,128,440,false);
-        label(c,"км/ч",91,443,440,34,WHITE,LEFT,false);
+        label(c,lastZero?"Последняя скорость · км/ч":"Скорость · км/ч",91,202,450,32,MIST,LEFT,false);
+        number(c,lastZero?0:speedTenths<0?-1:speedTenths/10,false,87,352,120,440,false);
+        if(gauges!=null)instruments(c);
 
-        label(c,approximate?"400 м с первого отсчёта":stopped?"Время замера":"Время на 400 м",
-                1829,211,465,34,MIST,RIGHT,false);
-        long timer=standing?Math.round(run.elapsed*10):run.ready()?0:-1;
-        float width=number(c,timer,true,1765,381,123,approximate?320:380,true);
-        if(approximate)label(c,"≈",1752-width,342,58,56,ICE,RIGHT,false);
-        if(timer>=0)label(c,"с",1829,381,50,50,ICE,RIGHT,false);
+        label(c,late?"400 м с первого отсчёта":stopped?"Время замера":"Время на 400 м",
+                1829,202,465,32,MIST,RIGHT,false);
+        long timer=standing?Math.round(run.elapsed*10):run.atRestDisplay()?0:-1;
+        float width=number(c,timer,true,1765,339,110,approximate?320:380,true);
+        if(approximate)label(c,"≈",1752-width,307,58,56,ICE,RIGHT,false);
+        if(timer>=0)label(c,"с",1829,339,50,50,ICE,RIGHT,false);
         if(done && exit!=Math.round(run.exitKmh)){
             exit=(int)Math.round(run.exitKmh);
             exitText="На финише "+exit+" км/ч";
         }
-        label(c,done?exitText:stopped?"Прервано":finish.past,1829,443,445,29,ICE,RIGHT,false);
+        label(c,done?exitText:stopped?"Прервано":finish.past,1829,381,445,26,ICE,RIGHT,false);
 
         p.setColor(0x9a71717e);
         p.setStrokeWidth(1);
         c.drawLine(90,494,537,494,p);
         c.drawLine(1383,494,1830,494,p);
-        label(c,approximate?"До 100 с первого отсчёта":"0–100 км/ч",91,559,449,31,ICE,LEFT,false);
+        label(c,late?"До 100 с первого отсчёта":"0–100 км/ч",91,559,449,31,ICE,LEFT,false);
         long elapsed=run.hundred>0?Math.round(run.hundred*10):run.hundredEligible && timed?timer:-1;
         float start=90;
-        if(approximate && elapsed>=0){
+        if(firstApproximate && elapsed>=0){
             label(c,"≈",start,641,33,38,ICE,LEFT,false);
             start+=40;
         }
@@ -81,12 +87,12 @@ final class HorizonHud {
         String firstNote=done && run.hundred<=0 && run.hundredEligible?"Не достигнуто":first.note;
         label(c,firstNote,noteX,646,537-noteX,run.hundred>0?34:26,first.color,LEFT,run.hundred>0);
 
-        label(c,"100–200 км/ч",1829,559,445,31,ICE,RIGHT,false);
-        long second=run.rolling()?Math.round(run.rollingTime*10):
+        label(c,run.rollingEstimated && (live || run.twoHundred>0)?"≈ 100–200 км/ч":"100–200 км/ч",1829,559,445,31,ICE,RIGHT,false);
+        long second=live?Math.round(run.rollingTime*10):
                 run.twoHundred>0?Math.round(run.twoHundred*10):-1;
         number(c,second,true,1786,652,60,184,true);
         if(second>=0)label(c,"с",1829,652,32,32,MIST,RIGHT,false);
-        if(run.rolling()){
+        if(live){
             stopwatch(c);
             label(c,"Идёт замер",1455,643,135,27,PALE,LEFT,false);
         }else{
@@ -95,19 +101,78 @@ final class HorizonHud {
         }
     }
 
+    private static String gravity(int value){
+        if(value==SprintTelemetry.UNKNOWN)return "— g";
+        int n=Math.abs(value);
+        return (value<0?"−":value>0?"+":"")+(n/100)+","+(n/10%10)+(n%10)+" g";
+    }
+
+    private void instruments(Canvas c){
+        if(gauges.rpm!=revs || staleRevs!=gauges.rpmStale()){
+            staleRevs=gauges.rpmStale();
+            revs=gauges.rpm;
+            rpmText=(staleRevs?"посл. ":"")+(revs<0?"—":Integer.toString(revs))+" об/мин";
+        }
+        if(waterText==null || water!=gauges.coolant){
+            water=gauges.coolant;
+            waterText="ОЖ  "+(water==SprintTelemetry.UNKNOWN?"—":Integer.toString(water))+" °C";
+        }
+        label(c,rpmText,91,414,259,32,staleRevs?MIST:WHITE,LEFT,true);
+        label(c,waterText,537,414,181,29,ICE,RIGHT,false);
+        // Forty ticks, 200 rpm each, major divisions every 1000 rpm.
+        for(int i=0;i<40;i++){
+            int x=91+i*11;
+            p.setColor(revs>i*200?(staleRevs?MIST:AMBER):0xff3d414d);
+            c.drawRect(x,449-(i%5==0?11:0),x+8,465,p);
+        }
+
+        if(sideText==null || side!=gauges.lateral || staleSide!=gauges.lateralStale()){
+            staleSide=gauges.lateralStale();
+            side=gauges.lateral;
+            sideText=(staleSide?"посл. ":"")+gravity(side);
+        }
+        if(alongText==null || along!=gauges.longitudinal || staleAlong!=gauges.longitudinalStale()){
+            staleAlong=gauges.longitudinalStale();
+            along=gauges.longitudinal;
+            alongText=(staleAlong?"посл. ":"")+gravity(along);
+        }
+        label(c,"Продольная",1383,424,166,25,MIST,LEFT,false);
+        label(c,alongText,1383,466,166,33,staleAlong?MIST:WHITE,LEFT,true);
+        label(c,"Боковая",1829,424,166,25,MIST,RIGHT,false);
+        label(c,sideText,1829,466,166,33,staleSide?MIST:WHITE,RIGHT,true);
+        p.setColor(0xff515766);
+        c.drawCircle(1606,436,43,p);
+        p.setColor(0xff151923);
+        c.drawCircle(1606,436,41,p);
+        p.setColor(0xff515766);
+        p.setStrokeWidth(2);
+        c.drawLine(1566,436,1646,436,p);
+        c.drawLine(1606,396,1606,476,p);
+        if(side!=SprintTelemetry.UNKNOWN && along!=SprintTelemetry.UNKNOWN){
+            float scale=34f/(float)Math.max(100,Math.sqrt(side*side+along*along));
+            p.setColor(staleSide || staleAlong?MIST:AMBER);
+            c.drawCircle(1606+side*scale,436-along*scale,8,p);
+        }
+        if(wing!=gauges.spoiler){
+            wing=gauges.spoiler;
+            wingText="Спойлер  "+(wing<0?"—":wing+" %");
+        }
+        label(c,wingText,960,698,384,27,wing>0?PALE:ICE,CENTER,false);
+    }
+
     private void distance(Canvas c,Sprint run,int tenths,String status,int statusColor){
         boolean done=run.phase==Sprint.Phase.FINISHED,stopped=run.phase==Sprint.Phase.STOPPED;
         boolean idle=run.phase==Sprint.Phase.IDLE;
         if(done)tenths=4000;
         else if(stopped)tenths=(int)(run.metres*10);
-        else if(idle)tenths=run.ready()?0:-1;
+        else if(idle)tenths=run.atRestDisplay()?0:-1;
         else tenths=Math.min(tenths,3999);
         if(tenths>=0 && shownMetres!=tenths/10){
             shownMetres=tenths/10;
             progress=shownMetres+" из 400 м";
             remaining="Осталось "+(400-shownMetres)+" м";
         }
-        String title=done?"Финиш 400 м":idle?run.ready()?"Автозамер":run.fromRoll?"С хода":"Замер 400 м":
+        String title=done?"Финиш 400 м":idle?run.atRestDisplay()?"Автозамер":run.fromRoll && (SprintReadout.showRolling(run) || run.twoHundred>0)?"С хода":"Замер 400 м":
                 tenths<0?"400 м":progress;
         if(!retry)label(c,title,960,100,620,42,WHITE,CENTER,true);
         int color=done?GOOD:AMBER;
@@ -136,11 +201,11 @@ final class HorizonHud {
         else{
             statusColor=ICE;
             if(done){
-                note=run.estimated?"≈ С первого отсчёта":finish.note;
+                note=run.lateStart?"≈ С первого отсчёта":run.estimated?"≈ Восстановлен разрыв":finish.note;
                 statusColor=finish.color;
             }else if(stopped)note=run.reason.isEmpty()?"Замер прерван":run.reason;
-            else if(idle && run.ready())note="Замер с начала движения";
-            else if(run.fromRoll)note=run.rolling()?"Замер 100–200 км/ч":run.reason;
+            else if(idle && run.atRestDisplay())note="Замер с начала движения";
+            else if(run.fromRoll && SprintReadout.showRolling(run))note="Замер 100–200 км/ч";
             else note=tenths<0?"":remaining;
         }
         label(c,note,960,205,755,29,statusColor,CENTER,false);

@@ -9,6 +9,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -26,6 +27,11 @@ final class HorizonScene {
     private final Path clouds=new Path();
     private final float[] streaks=new float[4*285];
     private final Bitmap car,blink;
+    // The 640 × 320 nodpi artwork includes the raised blade. Draw that strip
+    // separately so its lower edge tracks the OEM position without a second wing.
+    private final Rect roof=new Rect(0,0,640,78),body=new Rect(0,105,640,320);
+    private final Rect blade=new Rect(132,78,508,91);
+    float spoiler=-1;
     private final Shader sky=vertical(0,410,
             new int[]{0xff090e19,0xff242238,0xff683544,0xffbb533e,0xfffc944c,0xffffe283},
             0,.36f,.57f,.69f,.85f,1);
@@ -308,6 +314,47 @@ final class HorizonScene {
         }
     }
 
+    private void drawCar(Canvas c,float cx,float y,float k){
+        rect.set(cx-320*k,y,cx+320*k,y+320*k);
+        rect.bottom=y+78*k;
+        c.drawBitmap(car,roof,rect,image);
+        rect.top=y+105*k;
+        rect.bottom=y+320*k;
+        c.drawBitmap(car,body,rect,image);
+        c.save();
+        c.translate(cx,y);
+        c.scale(k,k);
+        path.moveTo(-155,77);
+        path.lineTo(155,77);
+        path.lineTo(166,106);
+        path.lineTo(-166,106);
+        path.close();
+        flush(c,0xff191b26);
+        float lift=Math.max(0,spoiler)*.01f;
+        float top=98-20*lift;
+        for(int side=-1;side<=1;side+=2){
+            path.moveTo(side*154,77);
+            path.lineTo(side*174,106);
+            path.lineTo(side*162,106);
+            path.lineTo(side*149,77);
+            path.close();
+            flush(c,0xff545366);
+            if(spoiler<0)continue;
+            path.moveTo(side*92,top+6);
+            path.lineTo(side*132,top+6);
+            path.lineTo(side*116,106);
+            path.lineTo(side*95,106);
+            path.close();
+            flush(c,0xff080911);
+        }
+        if(spoiler>=0){
+            float half=169+19*lift;
+            rect.set(-half,top,half,106-15*lift);
+            c.drawBitmap(car,blade,rect,image);
+        }
+        c.restore();
+    }
+
     private void chase(Canvas c,float speed,float travel,float d,long now) {
         float k=FOCAL/d*.00504f,deck=CY+HEIGHT*FOCAL/d;
         float u=Math.min(1,speed/130);
@@ -325,8 +372,7 @@ final class HorizonScene {
         flush(c,0xffffffff);
         p.setShader(null);
         glow(c,shadow,cx,deck,318*k,52*k,245);
-        rect.set(cx-320*k,y-25*k,cx+320*k,y+295*k);
-        c.drawBitmap(car,null,rect,image);
+        drawCar(c,cx,y-25*k,k);
         if(speed>0 && now%5700L<115){
             rect.set(cx-32*k,y+32*k,cx+32*k,y+52*k);
             c.drawBitmap(blink,null,rect,image);

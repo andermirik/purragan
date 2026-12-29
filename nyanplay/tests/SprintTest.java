@@ -35,7 +35,7 @@ public class SprintTest {
         send(r,11,0);r.sample(ns(10),ns(11),0);
         assert r.measuring();
         r.expire(ns(11.51));
-        assert r.phase==Sprint.Phase.STOPPED && Double.isNaN(r.kmh);
+        assert r.phase==Sprint.Phase.RUNNING && r.recovering() && Double.isNaN(r.kmh);
         near(r.hundred,10); assert r.metres<400;
         send(r,12,100);assert r.phase==Sprint.Phase.STOPPED;
         send(r,12.1,0);send(r,12.5,0);
@@ -49,7 +49,8 @@ public class SprintTest {
         for(double v:new double[]{-5,321,Double.NaN,Double.POSITIVE_INFINITY}){
             r=ready();send(r,.1,v);assert !r.measuring() && Double.isNaN(r.kmh);
         }
-        r=ready();send(r,.2,2);send(r,.8,4);assert !r.measuring();
+        r=ready();send(r,.2,2);send(r,.8,4);assert r.measuring() && r.estimated && r.gapRecovered;
+        r=ready();send(r,.2,2);send(r,.8,6);assert !r.measuring();
         r=ready();r.sample(ns(.3),ns(.1),1);assert !r.measuring();
         r=ready();r.validity(false);assert !r.measuring();
         send(r,.1,0);send(r,.5,0);r.validity(true);send(r,.6,12);assert !r.measuring();
@@ -132,7 +133,10 @@ public class SprintTest {
             send(r,.25,low);send(r,.3,low);
             assert !r.rolling();near(r.kmh,low);
             assert low==0?!r.measuring():r.measuring();
-            send(r,.35,104);near(r.rollingTime,(104-100)*.05/(104-low));assert r.attempt==1;
+            send(r,.35,104);
+            if(low==0){assert !r.rolling();near(r.rollingTime,0);} // unconfirmed zero cannot be a new 100 crossing
+            else near(r.rollingTime,(104-100)*.05/(104-low));
+            assert r.attempt==1;
         }
         // Open at rest, already in D. Android may reorder initial property delivery.
         for(String order:new String[]{"SGV","SVG","VGS","VSG","GSV","GVS"}){

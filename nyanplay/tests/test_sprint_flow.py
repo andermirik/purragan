@@ -28,6 +28,50 @@ public class SprintFlowTest {
   SystemClock.now+=100000000L;event(manager,Manager.SPEED,value);run.expire(SystemClock.now);
  }
  static void near(double actual,double expected){assert Math.abs(actual-expected)<1e-6:actual+" != "+expected;}
+ static void duplicateFault()throws Exception {
+  Sprint run=new Sprint(()->{});
+  SprintSpeed feed=new SprintSpeed(new Context(),run);pump();
+  CarServiceAdapter adapter=CarServiceAdapter.last;Manager manager=new Manager();
+  adapter.connect(manager);pump();
+  event(manager,Manager.GEAR,new Object[]{0,3});event(manager,Manager.VALID,0);
+  speed(manager,run,0);speed(manager,run,12);
+  manager.fire(Manager.SPEED,0,1,SystemClock.now,12f);pump();
+  SystemClock.now+=600000000L;event(manager,Manager.SPEED,13f);
+  assert run.phase==Sprint.Phase.STOPPED && !run.gapRecovered:"HAL error at unchanged timestamp ignored";
+  feed.close();pump();
+ }
+ static void blockedWorker()throws Exception {
+  Sprint run=new Sprint(()->{});
+  SprintSpeed feed=new SprintSpeed(new Context(),run);pump();
+  CarServiceAdapter adapter=CarServiceAdapter.last;Manager manager=new Manager();
+  adapter.connect(manager);pump();
+  event(manager,Manager.GEAR,new Object[]{0,3});event(manager,Manager.VALID,0);speed(manager,run,0);
+  assert run.ready() && run.launchStopped(SystemClock.now);
+  CountDownLatch gate=new CountDownLatch(1);
+  worker.submit(()->{gate.await(5,TimeUnit.SECONDS);return null;});
+  try {
+   adapter.disconnect();Handler.drain();
+   assert !run.ready() && !run.launchStopped(SystemClock.now) && Double.isNaN(run.kmh):"stale zero retained on disconnect";
+  }finally{gate.countDown();feed.close();pump();}
+ }
+ static void gap()throws Exception {
+  Sprint run=new Sprint(()->{});
+  SprintSpeed feed=new SprintSpeed(new Context(),run);pump();
+  CarServiceAdapter adapter=CarServiceAdapter.last;Manager manager=new Manager();
+  adapter.connect(manager);pump();
+  event(manager,Manager.GEAR,new Object[]{0,3});event(manager,Manager.VALID,0);
+  speed(manager,run,0);
+  for(int i=1;i<=60;i++)speed(manager,run,i);
+  SystemClock.now+=600000000L;run.expire(SystemClock.now);
+  assert run.recovering() && !run.retry() && Double.isNaN(run.kmh);
+  near(run.elapsed,6);near(run.metres,50);
+  event(manager,Manager.SPEED,61f);
+  assert run.measuring() && run.estimated && !run.lateStart && run.gaps==1 && run.maxGapMs==600;
+  near(run.elapsed,6.6);near(run.metres,50+.6*121/7.2);
+  adapter.disconnect();pump();
+  assert !run.measuring() && !run.recovering() && run.phase==Sprint.Phase.STOPPED;
+  feed.close();pump();
+ }
  static void scenario(int lostProperty)throws Exception {
   int[] updates={0};Sprint run=new Sprint(()->updates[0]++);
   SprintSpeed feed=new SprintSpeed(new Context(),run);pump();
@@ -53,7 +97,9 @@ public class SprintFlowTest {
   if(lostProperty==Manager.GEAR)event(manager,Manager.GEAR,new Integer[]{0,3});
   else event(manager,Manager.VALID,0);
   speed(manager,run,90);speed(manager,run,101);
-  assert run.rolling() && run.rollingAttempt==oldRolling+1;
+  assert run.rolling() && run.rollingPending && run.rollingAttempt==oldRolling;
+  speed(manager,run,102);assert run.rolling() && run.rollingAttempt==oldRolling+1;
+  near(run.rollingTime,.1+.1/11);
   assert run.attempt==attempt;near(run.hundred,hundred);near(run.metres,metres);
   // A new native generation accepts its own feed and ignores captured old
   // callbacks, errors and timers even when their timestamps are fresh.
@@ -66,6 +112,17 @@ public class SprintFlowTest {
   obsolete.onChangeEvent(new CarPropertyValue<>(Manager.SPEED,0,0,SystemClock.now+1,45f));
   obsolete.onErrorEvent(Manager.VALID,0);if(oldTimer!=null)oldTimer.run();pump();
   near(run.kmh,33);assert block.equals(run.blocked());near(run.hundred,hundred);
+  // An on-change stop may deliver only one zero. Duplicate cached packets
+  // cannot make it a fresh start or authorize Launch Control.
+  speed(fresh,run,0);long parked=SystemClock.now;
+  SystemClock.now+=1000000000L;
+  fresh.fire(Manager.SPEED,0,0,parked,0f);pump();run.expire(SystemClock.now);
+  assert run.quietZero && !run.retry() && !run.launchStopped(SystemClock.now);
+  speed(fresh,run,4);assert run.estimated && run.attempt==attempt+1;
+  near(run.elapsed,0);near(run.metres,0);
+  for(int i=1;i<=200;i++)speed(fresh,run,Math.min(4+i,100));
+  assert run.phase==Sprint.Phase.FINISHED && run.attempt==attempt+1;
+  near(run.metres,400);near(run.elapsed,19.008);near(run.hundred,9.6);
   assert manager.ownListeners()==0 && manager.unregistrations.size()==3;
   assert fresh.registrations.size()==3 && adapter.gets==2;
   feed.close();pump();assert fresh.ownListeners()==0 && fresh.unregistrations.size()==3 && adapter.closes==1;
@@ -77,8 +134,8 @@ public class SprintFlowTest {
   assert SprintFlowTest.class.desiredAssertionStatus();Looper.getMainLooper();
   Field field=SprintSpeed.class.getDeclaredField("worker");field.setAccessible(true);worker=(ExecutorService)field.get(null);
   try {
-   scenario(Manager.GEAR);scenario(Manager.VALID);
-   System.out.println("OK real SprintSpeed + real Sprint: 0->110, GEAR/VALID gaps with fresh111..116 HUD, interrupted measurement retains standing result, 90->101 rolling recovery, reconnect rejects old callbacks, close unsubscribes");
+   scenario(Manager.GEAR);scenario(Manager.VALID);gap();blockedWorker();duplicateFault();
+   System.out.println("OK real SprintSpeed + real Sprint: 0->110, GEAR/VALID gaps with fresh111..116 HUD, interrupted measurement retains standing result, 90->101 rolling recovery, reconnect rejects old callbacks, one zero then 400 m, close unsubscribes");
   }finally{worker.shutdownNow();}
  }
 }

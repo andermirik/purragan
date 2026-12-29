@@ -26,6 +26,7 @@ final class SprintSpeed implements AutoCloseable {
     private final CarServiceAdapter adapter;
     private volatile Subscription subscription;
     private volatile boolean closed;
+    private long observedGeneration=Long.MIN_VALUE;
 
     SprintSpeed(Context context,Sprint sprint)throws Exception{
         this.sprint=sprint;
@@ -34,13 +35,24 @@ final class SprintSpeed implements AutoCloseable {
         changed();
     }
 
-    private void changed(){worker.execute(this::reconcile);}
+    // Adapter notifications run on MAIN. Don't let a blocking OEM call
+    // prolong a zero or an active measurement across a disconnect.
+    private void changed(){
+        if(closed)return;
+        long generation=adapter.generation();
+        if(observedGeneration!=generation){
+            observedGeneration=generation;
+            reset(adapter.isConnected()?WAIT_SPEED:connectionStatus(adapter.status()));
+        }
+        Subscription source=subscription;
+        if(source!=null && current(source))return;
+        worker.execute(()->reconcile(generation));
+    }
 
     // Only this queue creates, registers and retires listeners. Closing the
     // adapter after retirement also covers a close during a blocking register.
-    private void reconcile(){
-        if(closed)return;
-        long generation=adapter.generation();
+    private void reconcile(long generation){
+        if(closed || adapter.generation()!=generation)return;
         if(!adapter.isConnected()){
             retire();
             CarServiceAdapter.Status state=adapter.status();
@@ -143,7 +155,7 @@ final class SprintSpeed implements AutoCloseable {
 
     // The installed SDK wraps constructor failures (including permission
     // denials) in RuntimeException. Inspect types only, without payload logging.
-    private static boolean denied(Throwable error){
+    static boolean denied(Throwable error){
         Set<Throwable> visited=Collections.newSetFromMap(new IdentityHashMap<Throwable,Boolean>());
         for(Throwable cause=error;cause!=null && visited.add(cause);cause=cause.getCause())
             if(cause instanceof SecurityException)return true;

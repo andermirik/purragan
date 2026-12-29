@@ -4,7 +4,14 @@ package dev.univ.nyanplay;
 final class Sprint {
     enum Phase { IDLE, RUNNING, STOPPED, FINISHED }
     static final long GAP=500_000_000L;
+    // One extra sample window is for near-constant motion only. It never
+    // extends HUD freshness, a parking indication or permission to write LC.
+    private static final long RECOVERY_LIMIT=2*GAP;
+    private static final double STEADY_DELTA_KMH=3;
+    private static final double FINISH_EPSILON_M=1e-9;
     private static final long CONFIRM_REST=100_000_000L;
+    private static final int START_KMH=3;
+    static final int ROLLING_DISPLAY_KMH=102;
     Phase phase=Phase.IDLE;
     double kmh=Double.NaN,elapsed,metres,hundred,exitKmh,rollingTime,twoHundred;
     String reason="",speedIssue="Ждём скорость ГУ",gearIssue="Нет данных о передаче",validIssue="Ждём подтверждения скорости";
@@ -28,28 +35,42 @@ final class Sprint {
     private boolean gearMissing=true,reverse,invalid,moved,estimatedCandidate;
     private boolean initialSpeed;
     boolean quietZero,estimated,hundredEligible=true;
-    boolean fromRoll;
+    boolean lateStart,rollingEstimated,missedStart,gapRecovered;
+    String missedReason="";
+    private boolean exactHundred,lostAnchor,badSpeed;
+    private long pendingGap,candidateGap;
+    long maxGapMs;
+    int gaps;
+    boolean fromRoll,standaloneRolling,rollingPending;
+    double rollingPeak;
+    String rollingReason="";
     int attempt,rollingAttempt,launchSwitch,switchReading;
     private int candidateSwitch;
     private final Runnable changed;
     Sprint(Runnable changed){this.changed=changed;}
 
 
-    boolean retry(){return (!quietZero && Double.isNaN(kmh)) || !validIssue.isEmpty() || gearMissing;}
+    boolean retry(){return (!quietZero && !recovering() && Double.isNaN(kmh)) || !validIssue.isEmpty() || gearMissing;}
+    boolean recovering(){return pendingGap!=0;}
+    boolean hundredEstimated(){return estimated && !exactHundred;}
     boolean rolling(){return rollingStart>0;}
     boolean measuring(){return phase==Phase.RUNNING || rolling();}
     boolean stationary(){
         return zeroSince!=0 && (!moved || last-zeroSince>=CONFIRM_REST) && blocked().isEmpty();
     }
     boolean ready(){return kmh==0 && stationary();}
+    // Stable presentation while the OEM feed is quiet or confirming a new zero.
+    // Never used for timing, eligibility or the automatic LC switch.
+    boolean atRestDisplay(){return blocked().isEmpty() && (quietZero || zeroSince!=0 || starting());}
     boolean starting(){return candidate!=0;}
+    private boolean tentative(){return starting() || rollingPending;}
     void resetFeed(String why,String waiting){
         zeroExpiry=0;launchBlocked=true;
         unavailable(why);
         if(!gearMissing)departure++;
         gearMissing=true;reverse=false;gearIssue="Нет данных о передаче";
         validIssue=waiting;
-        invalid=moved=false;
+        invalid=moved=lostAnchor=false;
         initialSpeed=true;
         speedTime=last=0;
     }
@@ -60,15 +81,20 @@ final class Sprint {
     }
 
     void stop(String why){
-        if(measuring()){
+        if(recovering() && measuring() && !rollingPending)recordGap(pendingGap);
+        pendingGap=0;
+        if(!measuring() && (quietZero || zeroSince!=0 || starting()))lostAnchor=true;
+        if(measuring() && !rollingPending){
+            if(rolling())rollingReason=why;
+            if(phase==Phase.RUNNING || fromRoll)reason=why;
             if(phase==Phase.RUNNING)phase=Phase.STOPPED;
-            reason=why;
         }
         zeroSince=candidate=0;
         initialSpeed=quietZero=estimatedCandidate=false;
         previous=Double.NaN;
         rollingStart=0;
-        if(twoHundred==0)rollingTime=0;
+        rollingPending=false;
+        rollingTime=twoHundred;
     }
 
     void unavailable(String why){
@@ -82,8 +108,13 @@ final class Sprint {
     // can bridge a hole. expire() also runs when the source goes silent.
     void missed(String why,long now){
         zeroExpiry=0;departure++;
-        if(measuring())expire(now);
-        if(!measuring() && (stationary() || starting()) && now-last<=GAP){
+        if(measuring() || starting()){
+            // Malformed packets may still be skipped between two normal
+            // samples. Never grant the extra window across an actual error.
+            badSpeed=true;
+            expire(now);
+        }
+        if(!measuring() && (zeroSince!=0 || starting()) && now-last<=GAP){
             kmh=Double.NaN;
             return;
         }
@@ -95,14 +126,19 @@ final class Sprint {
     }
 
     void expire(long now){
-        if(measuring() && now-last>GAP){
-            String why=!validIssue.isEmpty()?validIssue:!gearIssue.isEmpty()?gearIssue:"Нет свежих данных скорости";
-            stop(why);
+        if((measuring() || starting()) && now-last>GAP){
+            kmh=Double.NaN;
+            pendingGap=now-last;
+            boolean firstGap=tentative()?candidateGap<=GAP:gaps==0;
+            if(pendingGap<=RECOVERY_LIMIT && !badSpeed && firstGap && blocked().isEmpty())return;
+            unavailable("Нет свежих данных скорости");
+            return;
         }
         if(now-speedTime<=GAP || (Double.isNaN(kmh) && zeroSince==0 && !starting()))return;
-        if(ready() && !measuring()){
-            // Some feeds only send changes at rest. Do not claim a fresh speed
-            // or count the time since that zero towards the next sprint.
+        if(zeroSince!=0 && kmh==0 && !measuring()){
+            // An on-change feed may stop after the very first zero, including
+            // after motion or before the initial GEAR/VALID callbacks. Preserve
+            // only the anchor. It is not a current speed or an exact start.
             quietZero=true;
             previous=kmh=Double.NaN;
             zeroSince=0;
@@ -120,7 +156,7 @@ final class Sprint {
         gearIssue=code==1?"Задний ход":gearMissing?"Нет данных о передаче":
                 code<3?"Нет передней передачи":"";
         if(!gearIssue.isEmpty()){
-            if(!reverse && !gearMissing && zeroSince!=0 && !measuring())return;
+            if(!reverse && !gearMissing && (zeroSince!=0 || quietZero) && !measuring())return;
             boolean opening=initialSpeed;
             stop(gearIssue);
             initialSpeed=opening;
@@ -141,8 +177,13 @@ final class Sprint {
 
     private void begin(double firstSpeed){
         attempt++;
-        fromRoll=false;
-        estimated=estimatedCandidate;
+        fromRoll=standaloneRolling=false;
+        lateStart=estimated=estimatedCandidate;
+        exactHundred=false;
+        commitCandidateGap();
+        estimated|=gapRecovered;
+        missedStart=false;
+        missedReason="";
         hundredEligible=!estimated || firstSpeed<100;
         phase=Phase.RUNNING;
         launchSwitch=candidateSwitch;
@@ -153,7 +194,58 @@ final class Sprint {
     private void beginRolling(){
         rollingAttempt++;
         fromRoll=attempt==0;
+        standaloneRolling=phase!=Phase.RUNNING;
+        rollingPeak=0;
+        rollingReason="";
+        rollingEstimated=false;
+        if(standaloneRolling){
+            commitCandidateGap();
+            rollingEstimated=gapRecovered;
+            missedStart=false;
+            missedReason="";
+            if(fromRoll)reason="";
+        }
         rollingTime=twoHundred=0;
+    }
+
+    private void commitCandidateGap(){
+        gapRecovered=candidateGap>GAP;
+        gaps=gapRecovered?1:0;
+        maxGapMs=candidateGap/1_000_000L;
+    }
+
+    private void recordGap(long nanos){
+        pendingGap=0;
+        gaps++;
+        maxGapMs=Math.max(maxGapMs,nanos/1_000_000L);
+    }
+
+    private static boolean crosses(double a,double b,int split){
+        return (a<split)!=(b<split);
+    }
+
+    private void resumeGap(long interval,double speed){
+        // A delayed but in-order event can still be within the exact interval.
+        if(interval<=GAP){pendingGap=0;return;}
+        if(tentative())pendingGap=0;
+        else recordGap(interval);
+        if(speed<=0 || Math.abs(speed-previous)>STEADY_DELTA_KMH
+                || crosses(previous,speed,100) || crosses(previous,speed,200)){
+            stop("Разрыв данных скорости");
+            return;
+        }
+        // Keep a tentative start's gap separate from the previous result
+        // until accept() commits the new attempt.
+        if(tentative())return;
+        gapRecovered=true;
+        if(phase==Phase.RUNNING)estimated=true;
+        if(rolling())rollingEstimated=true;
+    }
+
+    private void missedStart(String why){
+        missedStart=true;
+        missedReason=why;
+        if(phase==Phase.IDLE)reason=why;
     }
 
     // C281 consumers use the raw 0..320 scale. Keep OEM units at the input boundary.
@@ -168,27 +260,42 @@ final class Sprint {
             quietZero=true;
             return;
         }
-        if(time>0 && time<=speedTime)return;
+        // HAL may change the validity of the last value without advancing its timestamp.
+        boolean validSpeed=Double.isFinite(speed) && speed>=0 && speed<=320;
+        if(time>0 && (time<speedTime || (time==speedTime && validSpeed)))return;
         if(time<=0 || time>now || now-time>GAP){missed("Нет свежих данных скорости",now);return;}
-        if(!Double.isFinite(speed) || speed<0 || speed>320){missed("Некорректная скорость",now);return;}
+        if(!validSpeed){missed("Некорректная скорость",now);return;}
         initialSpeed=false;
         if(time-last>GAP && last!=0 && !quietZero)expire(time);
+        if(recovering())resumeGap(time-last,speed);
+        badSpeed=false;
         zeroExpiry=speed==0?time+GAP:0;
         if(speed>0)departure++;
         speedTime=time;
         kmh=speed;
         speedIssue="";
-        if(quietZero){
+        if(lostAnchor && speed>0)missedStart("Начало движения пропущено · нужен новый ноль");
+        lostAnchor=false;
+        // Preserve the original low-speed allowance. Beyond it, reject an
+        // unconfirmed zero if the rebound exceeds 1 g plus quantization.
+        boolean single=zeroSince!=0 && !stationary();
+        if(quietZero || (speed>0 && single)){
+            long since=time-(single?zeroSince:last);
+            boolean plausible=since>=CONFIRM_REST && speed<=Math.max(START_KMH,1+9.80665*3.6*(time-last)*1e-9);
             quietZero=false;
-            if(speed>0 && blocked().isEmpty()){
+            // A second zero after silence confirms rest at the new timestamp.
+            if(speed==0)moved=false;
+            if(speed>0 && plausible && blocked().isEmpty()){
+                zeroSince=0;
                 candidate=time;
+                candidateGap=0;
                 estimatedCandidate=true;
                 candidateSwitch=switchReading;
                 creep=0;
                 last=time;
                 previous=kmh=speed;
                 moved=true;
-                if(speed>=3){
+                if(speed>=START_KMH){
                     begin(speed);
                     start=candidate;
                     candidate=0;
@@ -196,7 +303,11 @@ final class Sprint {
                 }
                 return;
             }
-            if(speed>0)reason="Начало движения пропущено · нужна остановка";
+            if(speed>0){
+                missedStart(!plausible?"Остановка не подтверждена":"Начало движения пропущено · нужна остановка");
+                zeroSince=0;
+                previous=Double.NaN; // A rejected zero cannot anchor a 100–200 crossing.
+            }
         }
         // Available boundary samples are evidence, not presumed glitches.
         // Integrate the final valid interval before ending the affected clock.
@@ -212,6 +323,8 @@ final class Sprint {
         // The three initial properties can arrive in any order. Keep a fresh
         // zero while waiting, but require forward gear and VALID before motion.
         if(speed==0 && !reverse && !invalid){
+            // A nudge from confirmed rest never reached the start threshold.
+            if(candidate!=0 && !estimatedCandidate)moved=false;
             if(zeroSince==0)zeroSince=time;
             candidate=0;
             previous=0;
@@ -221,7 +334,7 @@ final class Sprint {
             previous=speed;
         }
         if(!blocked().isEmpty()){
-            if(speed>0 && hadStart && !measuring())reason="Начало движения пропущено · нужна остановка";
+            if(speed>0 && hadStart && !measuring())missedStart("Начало движения пропущено · нужна остановка");
             if(zeroSince==0)previous=Double.NaN;
             return;
         }
@@ -230,13 +343,15 @@ final class Sprint {
         double interval=(prev+speed)*dt/7.2;
         if(prev==0 && speed>0 && wasStill){
             candidate=prevTime;
+            candidateGap=0;
             estimatedCandidate=false;
             candidateSwitch=switchReading;
             creep=0;
         }
         if(candidate!=0){
+            candidateGap=Math.max(candidateGap,time-prevTime);
             // Preserve the last result during a small nudge. Count all motion from zero.
-            if(speed<3){
+            if(speed<START_KMH){
                 creep+=interval;
                 if(creep>=400)candidate=0;
                 return;
@@ -249,13 +364,35 @@ final class Sprint {
 
         // Do not truncate this interval at 400 m. A rolling split can outlive that finish.
         if(prev<100 && speed>=100){
-            beginRolling();
             rollingStart=prevTime*1e-9+dt*(100-prev)/(speed-prev);
+            rollingPending=phase!=Phase.RUNNING;
+            if(rollingPending)candidateGap=0;
+            else beginRolling();
         }
+        // Keep the crossing timestamp, but don't replace the preceding
+        // results and diagnostics while cruising on the 100 km/h boundary.
+        if(rollingPending){
+            if(speed<100){
+                rollingPending=false;
+                rollingStart=0;
+                rollingTime=twoHundred;
+                return;
+            }
+            candidateGap=Math.max(candidateGap,time-prevTime);
+            if(speed<ROLLING_DISPLAY_KMH){
+                rollingTime=time*1e-9-rollingStart;
+                return;
+            }
+            rollingPending=false;
+            beginRolling();
+        }
+        if(measuring())maxGapMs=Math.max(maxGapMs,(time-prevTime)/1_000_000L);
         if(rolling()){
+            rollingPeak=Math.max(rollingPeak,speed);
             if(speed<100){
                 rollingTime=rollingStart=0;
-                if(fromRoll)reason="Скорость ниже 100 км/ч";
+                rollingReason="Скорость ниже 100 км/ч";
+                if(fromRoll)reason=rollingReason;
             }else if(speed>=200){
                 twoHundred=prevTime*1e-9+dt*(200-prev)/(speed-prev)-rollingStart;
                 rollingTime=twoHundred;
@@ -265,7 +402,8 @@ final class Sprint {
         if(phase!=Phase.RUNNING){changed.run();return;}
         double from=(prevTime-start)*1e-9;
         double portion=1;
-        if(metres+interval>=400){
+        boolean finish=metres+interval>=400-FINISH_EPSILON_M;
+        if(finish && metres+interval>400){
             // Exact distance crossing with linear velocity between the two samples.
             double remaining=(400-metres)*3.6/dt;
             portion=2*remaining/(prev+Math.sqrt(Math.max(0,prev*prev+2*(speed-prev)*remaining)));
@@ -273,11 +411,14 @@ final class Sprint {
         }
         if(hundredEligible && hundred==0 && prev<100 && speed>=100){
             double crossing=(100-prev)/(speed-prev);
-            if(crossing<=portion)hundred=from+dt*crossing;
+            if(crossing<=portion){
+                hundred=from+dt*crossing;
+                exactHundred=!estimated;
+            }
         }
         elapsed=from+dt*portion;
         metres+=interval;
-        if(metres>=400){
+        if(finish){
             metres=400;
             exitKmh=prev+(speed-prev)*portion;
             phase=Phase.FINISHED;

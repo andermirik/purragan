@@ -102,14 +102,18 @@ public class LaunchControl extends CarMenu {
 
     private void reflect(){
         Sprint run=dashboard.model();
-        boolean compact=run.measuring() || run.kmh>0;
+        boolean moving=run.measuring() || run.kmh>0;
+        // A brief nudge before the start threshold must not resize the header.
+        boolean compact=moving && !run.starting();
         int raw=session.raw();
         boolean pending=session.pending();
         String note=session.note();
         dashboard.switchReading(pending?0:raw);
         boolean writable=session.writable();
-        rocket.setEnabled(!compact && session.canPress());
-        boolean disabled=raw!=0 && !writable;
+        rocket.setEnabled(!moving && session.canPress());
+        // Freshness may alternate at every on-change zero. Keep the OFF
+        // readback visually neutral, independent of the command gate above.
+        boolean disabled=raw==1 && !writable;
         if(compact==instruments.compact && raw==instruments.raw && pending==instruments.pending
                 && instruments.artwork.disabled==disabled && instruments.note.equals(note))return;
         instruments.artwork.disabled=disabled;

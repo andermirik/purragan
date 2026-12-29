@@ -10,8 +10,9 @@ action = settings[settings.index('    void connectForUpdates()'):settings.index(
 assert 'connectionOffer(e,fallback!=null)' in panel
 assert 'connectionOffer(e,catalog!=null)' in panel
 source = """
+package dev.univ.nyanplay;
 import java.io.*;
-class Offer {
+class Offer extends ReleaseDownloadTest {
     static boolean held,switching;
     int page=5,connects;
     boolean installingInternet,installing;
@@ -29,7 +30,7 @@ class Offer {
     }
     static class Network extends NetworkCapabilities {Network(int v){transports=v;}}
     static class ConnectivityManager {
-        Network[] networks={};
+        volatile Network[] networks={};
         Network[] getAllNetworks(){return networks;}
         NetworkCapabilities getNetworkCapabilities(Network n){return n;}
     }
@@ -58,6 +59,76 @@ class Offer {
     void line(LinearLayout view,String s,int size,int color,int gap){}
     void setText(String s){message=s;}
 """ + methods + action + """
+    void transferLost(boolean duringRead)throws Exception {
+        folder=java.nio.file.Files.createTempDirectory("update-offer").toFile();
+        part=new File(folder,"out");
+        payload=new byte[1024*1024];
+        preparePayload();
+        cm.networks=duringRead?new Network[]{new Network(1)}:new Network[0];
+        java.util.concurrent.atomic.AtomicInteger selections=new java.util.concurrent.atomic.AtomicInteger();
+        Server server=new Server("disconnected"){
+            public void check()throws IOException{wifi();}
+            void afterRead()throws IOException{
+                if(delivered.get()>payload.length/2){
+                    cm.networks=new Network[0];
+                    throw new java.net.SocketException("test");
+                }
+            }
+        };
+        ReleaseDownload transfer=new ReleaseDownload(folder,URL,payload.length,digest,"test",()->{
+            selections.incrementAndGet();
+            wifi();
+            return server;
+        },(n,s)->{});
+        click=null;held=duringRead;
+        try{transfer.download(part);throw new AssertionError();}
+        catch(IOException e){
+            assert e instanceof NoWifi && offerConnection(e):e.getClass();
+            connectionOffer(e,true);
+        }
+        assert selections.get()==1 && click!=null && message.startsWith("Нет Wi-Fi");
+        assert title.startsWith(duringRead?"Переподключиться":"Подключиться");
+        File parts=new File(folder,"release-parts");
+        long saved=0;
+        for(File piece:parts.listFiles())saved+=piece.length();
+        assert duringRead?(saved>0 && saved<payload.length):(saved==0 && server.ranges.isEmpty());
+        Server resume=new Server("resume");
+        run(resume,digest);
+        assert resume.delivered.get()==payload.length-saved;
+        java.nio.file.Files.delete(part.toPath());
+        java.nio.file.Files.delete(parts.toPath());
+        java.nio.file.Files.delete(folder.toPath());
+    }
+    void dns(boolean persistent)throws Exception {
+        folder=java.nio.file.Files.createTempDirectory("update-dns").toFile();
+        part=new File(folder,"out");
+        payload=new byte[1024*1024];
+        preparePayload();
+        cm.networks=new Network[]{new Network(1)};
+        Server server=new Server("dns");
+        java.util.concurrent.atomic.AtomicInteger attempts=new java.util.concurrent.atomic.AtomicInteger();
+        ReleaseDownload.Route route=new ReleaseDownload.Route(){
+            public void check()throws IOException{wifi();}
+            public javax.net.ssl.HttpsURLConnection open(java.net.URL url)throws IOException{
+                if(attempts.incrementAndGet()==1 || persistent)throw new java.net.UnknownHostException();
+                return server.open(url);
+            }
+        };
+        ReleaseDownload transfer=new ReleaseDownload(folder,URL,payload.length,digest,"test",()->route,(n,s)->{});
+        click=null;held=true;
+        try{
+            assert transfer.download(part).equals(digest);
+            assert !persistent && attempts.get()==5 && server.delivered.get()==payload.length;
+        }catch(IOException e){
+            assert persistent && attempts.get()>1 && attempts.get()<=8:attempts.get();
+            assert server.ranges.isEmpty() && offerConnection(e):e.getClass();
+            connectionOffer(e,true);
+            assert click!=null && title.startsWith("Переподключиться") && message.startsWith("Нет связи с GitHub");
+        }
+        java.nio.file.Files.deleteIfExists(part.toPath());
+        java.nio.file.Files.delete(new File(folder,"release-parts").toPath());
+        java.nio.file.Files.delete(folder.toPath());
+    }
     void run() throws Exception {
         connectionOffer(new Problem("HTTP 403"),true);
         connectionOffer(new IOException("catalog"),false);
@@ -78,12 +149,17 @@ class Offer {
         try {wifi();throw new AssertionError();}catch(Problem e){assert !offerConnection(e);}
         switching=false;cm.networks=new Network[]{wifi,new Network(1)};
         try {wifi();throw new AssertionError();}catch(Problem e){assert !offerConnection(e);}
+        transferLost(false);
+        transferLost(true);
+        dns(false);
+        dns(true);
     }
     public static void main(String[] args)throws Exception {new Offer().run();}
 }
 """
 with tempfile.TemporaryDirectory() as work:
     Path(work, 'Offer.java').write_text(source)
-    subprocess.run(['javac', 'Offer.java'], cwd=work, check=True)
-    subprocess.run(['java', '-ea', 'Offer'], cwd=work, check=True)
-print("OK updates: explicit hotspot connection, cached/offline, reconnect, busy, Wi-Fi route and API errors")
+    subprocess.run(['javac', '-d', work, 'Offer.java', str(Path('ReleaseDownload.java').resolve()),
+                    str(Path('tests/ReleaseDownloadTest.java').resolve())], cwd=work, check=True)
+    subprocess.run(['java', '-ea', 'dev.univ.nyanplay.Offer'], cwd=work, check=True, timeout=10)
+print("OK updates: explicit hotspot connection, cached/offline, reconnect before and during download, preserved parts, transient and persistent DNS errors, busy, Wi-Fi route and API errors")

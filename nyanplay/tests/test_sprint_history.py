@@ -13,7 +13,7 @@ import java.util.*;
 class SystemClock {static long elapsedRealtime(){return 1000;}}
 class View {
  static final int VISIBLE=0,GONE=8;int invalidations;String text="";
- void setVisibility(int value){}void invalidate(){invalidations++;}
+ int visibility=GONE;int getVisibility(){return visibility;}void setVisibility(int value){visibility=value;}void invalidate(){invalidations++;}
  String getText(){return text;}void setText(String value){text=value;}
 }
 public class HistoryTest {
@@ -31,7 +31,8 @@ public class HistoryTest {
  }
  static class Panel {
   final Prefs history=new Prefs();final Sprint run=new Sprint(this::recordSplits);
-  double oldFirst,oldFinish,oldExit,oldRolling;int oldSwitch,attempt,rollingAttempt;
+  double oldFirst,oldFinish,oldExit,oldRolling,savedRollingTime;int oldSwitch,attempt,rollingAttempt,signals;
+  boolean details,lastMissed,lastRecovering;
   boolean comparisonChanged,savedFirst,savedFinish,savedRolling,showControls;
   boolean active,lastWarning,lastReady,lastStarting,lastQuiet,lastRolling;
   int distanceAttempt=-1,lastAttempt;long nextMetrics;String speedText,lastBlock,lastReason;
@@ -44,7 +45,7 @@ public class HistoryTest {
   if(!Double.isFinite(actual)||Math.abs(actual-expected)>1e-6)throw new AssertionError(actual+" != "+expected);
  }
  public static void main(String[] args){
-  Panel p=new Panel();p.history.values.put("hundred",11);p.history.values.put("finish",20);
+  Panel p=new Panel();p.savedRollingTime=8;p.history.values.put("hundred",11);p.history.values.put("finish",20);
   p.history.values.put("exit",100);p.history.values.put("switch",1);p.history.values.put("rolling",8);
   p.run.attempt=1;p.run.phase=Sprint.Phase.RUNNING;p.recordSplits();
   near(p.oldFirst,11);near(p.oldFinish,20);

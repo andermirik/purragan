@@ -110,6 +110,9 @@ final class LaunchSession {
         if(raw()==0)return message.isEmpty()?"Коснись, чтобы проверить":message;
         if(!LaunchControlBridge.Runner.currentCommands(snapshot))return "Перезапусти ГУ для управления";
         if(!capable())return "Проверь зажигание";
+        // An on-change rest feed can be silent between zeros. Keep the readback
+        // caption stable. canPress(), writable() and dispatch still require fresh data.
+        if(raw()==2 && feed!=null && (feed.quietZero || feed.starting()))return message;
         if(raw()==2 && (feed==null || !feed.launchStopped(port.nowNanos())))return "Нужна подтверждённая остановка";
         return raw()==2?message:"";
     }
