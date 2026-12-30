@@ -94,6 +94,7 @@ import android.content.*;
 class InternetSession {static boolean held;static boolean active(Context c){return held;}static void request(Context c,boolean enter,boolean open){assert !enter;assert !open;c.services++;}}
 class BluetoothEqService {static String BOOT="boot",WAKE="wake";static void sync(Context c,boolean wake,String reason){}}
 class HfpGainService {static boolean refresh;static void sync(Context c,boolean wake){refresh=wake;}}
+class VoiceService {static int calls;static void sync(Context c){calls++;}}
 class IsgMemory {static int calls;static void sync(Context c){calls++;}}
 class SuperRaceService {static int calls;static void sync(Context c){calls++;}}
 class MainActivity {static boolean hotspot(){return false;}}
@@ -113,11 +114,11 @@ public class BootTest {
         for(boolean phone:new boolean[]{false,true}) for(boolean boot:new boolean[]{false,true})
         for(boolean local:new boolean[]{false,true}) for(boolean wired:new boolean[]{false,true}) {
             Context c=new Context();
-            SuperRaceService.calls=0;IsgMemory.calls=0;HfpGainService.refresh=false;
+            SuperRaceService.calls=0;IsgMemory.calls=0;VoiceService.calls=0;HfpGainService.refresh=false;
             android.provider.Settings.Global.state=wired?"active":"invalid";
             PlaySettings.local=local; PlaySettings.phone=phone; PlaySettings.boot=boot;
             receiver.onReceive(c,new Intent(c,MainActivity.class).setAction(action));
-            assert SuperRaceService.calls==1 && IsgMemory.calls==1 && HfpGainService.refresh;
+            assert SuperRaceService.calls==1 && VoiceService.calls==1 && IsgMemory.calls==1 && HfpGainService.refresh;
             boolean adb=local&&!phone&&!wired;
             assert c.services==(adb?1:0);
             assert c.launches==(!wired&&boot?1:0);
@@ -126,8 +127,9 @@ public class BootTest {
         }
         PlaySettings.boot=true;
         Context update=new Context();
+        VoiceService.calls=0;
         receiver.onReceive(update,new Intent(update,MainActivity.class).setAction(Intent.ACTION_MY_PACKAGE_REPLACED));
-        assert update.watches==1 && update.launches==0 && update.services==0 && update.tethers==0;
+        assert VoiceService.calls==1 && update.watches==1 && update.launches==0 && update.services==0 && update.tethers==0;
         for(boolean boot:new boolean[]{false,true}) {
             InternetSession.held=true;PlaySettings.boot=boot;
             Context held=new Context();

@@ -22,7 +22,8 @@ public final class PlaySettings extends PhoneWindowActivity {
     static final String PREFERENCES="nyanplay";
     static final String WIFI_AUDIO="carplay", BLUETOOTH_AUDIO="bluetooth", HYBRID="hybrid";
     private static final int GOLD=0xffffc476;
-    private static final int MIC=4, INTERNET=6, VEHICLE=7;
+    private static final int MIC=4, INTERNET=6, VEHICLE=7, VOICE=8;
+    private VoiceSettings assistant;
     private static final int RAIL_WIDTH=318;
     // IDs are saved in instance state. The display order is independent of them.
     private static final class Tab {
@@ -36,6 +37,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         new Tab(0,"Сеть CarPlay","purr_network","nav_wifi"),
         new Tab(1,"Звук и запуск","purr_sound","nav_audio"),
         new Tab(MIC,"Микрофон","purr_mic","nav_mic"),
+        new Tab(VOICE,"Голосовой помощник","purr_mic","nav_voice"),
         new Tab(2,"Экран CarPlay","purr_display","nav_display"),
         new Tab(VEHICLE,"Автомобиль","purr_car","nav_car"),
         new Tab(INTERNET,"Интернет с iPhone","purr_wifi","nav_phone"),
@@ -243,6 +245,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             if(page==5)releases.resume();
             if(page==1)showEq();
             if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
+            if(page==VOICE)assistant.refresh();
             if(page==INTERNET)refreshInternet();
             if(page==MIC)enterMic();
             if(page==0) { startCheck(); updateNetworkUi(); }
@@ -263,6 +266,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             case 5: updates(current.sync); break;
             case INTERNET: internet(); break;
             case VEHICLE: vehicle(); break;
+            case VOICE: assistant=new VoiceSettings(this); break;
         }
     }
 
@@ -330,24 +334,17 @@ public final class PlaySettings extends PhoneWindowActivity {
         add(list,row,70,6);
         return tail;
     }
-    private LinearLayout toggle(String title,String key,boolean fallback) {
+    LinearLayout toggle(String title,String key,boolean fallback) {
         return toggle(title,prefs,key,fallback);
     }
     private LinearLayout toggle(String title,SharedPreferences store,String key,boolean fallback) {
-        boolean current=store.getBoolean(key,fallback);
-        LinearLayout row=setting(title);
         Switch control=new Switch(this);
-        control.setChecked(current);
-        control.setFocusable(false);
-        control.setClickable(false);
-        control.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        Glass.toggle(screen,control);
-        row.addView(control);
-        row.setContentDescription(title+(current?", включено":", выключено"));
+        LinearLayout row=switchRow(title,store.getBoolean(key,fallback),control);
         row.setOnClickListener(v->{
             control.toggle();
             store.edit().putBoolean(key,control.isChecked()).apply();
             if("boot".equals(key)) LocalWifiService.watch(this);
+            if(VoiceService.KEEP.equals(key)) VoiceService.memoryChanged();
             if(BluetoothEqService.TONE.equals(key)){
                 BluetoothEqService.toneChanged();
                 putText(toneStatus,BluetoothEqService.toneStatus(this));
@@ -359,6 +356,18 @@ public final class PlaySettings extends PhoneWindowActivity {
             }
             row.setContentDescription(title+(control.isChecked()?", включено":", выключено"));
         });
+        return row;
+    }
+
+    LinearLayout switchRow(String title,boolean current,Switch control){
+        LinearLayout row=setting(title);
+        control.setChecked(current);
+        control.setFocusable(false);
+        control.setClickable(false);
+        control.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        Glass.toggle(screen,control);
+        row.addView(control);
+        row.setContentDescription(title+(current?", включено":", выключено"));
         add(list,row,72,6);
         return row;
     }
@@ -1186,6 +1195,10 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants) {
         super.onRequestPermissionsResult(code,names,grants);
+        if(code==VoiceSettings.PERMISSION){
+            if(assistant!=null && page==VOICE)assistant.permissionResult();
+            return;
+        }
         if(code==SpectrumPanel.PERMISSION){
             if(spectrum!=null)spectrum.permissionResult();
             return;
@@ -1324,6 +1337,8 @@ public final class PlaySettings extends PhoneWindowActivity {
         super.onResume();
         dev.univ.nyanui.NyanHome.foreground(this,true);
         settingsActive=true;
+        VoiceService.sync(this);
+        if(page==VOICE)assistant.resume();
         if(page==1)showEq();
         if(page==5)releases.resume();
         if(page==MIC)enterMic();
@@ -1360,6 +1375,7 @@ public final class PlaySettings extends PhoneWindowActivity {
                 spectrum.refresh(proChoice && hasWindowFocus());
                 refreshSony();
             }
+            if(page==VOICE)assistant.refresh();
             if(page==INTERNET)refreshInternet();
             if(page!=0) {
                 screen.postDelayed(this,500);

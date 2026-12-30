@@ -28,6 +28,7 @@ public final class BootReceiver extends BroadcastReceiver {
         BluetoothEqService.sync(app,cold,cold?BluetoothEqService.BOOT:updated?"Обновление приложения":
                 intent.getBooleanExtra("internet_return",false)?"Возврат из обновлений":BluetoothEqService.WAKE);
         IsgMemory.sync(app);
+        VoiceService.sync(app);
         LocalWifiService.watch(app);
         // Package replacement kills the old registered wake receiver. Re-arm it
         // without treating an update as ignition or opening/playing anything.

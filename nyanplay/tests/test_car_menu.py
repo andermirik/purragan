@@ -15,7 +15,7 @@ tiles = menu[menu.index('    private void buildTiles('):menu.index('    private 
 assert tiles.count('tile(tiles,')==2 and 'LaunchSession.AUTO' not in tiles and 'Switch' not in tiles
 settings = (root/'PlaySettings.java').read_text()
 vehicle = settings[settings.index('    private void vehicle()'):settings.index('    private static final int MIC_PERMISSION')]
-toggles = settings[settings.index('    private LinearLayout toggle('):settings.index('    interface Choice')]
+toggles = settings[settings.index('    LinearLayout toggle('):settings.index('    interface Choice')]
 files = {
 'android/content/SharedPreferences.java': '''package android.content;
 public interface SharedPreferences {
@@ -143,6 +143,10 @@ class VehicleUi extends Context {
   void addView(Switch s){}
  }
  static class Glass {static void toggle(Object screen,Switch s){}}
+ static class VoiceService {
+  static final String KEEP="voice_keep_models";
+  static void memoryChanged(){throw new AssertionError();}
+ }
  static class SuperRaceService {
   static final String KEY="race";
   static String label(){return "";}

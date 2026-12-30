@@ -9,7 +9,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import javax.net.ssl.HttpsURLConnection;
 
-/** One instance per APK. UpdatePanel's single worker owns the directory across sessions. */
+/** One instance per asset. Callers give each download its own resumable directory. */
 final class ReleaseDownload {
     interface Route {
         HttpsURLConnection open(URL url) throws IOException;
@@ -353,7 +353,7 @@ final class ReleaseDownload {
         for(byte b:sha.digest())actual.append(String.format(Locale.ROOT,"%02x",b&255));
         if(part.length()!=size || (!digest.isEmpty() && !digest.equals(actual.toString()))){
             clear();
-            throw new Problem("Контрольная сумма APK не совпала. Скачайте заново.");
+            throw new Problem("Контрольная сумма файла не совпала. Скачайте заново.");
         }
         clear();
         return actual.toString();

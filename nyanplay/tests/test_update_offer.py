@@ -5,7 +5,7 @@ import subprocess
 
 panel = Path('UpdateActivity.java').read_text()
 settings = Path('PlaySettings.java').read_text()
-methods = panel[panel.index('    private static class Problem'):panel.index('    private void check(Network n)')]
+methods = panel[panel.index('    private static class Problem'):panel.index('    private ReleaseDownload.Route route()')]
 action = settings[settings.index('    void connectForUpdates()'):settings.index('    private void internet()')]
 assert 'connectionOffer(e,fallback!=null)' in panel
 assert 'connectionOffer(e,catalog!=null)' in panel
@@ -35,7 +35,8 @@ class Offer extends ReleaseDownloadTest {
         NetworkCapabilities getNetworkCapabilities(Network n){return n;}
     }
     ConnectivityManager cm=new ConnectivityManager();
-    ConnectivityManager getSystemService(int id){return cm;}
+    ConnectivityManager getSystemService(Class<ConnectivityManager> id){return cm;}
+    Network wifi()throws Problem{return wifi(this);}
     static class NyanHome {static int WHITE;}
     static class Glass {
         static Object button(Offer screen,String label,boolean primary,Runnable action){
@@ -58,7 +59,7 @@ class Offer extends ReleaseDownloadTest {
     Object button(String t,boolean primary,Runnable cb){title=t;click=cb;return null;}
     void line(LinearLayout view,String s,int size,int color,int gap){}
     void setText(String s){message=s;}
-""" + methods + action + """
+""" + methods.replace('android.content.Context context','Offer context') + action + """
     void transferLost(boolean duringRead)throws Exception {
         folder=java.nio.file.Files.createTempDirectory("update-offer").toFile();
         part=new File(folder,"out");

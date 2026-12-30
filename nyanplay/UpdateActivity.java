@@ -91,7 +91,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
         progress.setVisibility(installing?View.VISIBLE:View.GONE);
     }
     private static final String API="https://api.github.com/repos/andermirik/purragan/releases?per_page=30";
-    private static final String BASE="https://github.com/andermirik/purragan/releases/download/";
+    static final String BASE="https://github.com/andermirik/purragan/releases/download/";
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private NyanHome screen;
     private LinearLayout rows;
@@ -128,8 +128,8 @@ final class UpdatePanel extends android.content.ContextWrapper {
                 true,host::connectForUpdates),lp);
     }
 
-    private Network wifi() throws Problem {
-        ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+    private static Network wifi(android.content.Context context) throws Problem {
+        ConnectivityManager cm=context.getSystemService(ConnectivityManager.class);
         Network found=null;
         if(LocalWifiService.internetSwitching())throw new Problem("Переключаем Wi-Fi. Обновите список через несколько секунд.");
         for(Network n:cm.getAllNetworks()){
@@ -142,17 +142,20 @@ final class UpdatePanel extends android.content.ContextWrapper {
         if(found==null)throw new NoWifi();
         return found;
     }
-    private void check(Network n) throws IOException {
-        if(closed || Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-        if(!n.equals(wifi()))throw new Problem("Сеть сменилась. Обновите список.");
+    private ReleaseDownload.Route route() throws ReleaseDownload.Problem {
+        return route(this,()->closed);
     }
-    private ReleaseDownload.Route route() throws Problem {
-        final Network network=wifi();
+    static ReleaseDownload.Route route(android.content.Context context,java.util.function.BooleanSupplier stopped)
+            throws ReleaseDownload.Problem {
+        final Network network=wifi(context);
         return new ReleaseDownload.Route(){
             public HttpsURLConnection open(URL url)throws IOException{
                 return (HttpsURLConnection)network.openConnection(url);
             }
-            public void check()throws IOException{UpdatePanel.this.check(network);}
+            public void check()throws IOException{
+                if(stopped.getAsBoolean() || Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                if(!network.equals(wifi(context)))throw new Problem("Сеть сменилась. Повторите загрузку.");
+            }
         };
     }
 
