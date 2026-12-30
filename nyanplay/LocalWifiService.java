@@ -21,15 +21,14 @@ public final class LocalWifiService extends Service {
     static volatile boolean running;
     private static volatile boolean watching;
     private static final String SHUTDOWN_HU="android.intent.action.ACTION_SHUTDOWN_HU";
-    private boolean awake=false;
     private SharedPreferences startupPreferences;
     private final BroadcastReceiver wakeReceiver=new BroadcastReceiver() {
         @Override public void onReceive(Context c,Intent intent) {
             String action=intent.getAction();
             if(SHUTDOWN_HU.equals(action)) {
-                awake=false;
-            } else if(BootReceiver.ACTION_BOOT_HU.equals(action) && !awake) {
-                awake=true;
+                BootReceiver.powerOff();
+                bootNote(LocalWifiService.this,"ГУ выключено, следующего сигнала включения пока нет");
+            } else if(BootReceiver.ACTION_BOOT_HU.equals(action)) {
                 if(PlaySettings.boot(LocalWifiService.this) || InternetSession.active(LocalWifiService.this))
                     new BootReceiver().onReceive(LocalWifiService.this,intent);
                 else if(ProfileDsp.manual(LocalWifiService.this)!=0)
@@ -38,7 +37,10 @@ public final class LocalWifiService extends Service {
         }
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener startupListener=(prefs,key)->{
-        if("boot".equals(key) && !PlaySettings.boot(this) && !isBusy())stopIdle(0);
+        if("boot".equals(key) && !PlaySettings.boot(this)) {
+            BootReceiver.cancelOpening();
+            if(!isBusy())stopIdle(0);
+        }
     };
 
     private static boolean needsWake(Context c){
@@ -89,10 +91,8 @@ public final class LocalWifiService extends Service {
     private static volatile boolean queued;
     private static volatile int queuedPhase;
     private String checkedResult;
-    private static boolean openedByUser;
     private static boolean bootRequested;
 
-    static void userOpened() {if(isBusy())openedByUser=true;}
 
     static void bootNote(Context c,String message) {
         int count=Settings.Global.getInt(c.getContentResolver(),"boot_count",-1);
@@ -124,7 +124,6 @@ public final class LocalWifiService extends Service {
     private static synchronized void enqueue(Context context,Intent request) {
         if(InternetSession.active(context))return;
         if(isBusy())return;
-        openedByUser=false;
         queuedPhase=request.getBooleanExtra("check",false)?NetworkUi.CHECKING:NetworkUi.APPLYING;
         queued=true;
         try {context.startForegroundService(request);}
@@ -218,14 +217,15 @@ public final class LocalWifiService extends Service {
         return boot==prefs.getInt("boot",-1)?prefs.getString("status","Ожидает проверки"):"Ожидает проверки";
     }
 
-    static String networkName(Context context) {
-        return context.getSharedPreferences(STORE,0).getString("network_name",null);
+    static boolean prepared(Context context) {
+        android.content.SharedPreferences prefs=context.getSharedPreferences(STORE,0);
+        return prefs.getBoolean("prepared",false) || prefs.contains("network_name");
     }
 
     private void save(String value) {record(checking?NetworkUi.CHECKING:NetworkUi.APPLYING,value);}
     private void fail(String value) {record(checking?NetworkUi.UNKNOWN:NetworkUi.ERROR,value);}
     private void success(String value) {
-        getSharedPreferences(STORE,0).edit().putString("network_name","Purragan").apply();
+        if(!prepared(this)) getSharedPreferences(STORE,0).edit().putBoolean("prepared",true).apply();
         record(NetworkUi.READY,value);
     }
     private void record(int phase,String value) {
@@ -276,7 +276,6 @@ public final class LocalWifiService extends Service {
             return START_STICKY;
         }
         if(intent==null || intent.getBooleanExtra("watch",false)) {
-            if(intent==null)awake=false;
             if(!isBusy())stopIdle(id);
             return watching?START_STICKY:START_NOT_STICKY;
         }
@@ -313,7 +312,7 @@ public final class LocalWifiService extends Service {
                     if(password.unavailable) fail("Пароль недоступен. Выберите «Забыть» и введите его заново");
                     else if(password.saved() && result.equals(AdbProbe.LOGIN_FAILED)) {
                         password.forget();
-                        fail("Вход не подтверждён. Нажмите «Применить» для нового ввода");
+                        fail(result);
                     } else fail(result);
                     return;
                 }
@@ -388,17 +387,13 @@ public final class LocalWifiService extends Service {
         bootRequested=false;
         running=false;
         if(restart) {
-            boolean opened=openedByUser;
             boot(this);
-            openedByUser=opened;
             return;
         }
         if(startup) {
             boolean ok=phase(this)==NetworkUi.READY && MainActivity.hotspot();
             String wifi=ok?"Точка готова":phase(this)==NetworkUi.READY?"Точка отключилась":last(this);
-            // Open only on the power event, never after delayed network completion.
-            bootNote(this,wifi+(openedByUser?". Purragan открыт":
-                    PlaySettings.boot(this)?". Автооткрытие запрошено при загрузке":". Автооткрытие выключено"));
+            BootReceiver.networkFinished(this,wifi);
         }
         stopIdle(id);
     }
@@ -418,6 +413,7 @@ public final class LocalWifiService extends Service {
             stopIdle(id);return;
         }
         if(!enter)InternetSession.ready(this,false);
+        long power=BootReceiver.currentPower();
         long generation=++internetGeneration;
         internetSwitching=true;
         InternetSession.status(this,enter?"Приостанавливаем CarPlay…":"Возвращаем обычное подключение…");
@@ -469,10 +465,11 @@ public final class LocalWifiService extends Service {
                         } else {
                             if(!InternetSession.active(this,false))throw new IllegalStateException();
                             if(open)startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                            else new BootReceiver().onReceive(this,new Intent(BootReceiver.ACTION_BOOT_HU).putExtra("internet_return",true));
+                            else BootReceiver.returnFromInternet(this,power);
                         }
                     } else {
                         InternetSession.status(this,error);
+                        if(!enter && !open)bootNote(this,error);
                         if(open)startActivity(new Intent(this,PlaySettings.class).putExtra(dev.univ.nyanui.NyanHome.INTERNET_ONLY,true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
                     }
                     } catch(RuntimeException unavailable) {

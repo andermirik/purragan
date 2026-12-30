@@ -52,10 +52,21 @@ public final class PhoneJoin extends Activity {
         status("Проверяем сеть iPhone…");
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(active && focused)dev.univ.nyanui.OpeningResult.report(getIntent(),true);
+    }
+
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if(!receiverStarted)dev.univ.nyanui.OpeningResult.report(getIntent(),false);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         dev.univ.nyanui.NyanHome.foreground(this,true);
         active=true;
+        if(hasWindowFocus())dev.univ.nyanui.OpeningResult.report(getIntent(),true);
         if(pendingNetworkName!=null && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED) {
             EditText field=pendingNetworkName;
             pendingNetworkName=null;
@@ -456,7 +467,7 @@ public final class PhoneJoin extends Activity {
                 if(checkedNetwork!=null){signal.connected(false);checkedNetwork=null;probeGeneration++;probing=false;tick=0;nextRequest=0;}
             }
             if(!internet && PhoneNetwork.ready(this,profile[0])) {
-                startActivity(new Intent(this,LiviActivity.class)
+                startActivity(dev.univ.nyanui.OpeningResult.forward(getIntent(),new Intent(this,LiviActivity.class))
                     .putExtra("iphone_hotspot_test",true)
                     .putExtra("auto_wifi",auto)
                     .putExtra("system_tether",false)

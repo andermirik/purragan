@@ -59,13 +59,14 @@ public class ReturnTest {
         screen.bools.put("wifi_audio",!audio);
         screen.bools.put("carplay_voice",false);
         screen.bools.put("auto_wifi",!join);
-        int dock=(bits&32)==0?0:3, fps=(bits&64)==0?0:30;
+        int dock=(bits&32)==0?2:3, fps=(bits&64)==0?60:30;
+        screen.incoming.putExtra("dock",2).putExtra("fps",60);
         screen.ints.put("dock",dock);
         screen.ints.put("fps",fps);
         screen.onBackPressed();
         assert screen.finished;
         if(network) assert screen.launched.target.equals("dev.univ.nyanplay.MainActivity");
-        else if(audio||join||dock!=0||fps!=0||(bits&128)!=0) {
+        else if(audio||join||dock!=2||fps!=60||(bits&128)!=0) {
             assert screen.launched.getBooleanExtra("bt_on_open",false)==((bits&128)!=0);
             assert screen.launched.getIntExtra("dock",-1)==dock;
             assert screen.launched.getIntExtra("fps",-1)==fps;
@@ -92,10 +93,33 @@ public class ReturnTest {
     }
     InternetSession.held=false;
     PlaySettings fresh=new PlaySettings();
-    assert PlaySettings.audioRoute(fresh).equals("hybrid");
+    assert PlaySettings.audioRoute(fresh).equals("bluetooth"):"default iPhone audio";
+    assert "bluetooth".equals(PlaySettings.receiverOptions(fresh,new android.content.Intent()).getStringExtra("audio_route"));
+    fresh.bools.put("carplay_voice",true);
+    assert "hybrid".equals(PlaySettings.receiverOptions(fresh,new android.content.Intent()).getStringExtra("audio_route"));
+    fresh.bools.put("wifi_audio",true);
+    assert "carplay".equals(PlaySettings.receiverOptions(fresh,new android.content.Intent()).getStringExtra("audio_route"));
+    fresh.bools.clear();
     assert PlaySettings.boot(fresh) && PlaySettings.localWifi(fresh);
     assert !PlaySettings.receiverOptions(fresh,new android.content.Intent()).getBooleanExtra("bt_on_open",true);
     assert fresh.bools.isEmpty() && fresh.ints.isEmpty();
+    for(int dock:new int[]{0,1,2,3,7})for(int fps:new int[]{0,30,60,45}){
+        if(dock!=0)fresh.ints.put("dock",dock);else fresh.ints.remove("dock");
+        if(fps!=0)fresh.ints.put("fps",fps);else fresh.ints.remove("fps");
+        android.content.Intent out=PlaySettings.receiverOptions(fresh,new android.content.Intent());
+        assert out.getIntExtra("dock",-1)==(dock==1||dock==3?dock:2):"side panel";
+        assert out.getIntExtra("fps",-1)==(fps==30?30:60):"frame rate";
+    }
+    fresh.ints.put("dock",0);fresh.ints.put("fps",0);
+    android.content.Intent old=PlaySettings.receiverOptions(fresh,new android.content.Intent());
+    assert old.getIntExtra("dock",0)==2 && old.getIntExtra("fps",0)==60;
+    android.content.Intent service=PlaySettings.receiverOptions(fresh,new android.content.Intent().putExtra("original_ui",true));
+    assert service.getIntExtra("dock",-1)==0 && service.getIntExtra("fps",-1)==0;
+    fresh.incoming=old.putExtra("from_carplay",true);fresh.onBackPressed();assert fresh.launched==null;
+    PlaySettings legacy=new PlaySettings();
+    legacy.incoming=service.putExtra("from_carplay",true).putExtra("original_ui",false);
+    legacy.onBackPressed();
+    assert legacy.launched.getIntExtra("dock",0)==2 && legacy.launched.getIntExtra("fps",0)==60;
     fresh.bools.put("boot",false);fresh.bools.put("local_wifi",false);
     fresh.bools.put("wifi_audio",false);fresh.bools.put("carplay_voice",false);
     assert !PlaySettings.boot(fresh) && !PlaySettings.localWifi(fresh);

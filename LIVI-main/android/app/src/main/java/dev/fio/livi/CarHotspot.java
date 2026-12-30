@@ -64,15 +64,16 @@ final class CarHotspot {
         return text;
     }
 
-    private static void prompt(Activity a, CompletableFuture<String[]> response) {
+    static void prompt(Activity a, CompletableFuture<String[]> response, boolean editing) {
         if (a.isFinishing() || a.isDestroyed() || response.isDone()) {
             response.complete(null);
             return;
         }
         EditText name = field(a, "Название сети Wi-Fi", false);
         EditText pass = field(a, "Пароль точки доступа", true);
-        NyanDialog dialog = new NyanDialog(a, "Сеть автомобиля",
-                "Введите данные точки Wi-Fi. PURRAGAN запомнит сеть на этом устройстве.");
+        NyanDialog dialog = new NyanDialog(a, editing?"Данные сети для CarPlay":"Сеть автомобиля",
+                editing?"Android не передал данные точки. Если вы меняли сеть, введите имя и пароль, сохранённые в Android. Иначе нажмите «Отмена».":
+                        "Введите данные точки Wi-Fi. Purragan запомнит сеть на этом устройстве.");
         dialog.field(name);
         dialog.field(pass);
         dialog.action("Отмена",false,dialog::cancel);
@@ -81,7 +82,7 @@ final class CarHotspot {
             pass.getText().clear();
             response.complete(null);
         });
-        dialog.action("Подключить",true,()->{
+        dialog.action(editing?"Сохранить":"Подключить",true,()->{
             String ssid = name.getText().toString();
             String psk = pass.getText().toString();
             if (ssid.isEmpty() || ssid.getBytes(StandardCharsets.UTF_8).length > 32) {
@@ -101,14 +102,39 @@ final class CarHotspot {
         }));
     }
 
+    // These references are confined to the UI thread. A background connection
+    // must not hold the receiver lock waiting for a dialog behind Settings.
+    private static CompletableFuture<String[]> asking;
+    private static Activity editor;
+
+    static void editing(Activity activity,boolean open) {
+        if(open) {
+            editor=activity;
+            if(asking!=null)asking.complete(null);
+        } else if(editor==activity)editor=null;
+    }
+
     static String[] askNetwork(Activity activity) throws Exception {
         CompletableFuture<String[]> response = new CompletableFuture<>();
-        ui.post(() -> prompt(activity, response));
+        ui.post(()->{
+            if(editor!=null) {response.complete(null);return;}
+            asking=response;
+            prompt(activity,response,false);
+        });
         try {
             return response.get(180, TimeUnit.SECONDS);
         } finally {
             response.complete(null);
+            ui.post(()->{if(asking==response)asking=null;});
         }
+    }
+
+    static boolean different(String[] active,String[] pair) {
+        return active!=null && (!active[1].equals(pair[0]) || !active[2].equals(pair[1]));
+    }
+
+    static void refreshSession(String[] pair) {
+        if(different(session,pair))forgetSession();
     }
 
     static void forgetSession() {
@@ -123,12 +149,12 @@ final class CarHotspot {
         android.content.Context context = activity.getApplicationContext();
         String[] pair = CarNetwork.CAR.read(context);
         String[] current=systemNetwork(activity);
-        if(current==null && pair!=null && "Purragan".equals(activity.getIntent().getStringExtra("tether_ssid")))
-            current=new String[]{"Purragan",pair[1]};
         if(current!=null && (pair==null || !java.util.Arrays.equals(current,pair))) {
-            if(CarNetwork.CAR.save(context,current[0],current[1]))pair=current;
-            else {
-                pair=current;
+            boolean renamed=pair==null || !current[0].equals(pair[0]);
+            pair=current;
+            if(CarNetwork.CAR.save(context,current[0],current[1])) {
+                if(renamed)CarName.apply(context,null);
+            } else {
                 android.util.Log.w("PURRAGAN","AP profile changed but could not be saved");
             }
         }
@@ -138,7 +164,7 @@ final class CarHotspot {
             if (!CarNetwork.CAR.save(context, pair[0], pair[1])) {
                 ui.post(() -> android.widget.Toast.makeText(context,
                     "Сеть доступна только до закрытия приложения", android.widget.Toast.LENGTH_LONG).show());
-            }
+            } else CarName.apply(context,null);
         }
         if (!present()) return null;
         int ch = activity.getIntent().getIntExtra("tether_channel", 0);
@@ -148,7 +174,7 @@ final class CarHotspot {
         return session;
     }
 
-    private static String[] systemNetwork(Activity activity) {
+    static String[] systemNetwork(Activity activity) {
         try {
             android.net.wifi.WifiManager wifi=activity.getSystemService(android.net.wifi.WifiManager.class);
             Object config=android.net.wifi.WifiManager.class.getMethod("getWifiApConfiguration").invoke(wifi);

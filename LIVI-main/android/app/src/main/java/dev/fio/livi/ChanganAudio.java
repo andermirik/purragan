@@ -18,15 +18,44 @@ final class ChanganAudio {
     private volatile Connection current;
     private int attempts;
 
-    ChanganAudio(Context context) {this.context=context;}
+    private final Runnable onSelected;
+    ChanganAudio(Context context,Runnable onSelected) {
+        this.context=context;
+        this.onSelected=onSelected;
+    }
+
+    // Select the system channel once for a paused phone. A return from settings
+    // must not steal a source the driver chose after that initial selection.
+    private volatile boolean selected;
+    // Read the channel again on each wheel event. A past SWITCH is not proof
+    // of the current route after a call or a manual change.
+    boolean bluetoothNow() throws RemoteException {
+        Connection c=current;
+        IBinder service=c==null?null:c.service;
+        return selected && service!=null && !c.done && call(service,GET)==BT
+                && current==c && !c.done;
+    }
+
+    void projection(boolean connected,boolean visible,boolean transportReady,boolean blocked) {
+        if(!connected || !transportReady)selected=false;
+        if(!connected || !visible || !transportReady || blocked) {
+            stop();
+            if(!connected || !transportReady || blocked)attempts=0;
+        } else follow(true);
+    }
+
+    private void stop() {
+        Connection old=current;
+        current=null;
+        if(old!=null)old.close();
+    }
 
     void follow(boolean active) {
         if(!active) {
-            Connection old=current;
-            current=null;
+            stop();
+            selected=false;
             attempts=0;
-            if(old!=null)old.close();
-        } else if(current==null) {
+        } else if(current==null && attempts<3) {
             attempts++;
             Connection c=new Connection();
             current=c;
@@ -47,6 +76,7 @@ final class ChanganAudio {
 
     private final class Connection implements ServiceConnection,Runnable {
         boolean bound;
+        volatile IBinder service;
         volatile boolean done;
         final Runnable retry=()->{
             if(current!=this)return;
@@ -74,6 +104,7 @@ final class ChanganAudio {
                     if(!API.equals(service.getInterfaceDescriptor())) {
                         Log.w(TAG,"unexpected audio interface");return;
                     }
+                    if(selected){completed=true;return;}
                     for(int attempt=0;attempt<10 && !done && current==this;attempt++) {
                         if(interrupted()) {
                             Thread.sleep(500);continue;
@@ -82,7 +113,8 @@ final class ChanganAudio {
                         if(channel==BT) {completed=true;Log.i(TAG,"Bluetooth already selected");return;}
                         if(channel < -1 || channel==9 || channel==11 || (channel>=13 && channel<=15)
                                 || channel==19 || channel==20 || channel==22) {
-                            completed=true;Log.i(TAG,"source preserved "+channel);return;
+                            if(attempt==0)Log.i(TAG,"source preserved "+channel);
+                            Thread.sleep(500);continue;
                         }
                         if(done || current!=this || interrupted())return;
                         int result=call(service,SWITCH);
@@ -96,7 +128,14 @@ final class ChanganAudio {
                 } catch(InterruptedException stopped) {Thread.currentThread().interrupt();}
                 finally {
                     boolean success=completed;
-                    main.post(()->{if(success)close();else failed();});
+                    main.post(()->{
+                        if(done || current!=this)return;
+                        if(!success){failed();return;}
+                        selected=true;
+                        attempts=0;
+                        this.service=service;
+                        onSelected.run();
+                    });
                 }
             },"nyan-bt-source").start();
         }

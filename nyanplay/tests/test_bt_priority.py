@@ -6,7 +6,7 @@ import subprocess
 root = Path(__file__).resolve().parents[1]
 tools = Path('/opt/homebrew/opt/openjdk/bin')
 home=(root.parent/'shared/NyanHome.java').read_text()
-phone_windows=home[home.index("    public static void phoneWindows("):home.index("    public static Intent settingsIntent()")]
+phone_windows=home[home.index("    public static void phoneWindows("):home.index("\n    }",home.index("    public static void phoneWindows("))+6]
 sources = {
     'android/Manifest.java': 'package android; public class Manifest {public static class permission {public static final String BLUETOOTH="bt";}}',
     'android/bluetooth/BluetoothProfile.java': 'package android.bluetooth; public interface BluetoothProfile {String EXTRA_STATE="state";}',

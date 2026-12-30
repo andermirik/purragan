@@ -8,6 +8,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -50,14 +51,14 @@ public final class PlaySettings extends PhoneWindowActivity {
         if(spectrum!=null)spectrum.refresh(focused && settingsActive && page==1 && proChoice);
         if(focused && fullscreenFlags!=0)getWindow().getDecorView().setSystemUiVisibility(fullscreenFlags);
     }
-    private LinearLayout list,phoneOptions,modeControls;
+    private LinearLayout list,phoneOptions,carOptions,modeControls;
     private TextView internetConnect,internetReturn,internetHint;
     private boolean installingInternet;
     private UpdatePanel releases;
     private final SettingsPage[] pages=new SettingsPage[TABS.length];
     private LinearLayout failureBanner;
     private FrameLayout content;
-    private TextView applyButton,connectionTitle,connectionDetail,networkWarning,wifiStatus,displaySave,displayHint,autoplayStatus;
+    private TextView applyButton,connectionTitle,connectionDetail,networkWarning,wifiStatus,displaySave,displayHint;
     private SharedPreferences prefs;
     private int page,pendingMode,dock,fps;
     private boolean settingsActive,hadPassword,saving,ap,observed;
@@ -69,18 +70,25 @@ public final class PlaySettings extends PhoneWindowActivity {
     private static boolean flag(Context c,String key,boolean fallback) {
         return c.getSharedPreferences(PREFERENCES,MODE_PRIVATE).getBoolean(key,fallback);
     }
-    static String audioRoute(Context c) { return flag(c,"wifi_audio",false)?WIFI_AUDIO:flag(c,"carplay_voice",true)?HYBRID:BLUETOOTH_AUDIO; }
+    static String audioRoute(Context c) { return flag(c,"wifi_audio",false)?WIFI_AUDIO:flag(c,"carplay_voice",false)?HYBRID:BLUETOOTH_AUDIO; }
     static boolean phoneHotspotTest(Context c) { return flag(c,"iphone_hotspot_test",false); }
     static boolean boot(Context c) { return flag(c,"boot",true); }
     static boolean localWifi(Context c) { return flag(c,"local_wifi",true); }
     static boolean join(Context c) { return flag(c,"auto_wifi",true); }
     private int selectedMode() {return phoneHotspotTest(this)?2:localWifi(this)?1:0;}
 
+    // The receiver treats zero as "leave the native value alone". Earlier
+    // versions could also save it when only one display option was set.
+    private static int panel(int value) {return value==1 || value==3?value:2;}
+    private static int frameRate(int value) {return value==30?30:60;}
+
     static Intent receiverOptions(Context c,Intent intent) {
         SharedPreferences p=c.getSharedPreferences(PREFERENCES,MODE_PRIVATE);
+        boolean original=intent.getBooleanExtra("original_ui",false);
+        int dock=p.getInt("dock",0),fps=p.getInt("fps",0);
         return intent.putExtra("audio_route",audioRoute(c)).putExtra("auto_wifi",join(c))
                 .putExtra("bt_on_open",p.getBoolean("bt_on_open",false))
-                .putExtra("dock",p.getInt("dock",0)).putExtra("fps",p.getInt("fps",0));
+                .putExtra("dock",original?dock:panel(dock)).putExtra("fps",original?fps:frameRate(fps));
     }
 
     private int px(int n) {return screen.px(n);}
@@ -190,12 +198,12 @@ public final class PlaySettings extends PhoneWindowActivity {
         pendingMode=selectedMode();
         if(getIntent().getBooleanExtra("updates",false))page=5;
         if(getIntent().getBooleanExtra(INTERNET_ONLY,false))page=INTERNET;
-        dock=prefs.getInt("dock",0);
-        fps=prefs.getInt("fps",0);
+        dock=panel(prefs.getInt("dock",0));
+        fps=frameRate(prefs.getInt("fps",0));
         if(state!=null) {
             pendingMode=state.getInt("mode",pendingMode);
-            dock=state.getInt("dock",dock);
-            fps=state.getInt("fps",fps);
+            dock=panel(state.getInt("dock",dock));
+            fps=frameRate(state.getInt("fps",fps));
             page=state.getInt("page");
             if(page==MIC)micOrigin=state.getInt("micOrigin",-1);
             if(page<0 || page>=TABS.length)page=0;
@@ -306,7 +314,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
     private LinearLayout setting(String title){
         LinearLayout row=box(false);
-        row.setBackground(new android.graphics.drawable.RippleDrawable(
+        row.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(Glass.RIPPLE),null,tile(0xffffffff,14)));
         TextView label=text(title,25,WHITE);
         label.setPadding(0,0,px(18),0);
@@ -344,7 +352,7 @@ public final class PlaySettings extends PhoneWindowActivity {
                 BluetoothEqService.toneChanged();
                 putText(toneStatus,BluetoothEqService.toneStatus(this));
             }
-            if(SuperRaceService.KEY.equals(key) || "super_race_sound".equals(key) || "bt_on_open".equals(key)) SuperRaceService.sync(this);
+            if(SuperRaceService.KEY.equals(key) || "super_race_sound".equals(key)) SuperRaceService.sync(this);
             if(HfpGainService.KEY.equals(key)) {
                 HfpGainService.sync(this);
                 gainNote.setText(HfpGainService.label(this));
@@ -444,9 +452,27 @@ public final class PlaySettings extends PhoneWindowActivity {
         background.post(()->LocalWifiService.check(getApplicationContext()));
     }
 
+    private TextView networkAction() {
+        int[][] states={{-android.R.attr.state_enabled},{}};
+        int ink=0xff301d12;
+        TextView button=screen.label("Применить",24,ink);
+        button.setTextColor(new ColorStateList(states,new int[]{0xffb1afb4,ink}));
+        GradientDrawable face=tile(Glass.ACCENT,32);
+        face.setColor(new ColorStateList(states,new int[]{0xff39393d,Glass.ACCENT}));
+        button.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x3424180f),face,null));
+        button.setPadding(px(32),0,px(32),0);
+        button.setFocusable(true);
+        button.setOnClickListener(v->applyMode());
+        return button;
+    }
+
     private void network() {
         startCheck();
         String failure=getIntent().getStringExtra("connection_failure");
+        if("network".equals(failure) && pendingMode!=2 && LocalWifiService.phase(this)==NetworkUi.ERROR
+                && LocalWifiService.checkedBand(this)==pendingMode && NetworkUi.needsPassword(LocalWifiService.last(this)))
+            failure=null;
         if(failure!=null) {
             failureBanner=box(true);
             failureBanner.setBackground(tile(0xff382d23,18));
@@ -478,8 +504,14 @@ public final class PlaySettings extends PhoneWindowActivity {
             pendingMode=i;
             updateNetworkUi();
         });
-        phoneOptions=box(true);
         LinearLayout parent=list;
+        carOptions=box(true);
+        list=carOptions;
+        row("Имя машины и пароль Wi-Fi","Изменить  ›",this::editCarNetwork);
+        note("Можно использовать имя точки ГУ и в Bluetooth. При изменении Wi-Fi CarPlay может переподключиться.");
+        list=parent;
+        add(list,carOptions,-1,0);
+        phoneOptions=box(true);
         list=phoneOptions;
         row("Сеть iPhone и пароль","Выбрать  ›",this::editPhoneNetwork);
         toggle("Подключаться автоматически","auto_wifi",true);
@@ -487,7 +519,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         add(list,phoneOptions,-1,0);
         networkWarning=note("");
         LinearLayout footer=box(false);
-        applyButton=Glass.button(screen,"Применить",true,this::applyMode);
+        applyButton=networkAction();
         applyButton.setMinimumWidth(px(300));
         footer.addView(applyButton,-2,px(76));
         add(list,footer,-1,28);
@@ -552,21 +584,48 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     private void connectInternet() {
         if(LocalWifiService.isBusy() || saving || (releases!=null && releases.installing))return;
-        withPhoneReceiver(()->{
+        withReceiver(()->{
             if(InternetSession.ready(this) && !MainActivity.hotspot())InternetSession.open(this);
             else InternetSession.request(this,true,true);
         });
     }
 
+    private void editCarNetwork() {
+        if(saving || LocalWifiService.isBusy() || installingInternet || InternetSession.active(this)
+                || (releases!=null && releases.installing)) {
+            Toast.makeText(this,"Дождитесь завершения операции и вернитесь к сети CarPlay.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        withReceiver(()->{
+            if((page==0 && pendingMode==2) || InternetSession.active(this) || saving || LocalWifiService.isBusy())return;
+            open(new Intent().setClassName("dev.fio.livi","dev.fio.livi.CarHotspotEditor"),
+                    "Не удалось открыть настройки точки ГУ. Проверьте обновление приёмника.");
+        },error->{
+            NyanDialog dialog=new NyanDialog(this,"Приёмник не обновлён",
+                    error+". Если измените сеть в Android, после обновления заново откройте «Имя машины и пароль Wi-Fi» для синхронизации и настройки Bluetooth.");
+            dialog.action("Закрыть",false,dialog::dismiss);
+            dialog.action("Открыть Android",true,()->{
+                dialog.dismiss();
+                open(new Intent("com.android.settings.WIFI_TETHER_SETTINGS").setPackage("com.android.settings"),
+                        "Настройки точки ГУ недоступны на этой прошивке.");
+            });
+            dialog.show();
+        });
+    }
+
     private void editPhoneNetwork(){
-        withPhoneReceiver(()->{
+        withReceiver(()->{
             if(pendingMode==2)open(new Intent().setClassName("dev.fio.livi","dev.fio.livi.PhoneJoin")
                     .putExtra("edit_profile",true));
         });
     }
 
     // Settings can open before MainActivity checks for a receiver update.
-    private void withPhoneReceiver(Runnable ready){
+    private void withReceiver(Runnable ready){
+        withReceiver(ready,error->Toast.makeText(this,error,Toast.LENGTH_LONG).show());
+    }
+
+    private void withReceiver(Runnable ready,java.util.function.Consumer<String> failed){
         if(installingInternet)return;
         int origin=page;
         installingInternet=true;
@@ -576,7 +635,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             if(!settingsActive || isFinishing() || isDestroyed())return;
             if(page==INTERNET)refreshInternet();
             if(page!=origin)return;
-            if(error!=null)Toast.makeText(this,error,Toast.LENGTH_LONG).show();
+            if(error!=null)failed.accept(error);
             else ready.run();
         });
     }
@@ -624,7 +683,10 @@ public final class PlaySettings extends PhoneWindowActivity {
         boolean held=InternetSession.active(this);
         boolean busy=saving || LocalWifiService.isBusy() || (releases!=null && releases.installing);
         modeControls.setAlpha(held?.45f:1f);
-        setControlsEnabled(modeControls,!held);
+        if(modeControls.isEnabled()==held)setControlsEnabled(modeControls,!held);
+        carOptions.setVisibility(!held && pendingMode!=2?View.VISIBLE:View.GONE);
+        setControlsEnabled(carOptions,!held && !busy && !installingInternet);
+        carOptions.setAlpha(busy?.55f:1f);
         if(held) {
             putText(connectionTitle,"CarPlay приостановлен");
             connectionTitle.setTextColor(WHITE);
@@ -642,10 +704,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         boolean waiting=!observed && !busy;
         boolean enabled=!waiting && state.enabled;
         putText(applyButton,waiting?"Проверяем…":state.button);
-        if(applyButton.isEnabled()!=enabled) {
-            applyButton.setEnabled(enabled);
-            applyButton.setAlpha(enabled?1f:.6f);
-        }
+        if(applyButton.isEnabled()!=enabled)applyButton.setEnabled(enabled);
         putText(connectionTitle,waiting?"Проверяем сеть…":state.title);
         int color=waiting || busy?WHITE:state.good?Glass.ACCENT:state.enabled && pendingMode!=saved?GOLD:WHITE;
         if(connectionTitle.getCurrentTextColor()!=color) connectionTitle.setTextColor(color);
@@ -653,8 +712,8 @@ public final class PlaySettings extends PhoneWindowActivity {
         boolean warn=enabled && ap && (pendingMode!=saved || saved!=2);
         String hint=warn?"При переключении устройства временно потеряют связь.":
                 pendingMode==2?"ГУ подключится к сети iPhone.":
-                pendingMode==1?"Для 5 ГГц используется регион RU. Точка iPhone не нужна.":
-                "Для устройств с поддержкой 2,4 ГГц. Точка iPhone не нужна.";
+                pendingMode==1?"Регион для 5 ГГц — RU. Изменение имени или пароля прервёт соединение.":
+                "Изменение имени или пароля прервёт соединение с точкой ГУ.";
         putText(networkWarning,hint);
     }
 
@@ -729,6 +788,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         list=panel(rows);
         section("При запуске");
         toggle("Запускать музыку iPhone при старте","bt_on_open",false);
+        note("Настройка действует только в Purragan. Штатный плеер может возобновить музыку самостоятельно.");
         toggle("Открывать CarPlay","boot",true);
         raceMusic();
         list=panel(rows);
@@ -1128,9 +1188,9 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     private void display() {
         section("Панель приложений");
-        slider(new String[]{"Авто","Сбоку","Снизу"},dock-1,i->{dock=i+1; displayStatus();});
+        slider(new String[]{"Авто","Слева","Снизу"},dock-1,i->{dock=i+1; displayStatus();});
         section("Частота кадров");
-        slider(new String[]{"30 кадр/с","60 кадр/с"},fps==0?-1:fps==30?0:1,
+        slider(new String[]{"30 кадр/с","60 кадр/с"},fps==30?0:1,
                 i->{fps=i==0?30:60;displayStatus();});
         note("30 кадров снижают нагрузку на ГУ. В режиме 60 кадров прокрутка плавнее.");
         displayHint=note("");
@@ -1143,12 +1203,12 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private void displayStatus() {
-        boolean dirty=dock!=prefs.getInt("dock",0) || fps!=prefs.getInt("fps",0);
+        boolean dirty=dock!=panel(prefs.getInt("dock",0)) || fps!=frameRate(prefs.getInt("fps",0));
         displaySave.setEnabled(dirty);
         displaySave.setAlpha(dirty?1f:.55f);
-        displaySave.setText(dirty?"Сохранить":dock==0 && fps==0?"Текущие параметры":"Сохранено");
+        displaySave.setText(dirty?"Сохранить":"Сохранено");
         displayHint.setText(dirty?"При возврате или запуске CarPlay может переподключиться.":
-                dock==0 || fps==0?"Без выбора сохраняется прежнее значение.":"Настройки передаются при открытии CarPlay.");
+                "Настройки передаются при открытии CarPlay.");
     }
 
     private int diagnosticsScroll;
@@ -1201,7 +1261,6 @@ public final class PlaySettings extends PhoneWindowActivity {
         audioCheck();
         row("Микрофон","Проверить  ›",this::checkMic);
         wifiStatus=note("При запуске ГУ · "+LocalWifiService.bootStatus(this));
-        autoplayStatus=note(SuperRaceService.musicLabel());
         row("Проверить сеть","Обновить  ›",()->{
             if(phoneHotspotTest(this)) {
                 open(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));
@@ -1213,9 +1272,11 @@ public final class PlaySettings extends PhoneWindowActivity {
             render();
             background.post(()->LocalWifiService.refreshState(getApplicationContext()));
         });
-        row("Настройки Wi-Fi на ГУ","Android  ›",()->open(new Intent(
-                phoneHotspotTest(this)?android.provider.Settings.ACTION_WIFI_SETTINGS:"com.android.settings.WIFI_TETHER_SETTINGS")
-                .setPackage("com.android.settings")));
+        row("Настройки Wi-Fi на ГУ","Android  ›",()->{
+            if(phoneHotspotTest(this))open(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+                    .setPackage("com.android.settings"),"Настройки Wi-Fi недоступны на этой прошивке.");
+            else editCarNetwork();
+        });
         AdbStartup startup=new AdbStartup(prefs);
         row("ADB после перезагрузки",startup.label(),()->adbStartup(startup,prefs));
         row("Права и состояние ADB","Отчёт  ›",this::adbReport);
@@ -1238,8 +1299,8 @@ public final class PlaySettings extends PhoneWindowActivity {
             dialog.action("Отмена",false,dialog::dismiss);
             dialog.action("Открыть",true,()->{
                 dialog.dismiss();
-                open(receiverOptions(this,new Intent().setClassName("dev.fio.livi","dev.fio.livi.LiviActivity"))
-                    .putExtra("original_ui",true).putExtra("iphone_hotspot_test",phoneHotspotTest(this)));
+                open(receiverOptions(this,new Intent().setClassName("dev.fio.livi","dev.fio.livi.LiviActivity")
+                    .putExtra("original_ui",true)).putExtra("iphone_hotspot_test",phoneHotspotTest(this)));
             });
             dialog.show();
             return true;
@@ -1280,7 +1341,6 @@ public final class PlaySettings extends PhoneWindowActivity {
             if(page==3) {
                 if(hadPassword!=new ShellPassword(PlaySettings.this).saved()) resetDiagnostics();
                 putText(wifiStatus,"При запуске ГУ · "+LocalWifiService.bootStatus(PlaySettings.this));
-                putText(autoplayStatus,SuperRaceService.musicLabel());
             }
             if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
             if(page==MIC && micOrigin<0)refreshMicDsp();
@@ -1328,7 +1388,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         passwordDialog=new android.app.AlertDialog.Builder(this).setTitle("Пароль ADB shell магнитолы")
-            .setMessage("После подтверждения выбранного диапазона Purragan сохранит пароль на этом ГУ для автозапуска.").setView(field)
+            .setMessage("Введите пароль ADB shell магнитолы. После успешной настройки Purragan сохранит его на этом ГУ для автозапуска точки.").setView(field)
             .setNegativeButton("Отмена",null).setPositiveButton("Войти",null).create();
         passwordDialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         passwordDialog.setOnDismissListener(d->{field.getText().clear(); request.submit(null);});
@@ -1463,8 +1523,8 @@ public final class PlaySettings extends PhoneWindowActivity {
             if (!audioRoute(this).equals(source.getStringExtra("audio_route"))
                     || source.getBooleanExtra("auto_wifi",true)!=join(this)
                     || source.getBooleanExtra("bt_on_open",false)!=saved.getBoolean("bt_on_open",false)
-                    || source.getIntExtra("dock",0)!=saved.getInt("dock",0)
-                    || source.getIntExtra("fps",0)!=saved.getInt("fps",0)) {
+                    || source.getIntExtra("dock",panel(0))!=panel(saved.getInt("dock",0))
+                    || source.getIntExtra("fps",frameRate(0))!=frameRate(saved.getInt("fps",0))) {
                 open(receiverOptions(this,new Intent().setClassName("dev.fio.livi","dev.fio.livi.LiviActivity"))
                         .putExtra("iphone_hotspot_test",phoneHotspotTest(this)));
             }

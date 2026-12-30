@@ -80,6 +80,7 @@ final class LiviBluetooth {
 
     static synchronized boolean listen(Activity activity, String name, boolean carplay, boolean androidAuto) {
         if (listening) {
+            CarName.apply(activity,null);
             return true;
         }
         try {
@@ -97,9 +98,7 @@ final class LiviBluetooth {
                 Log.w(TAG, "[bt] Bluetooth stayed off");
                 return false;
             }
-            if (!name.equals(adapter.getName()) && !adapter.setName(name)) {
-                Log.w(TAG, "[bt] Android kept the name " + adapter.getName());
-            }
+            CarName.apply(activity,name);
             LiviBluetooth.adapter = adapter;
             if (carplay) {
                 serve(adapter.listenUsingRfcommWithServiceRecord(NAME, IAP), IAP_LINK);

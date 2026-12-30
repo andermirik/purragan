@@ -46,9 +46,9 @@ files={
 'dev/fio/livi/LiviActivity':'''import android.view.KeyEvent;
 class Parent { public boolean dispatchKeyEvent(KeyEvent e){return false;} }
 class LiviActivity extends Parent {
- class Race { int canceled;void userTransport(){canceled++;} }
+ class Race { void wheel(KeyEvent e){}void cancelWheel(){} int canceled;void userTransport(){canceled++;} }
  Race raceAudio=new Race();
- boolean externalMusic,original;
+ boolean externalMusic,original,resumed=true,streaming=true,cameraVisible;boolean hasWindowFocus(){return true;}
  int projectionKind=1;
  int nativeDown,nativeUp;
  private void key(int code,int scan,int text,boolean down,boolean repeat){if(down)nativeDown++;else nativeUp++;}

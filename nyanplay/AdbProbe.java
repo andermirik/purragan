@@ -203,7 +203,7 @@ final class AdbProbe {
                     if(login==null) return ShellLogin.REQUIRED;
                     if(!trusted.getAsBoolean()) return "Не удалось проверить владельца ADB. Пароль не отправлен";
                     byte[] answer=login.get();
-                    if(answer==null) return "Ввод пароля отменён или истекло время";
+                    if(answer==null) return ShellLogin.CANCELLED;
                     try {
                         if(!ready.getAsBoolean()) return "Подготовка отменена";
                         send(out,WRTE,1,remote,answer);

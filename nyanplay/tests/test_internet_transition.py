@@ -42,6 +42,7 @@ class LocalWifiService {
  final android.net.ConnectivityManager cm=new android.net.ConnectivityManager();
  LocalWifiService getApplicationContext(){return this;}
  <T>T getSystemService(Class<T> t){return t.cast(t==android.net.wifi.WifiManager.class?wifi:cm);}
+ static void bootNote(Object c,String msg){TransitionTest.events.add("note");}
  void stopIdle(int id){TransitionTest.events.add("idle");}
  void startActivity(Intent i){TransitionTest.events.add("ui");}
  void dispatch(boolean enter,boolean open){internet(new Intent().putExtra("action",enter?"enter":"exit").putExtra("return",open),1);}
@@ -70,8 +71,8 @@ class ReceiverInstaller {static boolean compatible=true;static boolean installed
 class MainActivity {static boolean hotspot(){return TransitionTest.ap;}}
 class PlaySettings {}
 class BootReceiver {
- static String ACTION_BOOT_HU="wake";
- void onReceive(Object c,Intent i){assert !InternetSession.held;TransitionTest.events.add("restore-background");}
+ static long currentPower(){return 123;}
+ static void returnFromInternet(Object c,long power){assert power==123;assert !InternetSession.held;TransitionTest.events.add("restore-background");}
 }
 public class TransitionTest {
  public static final List<String> events=new ArrayList<>();public static boolean ap;
@@ -93,7 +94,7 @@ public class TransitionTest {
   reset();DeviceShell.result="ROOT_UNAVAILABLE";service.dispatch(true,true);drain();
   assert InternetSession.held && !InternetSession.prepared && ap && !events.contains("sta-on") && !events.contains("internet-ui");
   events.clear();service.dispatch(false,false);drain();
-  assert InternetSession.held && !events.contains("ui") && !events.contains("release");
+  assert InternetSession.held && !events.contains("ui") && !events.contains("release") && events.contains("note");
   DeviceShell.result="OK";service.wifi.on=true;events.clear();service.dispatch(false,false);drain();
   assert !InternetSession.held && !events.contains("ui") && events.contains("restore-background");
   reset();service.wifi.on=false;service.wifi.reject=true;service.dispatch(true,true);drain();

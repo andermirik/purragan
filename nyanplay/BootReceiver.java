@@ -18,6 +18,9 @@ public final class BootReceiver extends BroadcastReceiver {
         if ((!Intent.ACTION_BOOT_COMPLETED.equals(action) && !ACTION_BOOT_HU.equals(action) && !updated)
                 || Build.VERSION.SDK_INT!=28) return;
         Context app=c.getApplicationContext();
+        long now=android.os.SystemClock.elapsedRealtime();
+        boolean power=!updated && !intent.getBooleanExtra("internet_return",false);
+        if(power && lastPower>=0 && now-lastPower<WAIT)return;
         SuperRaceService.sync(app);
         HfpGainService.sync(app,!updated);
         // An already running EQ service has its own protected HU wake receiver.
@@ -29,29 +32,31 @@ public final class BootReceiver extends BroadcastReceiver {
         // Package replacement kills the old registered wake receiver. Re-arm it
         // without treating an update as ignition or opening/playing anything.
         if(updated)return;
+        cancelOpening();
         if(InternetSession.active(app)) {
-            InternetSession.request(app,false,PlaySettings.boot(app));
+            // Let the exit callback recheck wired CarPlay and the current preference.
+            if(power)lastPower=now;
+            InternetSession.request(app,false,false);
             return;
         }
-        String wired=Settings.Global.getString(app.getContentResolver(),"carplay_connect_status");
-        if (wired!=null && !"invalid".equals(wired)) {
+        if (wired(app)) {
             LocalWifiService.bootNote(app,"Пропущено: активен проводной CarPlay");
             return;
         }
+        if(power)lastPower=now;
         if(PlaySettings.localWifi(app) && !PlaySettings.phoneHotspotTest(app)) {
             LocalWifiService.bootNote(app,"Подготавливаем точку 5 ГГц");
             try { LocalWifiService.boot(app); }
             catch(RuntimeException denied) {
-                LocalWifiService.bootNote(app,"Android не запустил службу Wi-Fi ("+denied.getClass().getSimpleName()+")");
+                networkFinished(app,"Android не запустил службу Wi-Fi ("+denied.getClass().getSimpleName()+")");
             }
-            if(PlaySettings.boot(app))open(app);
+            if(PlaySettings.boot(app))requestOpen(app);
             return;
         }
         LocalWifiService.bootNote(app,PlaySettings.boot(app)?"Запрошено открытие Purragan":
                 PlaySettings.phoneHotspotTest(app)?"Точка iPhone, автозапуск выключен":"Выбран режим 2,4 ГГц");
         if (PlaySettings.boot(app)) {
-            LocalWifiService.watch(app);
-            open(app);
+            requestOpen(app);
             return;
         }
         if (PlaySettings.phoneHotspotTest(app) || MainActivity.hotspot()
@@ -60,7 +65,7 @@ public final class BootReceiver extends BroadcastReceiver {
         Handler handler=new Handler(Looper.getMainLooper());
         Runnable check=()->{
             Log.i("Purragan", MainActivity.hotspot()?"boot: AP ready":"boot: AP unavailable");
-            result.finish();
+            if(result!=null)result.finish();
         };
         handler.postDelayed(check,6500);
         try {
@@ -68,17 +73,134 @@ public final class BootReceiver extends BroadcastReceiver {
         } catch (RuntimeException | LinkageError unavailable) {
             handler.removeCallbacks(check);
             Log.i("Purragan","boot: service unavailable");
-            result.finish();
+            if(result!=null)result.finish();
         }
     }
 
-    private static void open(Context app) {
-        try {
-            // The OEM welcome window retains its own higher window layer.
-            // MainActivity waits for LocalWifiService and resumes when it is revealed.
-            app.startActivity(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch(RuntimeException denied) {
-            LocalWifiService.bootNote(app,"Android не открыл Purragan ("+denied.getClass().getSimpleName()+")");
+    private static boolean wired(Context app) {
+        String state=Settings.Global.getString(app.getContentResolver(),"carplay_connect_status");
+        return state!=null && !"invalid".equals(state);
+    }
+
+    // All callbacks run on the main looper. One retry belongs to this power
+    // event only. A late Wi-Fi result must never reopen a dismissed activity.
+    private static final Handler main=new Handler(Looper.getMainLooper());
+    private static final int WAIT=6500;
+    private static long lastPower=-1;
+    private static Opening opening;
+    private static String windowStatus,networkStatus;
+
+    static long currentPower(){return lastPower;}
+
+    static void returnFromInternet(Context app,long power) {
+        if(power<0 || power!=lastPower)return;
+        new BootReceiver().onReceive(app,new Intent(ACTION_BOOT_HU).putExtra("internet_return",true));
+    }
+
+    static void powerOff() {
+        lastPower=-1;
+        cancelOpening();
+    }
+
+    static void cancelOpening() {
+        if(opening!=null)main.removeCallbacks(opening);
+        opening=null;
+        windowStatus=null;
+        networkStatus=null;
+    }
+
+    static void splash(Context app,boolean visible) {
+        if(opening==null || opening.forwarded)return;
+        if(visible) {
+            main.removeCallbacks(opening);
+            windowStatus="Открыта заставка, ждём приёмник";
+            saveStatus(app);
+        } else opening.arm();
+    }
+
+    static void handoff(Intent receiver) {
+        if(opening==null)return;
+        opening.forwarded=true;
+        dev.univ.nyanui.OpeningResult.attach(receiver,opening);
+        windowStatus="Ждём окно приёмника";
+        saveStatus(opening.app);
+        opening.arm();
+    }
+
+    static void networkFinished(Context app,String result) {
+        networkStatus=result;
+        saveStatus(app);
+    }
+
+    private static void saveStatus(Context app) {
+        String window=openingStatus(app);
+        LocalWifiService.bootNote(app,networkStatus==null?window:networkStatus+". "+window);
+    }
+
+    static String openingStatus(Context app) {
+        return windowStatus!=null?windowStatus:
+                PlaySettings.boot(app)?"Автооткрытие не подтверждено":"Автооткрытие выключено";
+    }
+
+    private static void requestOpen(Context app) {
+        opening=new Opening(app);
+        opening.launch();
+    }
+
+    private static final class Opening extends android.os.ResultReceiver implements Runnable {
+        final Context app;
+        boolean retried,forwarded;
+        Opening(Context app){super(main);this.app=app;}
+
+        void arm() {
+            main.removeCallbacks(this);
+            main.postDelayed(this,WAIT);
+        }
+
+        void finish(String status) {
+            main.removeCallbacks(this);
+            opening=null;
+            windowStatus=status;
+            saveStatus(app);
+        }
+
+        @Override protected void onReceiveResult(int code,android.os.Bundle data) {
+            if(opening==this && forwarded)
+                finish(code==1?"Окно приёмника открыто":"Выход из приёмника");
+        }
+
+        @Override public void run() {
+            if(opening!=this)return;
+            if(retried) {finish("После двух запросов окно не подтверждено");return;}
+            if(!PlaySettings.boot(app) || InternetSession.active(app) || wired(app)) {
+                finish("Повторное открытие отменено");
+                return;
+            }
+            String top=Settings.Global.getString(app.getContentResolver(),"top_app_window_package");
+            // AppListActivity is in the launcher package too. Only retry
+            // over the two actual startup windows seen on this head unit.
+            if(!"com.iflytek.autofly.launcher/.recommend.RecommendMainActivity".equals(top)
+                    && !"com.iflytek.autofly.launcher/com.iflytek.autofly.launcher.recommend.RecommendMainActivity".equals(top)
+                    && !"com.incall.welscreen/com.incall.activity.WelcomeActivity".equals(top)) {
+                finish("Окно не подтверждено, повтор пропущен");
+                return;
+            }
+            // Invalidate the previous receiver callback even within one wake.
+            opening=new Opening(app);
+            opening.retried=true;
+            opening.launch();
+        }
+
+        void launch() {
+            try {
+                app.startActivity(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                windowStatus=retried?"Повторный запрос открытия, ждём окно":"Запрошено открытие Purragan";
+            } catch(RuntimeException denied) {
+                windowStatus="Android не открыл Purragan ("+denied.getClass().getSimpleName()+")";
+                if(retried){finish(windowStatus);return;}
+            }
+            saveStatus(app);
+            arm();
         }
     }
 }

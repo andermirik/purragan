@@ -219,7 +219,6 @@ public class LiviActivity extends NativeActivity {
     private String activeAudioRoute() {
         return voiceOnly ? "hybrid" : externalMusic ? "bluetooth" : "carplay";
     }
-    private final ChanganAudio carAudio = new ChanganAudio(this);
 
     private RaceAudio raceAudio;
     private boolean phonePlaying;
@@ -233,8 +232,11 @@ public class LiviActivity extends NativeActivity {
             raceAudio.foreground(connected && resumed && streaming);
             raceAudio.follow(connected);
         }
-        carAudio.follow(connected && resumed && !cameraVisible
-                && (phonePlaying || getIntent().getBooleanExtra("bt_on_open",false)));
+        boolean playback=phonePlaying || getIntent().getBooleanExtra("bt_on_open",false);
+        boolean ready=raceAudio!=null && raceAudio.transportReady();
+        boolean blocked=raceAudio!=null && raceAudio.blocked();
+        if(raceAudio!=null)raceAudio.channel.projection(connected,
+                resumed && !cameraVisible && (streaming || playback),ready,blocked);
     }
 
     private void selectMediaOwner(boolean bluetooth) {
@@ -336,6 +338,7 @@ public class LiviActivity extends NativeActivity {
             addPlane(OPEN_PLANES.keyAt(i), OPEN_PLANES.valueAt(i));
         }
         original=getIntent().getBooleanExtra("original_ui",false);
+        applyKiosk();
         createSplash();
         selectMediaOwner(externalMusic);
         LiviPlayback.start(this);
@@ -361,13 +364,16 @@ public class LiviActivity extends NativeActivity {
         if (!intent.hasExtra("audio_route") && !intent.hasExtra("iphone_hotspot_test")
                 && !intent.hasExtra("system_tether") && !intent.hasExtra("original_ui")) return;
         lostPhone=false;
-        boolean changed = getIntent().getIntExtra("dock",0) != intent.getIntExtra("dock",0)
+        boolean changed = (original && !intent.getBooleanExtra("original_ui",false))
+                || getIntent().getIntExtra("dock",0) != intent.getIntExtra("dock",0)
                 || getIntent().getIntExtra("fps",0) != intent.getIntExtra("fps",0);
         setIntent(intent);
+        if(resumed && hasWindowFocus())dev.univ.nyanui.OpeningResult.report(intent,true);
         boolean station = intent.getBooleanExtra("iphone_hotspot_test", false);
         boolean service = intent.getBooleanExtra("original_ui",false);
         if (service != original) {
             original = service;
+            applyKiosk();
             connection.cancelAttempt();
             followPhoneWindows();
             if (nativeReady) receiverSettings(service);
@@ -398,7 +404,6 @@ public class LiviActivity extends NativeActivity {
         if (splash != null) splash.dismiss();
         if (raceAudio != null) raceAudio.follow(false);
         raceAudio = null;
-        carAudio.follow(false);
         LiviLocation.stop();
         LiviNight.stop();
         if (mediaSession != null) {
@@ -560,9 +565,7 @@ public class LiviActivity extends NativeActivity {
 
     private void offerBluetooth() {
         if (audioHint != null || !hasWindowFocus()) return;
-        Intent source = new Intent("com.iflytek.autofly.media.service.MODE_CHANGE")
-                .setClassName("com.iflytek.autofly.mediagroup","com.iflytek.autofly.IntentUriService")
-                .putExtra("audio_source", 10);
+        Intent source = dev.univ.nyanui.NyanHome.stockPlayerIntent();
         if (getPackageManager().resolveService(source, 0) == null) return;
         android.widget.TextView button = new android.widget.TextView(this);
         button.setText("Включить музыку по Bluetooth");
@@ -577,11 +580,7 @@ public class LiviActivity extends NativeActivity {
         button.setOnClickListener(v -> {
             hideAudioHint();
             if (!resumed || !externalMusic || projectionKind != 1) return;
-            try {
-                if (startService(source) != null) return;
-            } catch (IllegalStateException | SecurityException ignored) {}
-            android.widget.Toast.makeText(this, "Выберите Bluetooth в штатной музыке",
-                    android.widget.Toast.LENGTH_LONG).show();
+            if(!cameraVisible)dev.univ.nyanui.NyanHome.stockBluetooth(this);
         });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(510,88,
                 android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
@@ -642,6 +641,7 @@ public class LiviActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if(hasWindowFocus())dev.univ.nyanui.OpeningResult.report(getIntent(),true);
         stockCarplayVisibility();
         updateHome();
         if (lostPhone) retryPhone();
@@ -688,11 +688,18 @@ public class LiviActivity extends NativeActivity {
         }
     }
 
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        dev.univ.nyanui.OpeningResult.report(getIntent(),false);
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if(!hasFocus && raceAudio!=null)raceAudio.cancelWheel();
         WheelVolume.foreground(hasFocus && resumed && projectionKind == 1);
         if (hasFocus && resumed) {
+            dev.univ.nyanui.OpeningResult.report(getIntent(),true);
             dev.univ.nyanui.NyanHome.foreground(this,true);
             if (streaming && projectionKind==1 && !original) {
                 followPhoneWindows();
@@ -701,18 +708,22 @@ public class LiviActivity extends NativeActivity {
                     dev.univ.nyanui.NyanHome.phoneWindows(this,true);
             }
         }
-        if (hasFocus && kiosk) {
+        if (hasFocus && (kiosk || !original)) {
             applyKiosk();
         }
     }
 
     private void applyKiosk() {
-        boolean on = kiosk;
+        // The Purragan projection fills the display independently of the LIVI settings UI.
+        boolean on = kiosk || !original;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             getWindow().getDecorView().setSystemUiVisibility(on
                     ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                             | View.SYSTEM_UI_FLAG_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | (original ? 0 : View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
                     : 0);
             return;
         }
@@ -937,9 +948,13 @@ public class LiviActivity extends NativeActivity {
         if (externalMusic && !original && projectionKind == 1
                 && WheelVolume.stockMediaKey(event.getKeyCode())
                 && (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP)) {
-            if (raceAudio != null && action == KeyEvent.ACTION_DOWN) raceAudio.userTransport();
-            // MediaGroup already sends the wheel media command to the iPhone by
-            // Bluetooth. Keep this press out of the second, CarPlay HID path.
+            if (raceAudio != null) {
+                if(action==KeyEvent.ACTION_DOWN)raceAudio.userTransport();
+                if(resumed && streaming && !cameraVisible && hasWindowFocus())
+                    raceAudio.wheel(event);
+                else raceAudio.cancelWheel();
+            }
+            // Never duplicate the stock or Bluetooth command over CarPlay HID.
             return true;
         }
         if (system(event.getKeyCode())

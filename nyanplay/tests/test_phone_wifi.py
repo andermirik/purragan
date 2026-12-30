@@ -47,10 +47,15 @@ public class WifiManager {
 'android/content/Intent': '''public class Intent {
     public static String ACTION_BOOT_COMPLETED="boot",ACTION_MY_PACKAGE_REPLACED="replaced";
     public static int FLAG_ACTIVITY_NEW_TASK=1;
-    public boolean getBooleanExtra(String key,boolean def){return def;}
+    boolean returned;public Intent(String a){action=a;}
+    public boolean getBooleanExtra(String key,boolean def){return key.equals("internet_return")?returned:def;}
     public int flags; public String action=ACTION_BOOT_COMPLETED;
     public Intent(Context c,Class<?> k){}
-    public Intent putExtra(String name,boolean value){assert name.equals("boot") && value;return this;}
+    public Intent putExtra(String name,boolean value){assert value;returned=name.equals("internet_return");return this;}
+    android.os.ResultReceiver result;public Intent putExtra(String key,android.os.ResultReceiver r){result=r;return this;}public android.os.ResultReceiver result(){return result;}
+    public boolean hasExtra(String k){return result!=null;}
+    public android.os.ResultReceiver getParcelableExtra(String k){return result;}
+    public void removeExtra(String k){result=null;}
     public Intent addFlags(int f){flags=f;return this;}
     public String getAction(){return action;} public Intent setAction(String value){action=value;return this;}
 }''',
@@ -60,16 +65,29 @@ public class WifiManager {
     public PendingResult goAsync(){return new PendingResult();}
 }''',
 'android/os/Build':'public class Build {public static class VERSION {public static int SDK_INT=28;}}',
-'android/os/Handler':'public class Handler {public Handler(Looper l){} public void postDelayed(Runnable r,int t){r.run();} public void removeCallbacks(Runnable r){}}',
+'android/os/SystemClock':'public class SystemClock {public static long now,step=7000;public static long elapsedRealtime(){return now+=step;}}',
+'android/os/Bundle':'public class Bundle {}',
+'android/os/Parcel':'public class Parcel {ResultReceiver origin;public static Parcel obtain(){return new Parcel();} public void setDataPosition(int n){assert n==0;} public void recycle(){}}',
+'android/os/ResultReceiver':'''public class ResultReceiver {
+ ResultReceiver origin=this;public ResultReceiver(Handler h){}protected void onReceiveResult(int code,Bundle b){}
+ public void send(int n,Bundle b){origin.onReceiveResult(n,b);}
+ public void writeToParcel(Parcel p,int flags){p.origin=this;}
+ public static class Creator {public ResultReceiver createFromParcel(Parcel p){ResultReceiver proxy=new ResultReceiver(null);proxy.origin=p.origin;return proxy;}}
+ public static Creator CREATOR=new Creator();
+}''',
+'android/os/Handler':'''public class Handler {public Handler(Looper l){} static java.util.List<Runnable> timers=new java.util.ArrayList<>();
+ public void postDelayed(Runnable r,int t){timers.add(r);}
+ public void removeCallbacks(Runnable r){timers.remove(r);}
+ public static void drain(){while(!timers.isEmpty())timers.remove(0).run();}}''',
 'android/os/Looper':'public class Looper {public static Looper getMainLooper(){return null;}}',
 'android/util/Log':'public class Log {public static void i(String k,String s){}}',
 'android/provider/Settings':'''public class Settings {
-    public static class Global {public static String state="invalid"; public static String getString(Object o,String k){return state;}}
+    public static class Global {public static String state="invalid",top="com.iflytek.autofly.launcher/.recommend.RecommendMainActivity"; public static String getString(Object o,String k){return k.equals("top_app_window_package")?top:state;}}
     public static class System {public static boolean canWrite(Object o){return true;}}
 }''',
 'dev/univ/nyanplay/BootTest':'''
 import android.content.*;
-class InternetSession {static boolean held;static boolean active(Context c){return held;}static void request(Context c,boolean enter,boolean open){assert !enter;assert open==PlaySettings.boot;c.services++;}}
+class InternetSession {static boolean held;static boolean active(Context c){return held;}static void request(Context c,boolean enter,boolean open){assert !enter;assert !open;c.services++;}}
 class BluetoothEqService {static String BOOT="boot",WAKE="wake";static void sync(Context c,boolean wake,String reason){}}
 class HfpGainService {static boolean refresh;static void sync(Context c,boolean wake){refresh=wake;}}
 class IsgMemory {static int calls;static void sync(Context c){calls++;}}
@@ -99,7 +117,7 @@ public class BootTest {
             boolean adb=local&&!phone&&!wired;
             assert c.services==(adb?1:0);
             assert c.launches==(!wired&&boot?1:0);
-            assert c.watches==1+(!adb&&!wired&&boot?1:0);
+            assert c.watches==1;
             assert c.tethers==(!local&&!wired&&!boot&&!phone?1:0);
         }
         PlaySettings.boot=true;
@@ -131,6 +149,59 @@ public class BootTest {
         receiver.onReceive(deniedActivity,new Intent(deniedActivity,MainActivity.class));
         assert deniedActivity.services==1 && deniedActivity.launches==1;
         assert LocalWifiService.note.contains("Android не открыл Purragan");
+        android.os.Handler.drain();
+        assert deniedActivity.launches==2 && BootReceiver.openingStatus(deniedActivity).contains("Android не открыл");
+        for(int mode=0;mode<13;mode++) {
+            PlaySettings.boot=true; InternetSession.held=false; android.provider.Settings.Global.state="invalid";
+            Context test=new Context();
+            receiver.onReceive(test,new Intent(test,MainActivity.class));
+            assert test.launches==1;
+            Intent launch=new Intent(test,MainActivity.class);
+            switch(mode) {
+             case 0: BootReceiver.splash(test,true);break;
+             case 1: BootReceiver.handoff(launch);assert launch.result().getClass()==android.os.ResultReceiver.class;
+                Intent phone=dev.univ.nyanui.OpeningResult.forward(launch,new Intent(test,MainActivity.class));
+                dev.univ.nyanui.OpeningResult.report(phone,true);assert phone.result()==null;break;
+             case 2: PlaySettings.boot=false;break;
+             case 3: InternetSession.held=true;break;
+             case 4: android.provider.Settings.Global.state="active";break;
+             case 5: BootReceiver.cancelOpening();break;
+             case 6: BootReceiver.handoff(launch);receiver.onReceive(test,new Intent(test,MainActivity.class));
+                launch.result().send(1,null); assert !LocalWifiService.note.contains("приёмника");
+                BootReceiver.splash(test,true);break;
+             case 8: BootReceiver.splash(test,true);BootReceiver.splash(test,false);BootReceiver.networkFinished(test,"AP");break;
+             case 9: BootReceiver.handoff(launch);break;
+             case 10: android.provider.Settings.Global.top="other/Menu";break;
+             case 11: android.provider.Settings.Global.top="com.iflytek.autofly.launcher/.apps.AppListActivity";break;
+             case 12: android.provider.Settings.Global.top="com.incall.welscreen/com.incall.activity.WelcomeActivity";break;
+            }
+            android.os.Handler.drain();
+            assert test.launches==((mode>=6&&mode<10)||mode==12?2:1):mode;
+            if(mode==0) {
+                BootReceiver.networkFinished(test,"Точка готова");
+                assert LocalWifiService.note.contains("заставка") && LocalWifiService.note.contains("Точка готова");
+            }
+            if(mode==7) {
+                BootReceiver.handoff(launch);
+                assert LocalWifiService.note.contains("не подтверждено");
+            }
+            if(mode==1)assert BootReceiver.openingStatus(test).contains("приёмника");
+        }
+        android.os.SystemClock.step=0;
+        BootReceiver.powerOff();Context stale=new Context();
+        android.provider.Settings.Global.state="valid";receiver.onReceive(stale,new Intent(stale,MainActivity.class));
+        android.provider.Settings.Global.state="invalid";receiver.onReceive(stale,new Intent(stale,MainActivity.class).setAction(BootReceiver.ACTION_BOOT_HU));
+        assert stale.launches==1;
+        Context wake=new Context(); BootReceiver.powerOff();
+        Intent hu=new Intent(wake,MainActivity.class).setAction(BootReceiver.ACTION_BOOT_HU);
+        receiver.onReceive(wake,new Intent(wake,MainActivity.class));receiver.onReceive(wake,hu);assert wake.launches==1;
+        android.os.SystemClock.now+=300000;receiver.onReceive(wake,hu);assert wake.launches==2;
+        BootReceiver.powerOff();receiver.onReceive(wake,hu);assert wake.launches==3;
+        long ignition=BootReceiver.currentPower();
+        BootReceiver.powerOff();BootReceiver.returnFromInternet(wake,ignition);assert wake.launches==3;
+        android.os.SystemClock.now+=1000;receiver.onReceive(wake,hu);assert wake.launches==4;
+        BootReceiver.returnFromInternet(wake,ignition);assert wake.launches==4;
+        BootReceiver.returnFromInternet(wake,BootReceiver.currentPower());assert wake.launches==5;
         System.out.println("OK boot: 32 cold/wake combinations, independent 5 GHz launch, denied service and activity");
     }
 }''',
@@ -172,6 +243,6 @@ with TemporaryDirectory() as folder:
         path = tmp/(name+'.java')
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
-    subprocess.run([java/'javac','-d',tmp,*tmp.rglob('*.java'),src/'PhoneWifi.java',root/'BootReceiver.java'],check=True)
+    subprocess.run([java/'javac','-d',tmp,*tmp.rglob('*.java'),src/'PhoneWifi.java',root/'BootReceiver.java',root.parent/'shared/OpeningResult.java'],check=True)
     for test in ['dev.fio.livi.SelectionTest','dev.univ.nyanplay.BootTest']:
         subprocess.run([java/'java','-ea','-cp',tmp,test],check=True)

@@ -1,7 +1,14 @@
 import android.os.IBinder;
 
 public final class NyanWifiRegion {
-    private static final String NETWORK_NAME="Purragan";
+    // Android owns the credentials. Changing the radio band must preserve both fields.
+    private static boolean sameNetwork(Class<?> config,Object original,Object actual) throws Exception {
+        for(String field:new String[]{"SSID","preSharedKey"}) {
+            java.lang.reflect.Field value=config.getField(field);
+            if(!java.util.Objects.equals(value.get(original),value.get(actual)))return false;
+        }
+        return true;
+    }
     private static Object invoke(Class<?> api,Object wifi,String method) throws Exception {
         return api.getMethod(method).invoke(wifi);
     }
@@ -16,7 +23,7 @@ public final class NyanWifiRegion {
         int targetBand=args.length>0 && "0".equals(args[0])?0:1;
         Object wifi=null,original=null;
         Class<?> api=null,config=null;
-        boolean stopped=false;
+        boolean stopped=false,written=false;
         String oldRegion=null;
         String failure="NYAN_WIFI_DENIED";
         try {
@@ -40,8 +47,7 @@ public final class NyanWifiRegion {
                 }
                 Object current=invoke(api,wifi,"getWifiApConfiguration");
                 int band=current==null?-2:current.getClass().getField("apBand").getInt(current);
-                boolean named=current!=null && NETWORK_NAME.equals(current.getClass().getField("SSID").get(current));
-                System.out.println(named && band==targetBand && (targetBand==0 || "RU".equalsIgnoreCase(oldRegion))?
+                System.out.println(band==targetBand && (targetBand==0 || "RU".equalsIgnoreCase(oldRegion))?
                         "NYAN_WIFI_CHECK_READY":"NYAN_WIFI_CHECK_MISMATCH");
                 return;
             }
@@ -60,8 +66,7 @@ public final class NyanWifiRegion {
             if(original==null) throw new IllegalStateException();
             config=original.getClass();
             int band=config.getField("apBand").getInt(original);
-            boolean rename=!NETWORK_NAME.equals(config.getField("SSID").get(original));
-            if(state==13 && !rename && band==targetBand && (targetBand==0 || "RU".equalsIgnoreCase(oldRegion))) {
+            if(state==13 && band==targetBand && (targetBand==0 || "RU".equalsIgnoreCase(oldRegion))) {
                 System.out.println(targetBand==1?"NYAN_WIFI_RU_OK_ACTIVE":"NYAN_WIFI_24_OK_ACTIVE");
                 return;
             }
@@ -79,33 +84,35 @@ public final class NyanWifiRegion {
                 api.getMethod("setCountryCode",String.class).invoke(wifi,"RU");
             if(targetBand==1 && !"RU".equalsIgnoreCase((String)invoke(api,wifi,"getCountryCode")))
                 throw new IllegalStateException();
-            if(band!=targetBand || rename) {
+            if(band!=targetBand) {
                 failure="NYAN_WIFI_PROFILE_WRITE";
-                if(band!=targetBand) {
-                    config.getField("apBand").setInt(wanted,targetBand);
-                    config.getField("apChannel").setInt(wanted,0);
-                }
-                config.getField("SSID").set(wanted,NETWORK_NAME);
+                config.getField("apBand").setInt(wanted,targetBand);
+                config.getField("apChannel").setInt(wanted,0);
                 String caller=android.os.Process.myUid()==2000?"com.android.shell":"android";
                 boolean accepted=(Boolean)api.getMethod("setWifiApConfiguration",config,String.class)
                         .invoke(wifi,wanted,caller);
                 if(!accepted) throw new IllegalStateException();
+                written=true;
             }
             failure="NYAN_WIFI_PROFILE_VERIFY";
-            Object actual=invoke(api,wifi,"getWifiApConfiguration");
+            Object actual=written?invoke(api,wifi,"getWifiApConfiguration"):original;
             if(actual==null || config.getField("apBand").getInt(actual)!=targetBand
-                    || !NETWORK_NAME.equals(config.getField("SSID").get(actual)))
+                    || (written && !sameNetwork(config,original,actual)))
                 throw new IllegalStateException();
             int uid=android.os.Process.myUid();
             System.out.println(targetBand==0?"NYAN_WIFI_24_OK":uid==0?"NYAN_WIFI_RU_OK_ROOT":uid==1000?"NYAN_WIFI_RU_OK_SYSTEM":"NYAN_WIFI_RU_OK_SHELL");
         } catch(Exception error) {
-            if(stopped && wifi!=null && original!=null) {
+            if((stopped || written) && wifi!=null && original!=null) {
                 try {
-                    if(oldRegion!=null && !oldRegion.isEmpty())
+                    if(stopped && oldRegion!=null && !oldRegion.isEmpty())
                         api.getMethod("setCountryCode",String.class).invoke(wifi,oldRegion);
                     String caller=android.os.Process.myUid()==2000?"com.android.shell":"android";
                     boolean saved=(Boolean)api.getMethod("setWifiApConfiguration",config,String.class)
                             .invoke(wifi,original,caller);
+                    if(!stopped) {
+                        System.out.println(saved?failure:"NYAN_WIFI_ROLLBACK_FAILED");
+                        return;
+                    }
                     boolean started=(Boolean)api.getMethod("startSoftAp",config).invoke(wifi,original);
                     System.out.println(saved && started && waitState(api,wifi,13)?
                             "NYAN_WIFI_ROLLBACK_OK":"NYAN_WIFI_ROLLBACK_FAILED");

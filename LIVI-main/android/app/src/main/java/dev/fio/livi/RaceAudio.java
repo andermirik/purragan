@@ -26,6 +26,7 @@ final class RaceAudio {
     private static final String AVRCP="android.bluetooth.avrcp-controller.profile.action.TRACK_EVENT";
     private static final String PLAYBACK="android.bluetooth.avrcp-controller.profile.extra.PLAYBACK";
     private static final String CONNECTION="android.bluetooth.avrcp-controller.profile.action.CONNECTION_STATE_CHANGED";
+    private static final String A2DP="android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED";
     private static final String HFP="android.bluetooth.headsetclient.profile.action.AUDIO_STATE_CHANGED";
     private static final String SOURCE_API="com.incall.serversdk.source.ISourceManager";
     private static final String SOURCE_CALLBACK="com.incall.serversdk.source.ISourceCallback";
@@ -34,6 +35,7 @@ final class RaceAudio {
     private final AudioManager audio;
     private final java.util.function.Consumer<Boolean> musicState;
     private Session session;
+    final ChanganAudio channel;
     private volatile boolean foreground,skipTone;
     private volatile boolean autoPlay,pendingPlay;
     void autoplay(boolean enabled) {
@@ -44,6 +46,7 @@ final class RaceAudio {
     void skipTone(boolean skip){skipTone=skip;}
     void foreground(boolean visible){
         foreground=visible;
+        if(!visible)cancelWheel();
         Session current=session;
         if(visible && current!=null)current.worker.post(current::autoplay);
     }
@@ -53,11 +56,16 @@ final class RaceAudio {
     RaceAudio(Context context,java.util.function.Consumer<Boolean> musicState) {
         this.context=context.getApplicationContext();
         this.musicState=musicState;
+        channel=new ChanganAudio(this.context,()->{
+            Session current=session;
+            if(current!=null)current.worker.post(current::autoplay);
+        });
         audio=context.getSystemService(AudioManager.class);
     }
 
     // Keep active while the race screen briefly covers an existing Bluetooth projection.
     void follow(boolean active) {
+        if(!active)channel.follow(false);
         if(active && session==null) {
             if(attempts==0)pendingPlay=autoPlay;
             attempts++;
@@ -78,13 +86,58 @@ final class RaceAudio {
         if(current!=null)current.worker.post(()->{current.policy.cancel();current.worker.removeCallbacks(current);current.worker.removeCallbacks(current.reclaim);});
     }
 
+    private volatile int wheelGeneration;
+    void cancelWheel(){wheelGeneration++;}
+
+    void wheel(android.view.KeyEvent event) {
+        Session owner=session;
+        if(owner==null || !foreground || !owner.transportReady || event.isCanceled()
+                || event.getRepeatCount()!=0 || event.isLongPress()) {cancelWheel();return;}
+        boolean down=event.getAction()==android.view.KeyEvent.ACTION_DOWN;
+        int code=event.getKeyCode(),device=event.getDeviceId(),generation=wheelGeneration;
+        long start=event.getDownTime(),time=event.getEventTime();
+        owner.worker.post(()->owner.press(down,code,device,generation,start,time));
+    }
+
+    boolean blocked(){return session!=null && session.blocked;}
+
+    boolean transportReady() {
+        return session!=null && session.transportReady;
+    }
+
     private final class Session implements Runnable {
         final HandlerThread thread=new HandlerThread("nyan-race-audio");
         final Handler worker=startThread(thread);
         final RaceResume policy=new RaceResume();
+        final StockTrack tracks=new StockTrack(context,worker,this::canRefreshTrack,this::playingNow);
+        boolean playingNow() {
+            try {return !done && musicPlaying();}
+            catch(RemoteException | RuntimeException unavailable){return false;}
+        }
+        boolean canRefreshTrack() {
+            if(done || !ready || blocked || !transportReady)return false;
+            try {
+                return !interrupted() && sourceValue()==RaceResume.BLUETOOTH
+                        && integer(music,MUSIC_API,3)==2 && integer(music,MUSIC_API,2)!=0 && !done;
+            } catch(RemoteException | RuntimeException unavailable){return false;}
+        }
+        void followTracks() {
+            tracks.follow(ready && !done && !blocked && transportReady && policy.source()==RaceResume.BLUETOOTH);
+        }
         volatile boolean done;
         boolean receiverRegistered,observerRegistered,callbackRegistered,ready;
         boolean hfp;
+        volatile boolean blocked;
+        void updateProtection() {
+            int id=policy.source();
+            // Only latch states with a corresponding end event. AudioManager
+            // can still report MODE_IN_CALL briefly after HFP disconnect.
+            boolean protect=hfp || tts() || (id>=10 && id<=16) || id==19 || id==20;
+            if(protect==blocked){followTracks();return;}
+            blocked=protect;
+            followTracks();
+            if(ready)publishPlayback();
+        }
         IBinder source,music;
         BluetoothDevice phone;
         final Runnable retry=()->{
@@ -93,6 +146,74 @@ final class RaceAudio {
             follow(true);
         };
 
+
+        volatile boolean transportReady;
+        private IBinder idlePlayer;
+        private int key,deviceId,pressGeneration;
+        private long pressedAt;
+
+        void press(boolean down,int code,int device,
+                   int generation,long start,long time) {
+            IBinder first=idlePlayer;
+            idlePlayer=null;
+            if(done || blocked || !foreground || !transportReady || generation!=wheelGeneration)return;
+            if(!down && (first==null || key!=code || deviceId!=device || pressedAt!=start
+                    || generation!=pressGeneration || time-start>=android.view.ViewConfiguration.getLongPressTimeout()))return;
+            try {
+                IBinder idle=tracks.player.idle();
+                if(idle==null || interrupted() || !channel.bluetoothNow() || sourceValue()!=RaceResume.BLUETOOTH)return;
+                if(down) {
+                    idlePlayer=idle;
+                    key=code; deviceId=device; pressedAt=start; pressGeneration=generation;
+                    return;
+                }
+                if(first!=idle || integer(music,MUSIC_API,3)!=2 || integer(music,MUSIC_API,2)==0)return;
+                int op;
+                switch(code) {
+                    case 85: op=musicPlaying()?9:8;break;
+                    case 126: if(musicPlaying())return;op=8;break;
+                    case 127: if(!musicPlaying())return;op=9;break;
+                    case 87: op=11;break;
+                    case 88: op=12;break;
+                    default:return;
+                }
+                if(done || !foreground || generation!=wheelGeneration || interrupted()
+                        || SystemClock.uptimeMillis()-time>=android.view.ViewConfiguration.getLongPressTimeout())return;
+                call(music,MUSIC_API,op,null).recycle();
+            } catch(RemoteException|RuntimeException unavailable) {
+                Log.w(TAG,"Wheel command unavailable");
+            }
+        }
+        private int checksLeft;
+        private final Runnable recheck=()->{
+            if(done || transportReady)return;
+            checkTransport();
+            if(transportReady && !done) {
+                publishPlayback();
+                autoplay();
+            }
+        };
+        // A profile broadcast can precede the OEM service's state update.
+        void refreshTransport() {
+            worker.removeCallbacks(recheck);
+            checksLeft=3;
+            checkTransport();
+        }
+        void publishPlayback() {
+            try {publish(musicPlaying());}
+            catch(RemoteException|RuntimeException unavailable){publish(false);}
+        }
+        void checkTransport() {
+            try {
+                // Both the media stream and the remote controls must be connected.
+                transportReady=integer(music,MUSIC_API,3)==2 && integer(music,MUSIC_API,2)!=0;
+            } catch(RemoteException|RuntimeException unavailable) {
+                transportReady=false;
+                Log.w(TAG,"Bluetooth profile state unavailable");
+            }
+            followTracks();
+            if(!done && !transportReady && checksLeft-- > 0)worker.postDelayed(recheck,1000);
+        }
 
         // SourceType 1,3..9,17,18 are ordinary media. Never take focus from
         // telephony, announcements, vehicle audio, navigation or a camera.
@@ -114,8 +235,10 @@ final class RaceAudio {
                 worker.post(()->{
                     if(!done && ready) {
                         if(current==policy.source())return;
+                        idlePlayer=null;
                         worker.removeCallbacks(reclaim);
                         policy.sourceChanged(current,previous,SystemClock.elapsedRealtime());
+                        updateProtection();
                         boolean media=current==1 || (current>=3 && current<=9) || current==17 || current==18;
                         if(foreground && previous==RaceResume.BLUETOOTH && media && !policy.waiting())
                             worker.postDelayed(reclaim,current==RaceResume.RINGTONE?RaceResume.MODE_EVENT_WINDOW_MS:0);
@@ -130,6 +253,7 @@ final class RaceAudio {
         final ContentObserver observer=new ContentObserver(worker) {
             @Override public void onChange(boolean selfChange) {
                 if(done || !ready)return;
+                updateProtection();
                 policy.modeChanged(Settings.System.getString(context.getContentResolver(),TRACK),SystemClock.elapsedRealtime());
                 scheduleRecovery();
                 autoplay();
@@ -138,20 +262,28 @@ final class RaceAudio {
         final BroadcastReceiver receiver=new BroadcastReceiver() {
             @Override public void onReceive(Context c,Intent intent) {
                 if(done || !ready)return;
+                idlePlayer=null;
                 if(HFP.equals(intent.getAction())) {
                     hfp=intent.getIntExtra("android.bluetooth.profile.extra.STATE",0)!=0;
+                    updateProtection();
                     if(hfp){policy.cancel();worker.removeCallbacks(reclaim);}
                     else autoplay();
                     return;
                 }
-                if(CONNECTION.equals(intent.getAction())) {
+                if(CONNECTION.equals(intent.getAction()) || A2DP.equals(intent.getAction())) {
                     if(intent.getIntExtra("android.bluetooth.profile.extra.STATE",0)!=2) {
                         worker.removeCallbacks(reclaim);
                         policy.cancel();
                         policy.playback(false);
                         phone=null;
+                        worker.removeCallbacks(recheck);
+                        transportReady=false;
+                        followTracks();
                         publish(false);
+                        return;
                     }
+                    refreshTransport();
+                    publishPlayback();
                     autoplay();
                     return;
                 }
@@ -165,13 +297,16 @@ final class RaceAudio {
                         try {
                             // requestSource(4) precedes its asynchronous callback. Read it here
                             // to preserve causality if AVRCP PAUSE reaches this queue first.
-                            if(!playing && policy.source()==RaceResume.BLUETOOTH && sourceValue()==RaceResume.RINGTONE)
+                            if(!playing && policy.source()==RaceResume.BLUETOOTH && sourceValue()==RaceResume.RINGTONE) {
                                 policy.sourceChanged(RaceResume.RINGTONE,RaceResume.BLUETOOTH,SystemClock.elapsedRealtime());
+                                followTracks();
+                            }
                         } catch(RemoteException|RuntimeException error) {
                             policy.cancel();
                             Log.w(TAG,"race source read "+error.getClass().getSimpleName());
                         }
                         if(!playing)worker.removeCallbacks(reclaim);
+                        tracks.playback(playing);
                         policy.playback(playing);
                         scheduleRecovery();
                         publish(playing);
@@ -196,6 +331,7 @@ final class RaceAudio {
                     IntentFilter filter=new IntentFilter(AVRCP);
                     filter.addAction(HFP);
                     filter.addAction(CONNECTION);
+                    filter.addAction(A2DP);
                     context.registerReceiver(receiver,filter,android.Manifest.permission.BLUETOOTH,worker);
                     receiverRegistered=true;
                     context.getContentResolver().registerContentObserver(Settings.System.getUriFor(TRACK),false,observer);
@@ -203,7 +339,10 @@ final class RaceAudio {
                     observerRegistered=true;
                     boolean playing=musicPlaying();
                     policy.initialize(sourceValue(),playing,Settings.System.getString(context.getContentResolver(),TRACK));
+                    refreshTransport();
+                    updateProtection();
                     ready=true;
+                    followTracks();
                     publish(playing);
                     autoplay();
                 } catch(ReflectiveOperationException|RemoteException|RuntimeException error) {
@@ -222,11 +361,10 @@ final class RaceAudio {
         void autoplay() {
             if(done || !ready || !foreground || !pendingPlay || interrupted())return;
             try {
-                if(integer(music,MUSIC_API,3)!=2)return;
+                if(blocked || !transportReady || !channel.bluetoothNow() || sourceValue()!=RaceResume.BLUETOOTH)return;
                 pendingPlay=false;
                 if(musicPlaying())return;
-                call(source,SOURCE_API,1,RaceResume.BLUETOOTH).recycle();
-                if(!done && foreground && !interrupted() && sourceValue()==RaceResume.BLUETOOTH)
+                if(!done && autoPlay && foreground && !interrupted() && sourceValue()==RaceResume.BLUETOOTH)
                     call(music,MUSIC_API,8,null).recycle();
             } catch(RemoteException|RuntimeException error) {
                 Log.w(TAG,"Bluetooth autoplay was not confirmed");
@@ -269,8 +407,10 @@ final class RaceAudio {
         int sourceValue() throws RemoteException {return integer(source,SOURCE_API,5);}
         boolean musicPlaying() throws RemoteException {return integer(music,MUSIC_API,5)!=0;}
         boolean interrupted() {
-            return hfp || audio==null || audio.getMode()!=AudioManager.MODE_NORMAL
-                    || Settings.System.getInt(context.getContentResolver(),"com.iflytek.autofly.tts.state",0)==1;
+            return hfp || audio==null || audio.getMode()!=AudioManager.MODE_NORMAL || tts();
+        }
+        boolean tts() {
+            return Settings.System.getInt(context.getContentResolver(),"com.iflytek.autofly.tts.state",0)==1;
         }
 
         public void run() {
@@ -302,6 +442,7 @@ final class RaceAudio {
         void cleanup() {
             done=true;
             policy.cancel();
+            tracks.close();
             worker.removeCallbacksAndMessages(null);
             if(observerRegistered){context.getContentResolver().unregisterContentObserver(observer);observerRegistered=false;}
             if(receiverRegistered){context.unregisterReceiver(receiver);receiverRegistered=false;}

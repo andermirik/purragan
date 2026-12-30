@@ -16,9 +16,9 @@ files={
 'android/net/wifi/IWifiManager':'''public class IWifiManager {
  public static class Stub {public static IWifiManager asInterface(android.os.IBinder b){return new IWifiManager();}}
  public static class Config {
-  public int apBand,apChannel=6; public String name="unchanged",password="fixture",SSID=System.getProperty("ssid","Purragan"),security="WPA2-PSK";
+  public int apBand,apChannel=6; public String name="unchanged",preSharedKey="fixture",SSID=System.getProperty("ssid","Purragan"),security="WPA2-PSK";
   public Config(){apBand=Integer.getInteger("band",0);}
-  public Config(Config c){apBand=c.apBand;apChannel=c.apChannel;name=c.name;password=c.password;SSID=c.SSID;security=c.security;}
+  public Config(Config c){apBand=c.apBand;apChannel=c.apChannel;name=c.name;preSharedKey=c.preSharedKey;SSID=c.SSID;security=c.security;}
  }
  int state=Integer.getInteger("state",11);
  String country=System.getProperty("country");
@@ -37,25 +37,30 @@ files={
  public boolean startSoftAp(Config config){System.out.println("START");state=13;return true;}
  public boolean setWifiApConfiguration(Config config,String caller){
   assert caller.equals("android");
-  assert config.name.equals("unchanged") && config.password.equals("fixture") && config.security.equals("WPA2-PSK");
+  assert config.name.equals("unchanged") && config.preSharedKey.equals("fixture") && config.security.equals("WPA2-PSK");
   if(config.apBand!=Integer.getInteger("band",0))assert config.apChannel==0;
   else assert config.apChannel==6;
-  assert config.SSID.equals("Purragan") || config.SSID.equals(System.getProperty("ssid","Purragan"));
+  assert config.SSID.equals(System.getProperty("ssid","Purragan"));
   System.out.println("SAVE"+config.apBand);
   if(Boolean.getBoolean("noWrite") && config.apBand==1)return false;
-  if(Boolean.getBoolean("rejectRename") && config.SSID.equals("Purragan"))return false;
+
   saved=new Config(config);
+  if(Boolean.getBoolean("corrupt") && config.apBand==1)saved.preSharedKey="changed";
+  if(Boolean.getBoolean("rename") && config.apBand==1)saved.SSID="changed";
   if(Boolean.getBoolean("convert") && config.apBand==1)saved.apBand=-1;
   return true;
  }
 }'''
 }
 cases=[
-(['ssid=Nyangun','state=13','band=1','country=RU','rejectRename=true'],['STOP','SAVE1','COUNTRY','SAVE1','START','NYAN_WIFI_ROLLBACK_OK']),
-(['ssid=Nyangun','state=13','band=1','country=RU'],['STOP','SAVE1','NYAN_WIFI_RU_OK_SYSTEM']),
-(['ssid=custom','state=13','band=1','country=RU'],['STOP','SAVE1','NYAN_WIFI_RU_OK_SYSTEM']),
-(['ssid=custom','check=true','state=13','band=1','country=RU'],['NYAN_WIFI_CHECK_MISMATCH']),
-(['ssid=Nyangun','band=1','country=RU'],['SAVE1','NYAN_WIFI_RU_OK_SYSTEM']),
+(['ssid=Nyangun','state=13','band=1','country=RU'],['NYAN_WIFI_RU_OK_ACTIVE']),
+(['ssid=custom','state=13','band=1','country=RU'],['NYAN_WIFI_RU_OK_ACTIVE']),
+(['ssid=custom','check=true','state=13','band=1','country=RU'],['NYAN_WIFI_CHECK_READY']),
+(['ssid=Гараж 5','band=1','country=RU'],['NYAN_WIFI_RU_OK_SYSTEM']),
+(['ssid=Гараж 5','state=13','country=RU'],['STOP','SAVE1','NYAN_WIFI_RU_OK_SYSTEM']),
+(['ssid=custom','band=1','target=0'],['SAVE0','NYAN_WIFI_24_OK']),
+(['ssid=custom','state=13','country=RU','corrupt=true'],['STOP','SAVE1','COUNTRY','SAVE0','START','NYAN_WIFI_ROLLBACK_OK']),
+(['ssid=custom','state=11','country=RU','rename=true'],['SAVE1','SAVE0','NYAN_WIFI_PROFILE_VERIFY']),
 (['check=true','state=13','band=1','country=RU'],['NYAN_WIFI_CHECK_READY']),
 (['check=true','state=13','band=1','country=CN'],['NYAN_WIFI_CHECK_MISMATCH']),
 (['check=true','state=11'],['NYAN_WIFI_CHECK_OFF']),

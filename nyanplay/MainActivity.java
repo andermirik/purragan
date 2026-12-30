@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     }
 
     private void receiverFailure() {
+        BootReceiver.cancelOpening();
         if(choice!=null)choice.dismiss();
         choice=new NyanDialog(this,"Установка приёмника",receiverError);
         choice.setOnCancelListener(d->finish());
@@ -124,10 +125,9 @@ public final class MainActivity extends Activity {
             return;
         }
         receiver.putExtra("system_tether",system);
-        String ssid=LocalWifiService.networkName(this);
-        if(system && ssid!=null)receiver.putExtra("tether_ssid",ssid);
         receiver.putExtra("iphone_hotspot_test", PlaySettings.phoneHotspotTest(this));
         PlaySettings.receiverOptions(this,receiver);
+        BootReceiver.handoff(receiver);
         try { startActivity(receiver); receiverStarted=true; }
         catch (SecurityException | android.content.ActivityNotFoundException e) {
             failureSettings("receiver");
@@ -143,12 +143,14 @@ public final class MainActivity extends Activity {
     private void networkFailure() {failureSettings("network");}
 
     private void failureSettings(String reason) {
+        BootReceiver.cancelOpening();
         leaving=true;
         startActivity(new Intent(this,PlaySettings.class).putExtra("connection_failure",reason));
         finish();
     }
 
     private void showOptions(String message) {
+        BootReceiver.cancelOpening();
         if (choice!=null) choice.dismiss();
         boolean allowed=Settings.System.canWrite(this);
         choice=new NyanDialog(this,allowed?"Точка Wi-Fi не запустилась":"Доступ к настройкам",message);
@@ -181,12 +183,24 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if(active && hasWindowFocus())BootReceiver.splash(this,true);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(focused && active && !leaving)BootReceiver.splash(this,true);
+    }
+
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if(!receiverStarted)BootReceiver.cancelOpening();
     }
 
     @Override protected void onResume() {
         super.onResume();
         dev.univ.nyanui.NyanHome.foreground(this,true);
         active=true;
+        if(hasWindowFocus())BootReceiver.splash(this,true);
         if(!ReceiverInstaller.installed(this)) {
             if(receiverError!=null)receiverFailure();else prepareReceiver();
             return;
@@ -196,7 +210,6 @@ public final class MainActivity extends Activity {
     }
 
     private void resumeConnection() {
-        LocalWifiService.userOpened();
         if(getIntent().getBooleanExtra("show_options",false)) {
             getIntent().removeExtra("show_options");
             showOptions(LocalWifiService.last(this));
@@ -249,7 +262,7 @@ public final class MainActivity extends Activity {
             timer.postDelayed(waitForAp,500);
             return;
         }
-        if(Build.VERSION.SDK_INT==28 && LocalWifiService.networkName(this)==null
+        if(Build.VERSION.SDK_INT==28 && !LocalWifiService.prepared(this)
                 && Settings.System.canWrite(this) && new ShellPassword(this).saved()) {
             LocalWifiService.prepare(this,PlaySettings.localWifi(this)?1:0);
             localRequested=true;
@@ -294,10 +307,14 @@ public final class MainActivity extends Activity {
         timer.removeCallbacks(internetWait);
         active=false;
         timer.removeCallbacks(waitForAp);
-        if(!receiverStarted)dev.univ.nyanui.NyanHome.foreground(this,false);
+        if(!receiverStarted) {
+            BootReceiver.splash(this,false);
+            dev.univ.nyanui.NyanHome.foreground(this,false);
+        }
         super.onPause();
     }
     @Override protected void onDestroy() {
+        if(isFinishing() && !receiverStarted)BootReceiver.cancelOpening();
         if (choice!=null) choice.dismiss();
         super.onDestroy();
     }

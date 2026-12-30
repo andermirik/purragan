@@ -12,24 +12,11 @@ umask 077
 exec 2>/dev/null
 finish() { printf 'NYAN_HOOK %s\n' "$1"; exit 0; }
 [ "$(id -u)" = 0 ] || finish ROOT_REQUIRED
-[ "$#" = 2 ] || [ "$#" = 3 ] || [ "$#" = 4 ] || [ "$#" = 5 ] || finish BAD_ARGS
+[ "$#" = 2 ] || [ "$#" = 3 ] || [ "$#" = 4 ] || finish BAD_ARGS
 assets=$1
 desired=$2
 sound=${3:-0}
 bridge=${4:-0}
-target=${5:-race}
-payload=hook.js
-case "$target" in
-    race) :;;
-    media)
-        ROOT=/data/local/tmp/nyanplay-media-hook
-        PACKAGE=com.iflytek.autofly.mediagroup
-        EXPECTED=06fa662ef23531151587f9df0a33e4a04286337c20f0abdab069eae0bd23a55a
-        VERSION=1
-        payload=media-hook.js
-        ;;
-    *) finish BAD_ARGS;;
-esac
 case "$bridge" in 0|1) :;; *) finish BAD_ARGS;; esac
 case "$sound" in 0) sound_value=off;; 1) sound_value=overlay;; *) finish BAD_ARGS;; esac
 case "$desired" in 0) command=disabled;; 1) command=enabled;; *) finish BAD_ARGS;; esac
@@ -38,8 +25,7 @@ case "$assets" in *'/../'*|*'/..'|*'/./'*|*'
 '*|*'
 '*) finish BAD_ASSETS;; esac
 [ -d "$assets" ] && [ ! -L "$assets" ] || finish BAD_ASSETS
-files="frida-inject $payload"
-if [ "$target" = race ]; then files="$files race-in.wav race-out.wav car-bridge.dex"; fi
+files="frida-inject hook.js race-in.wav race-out.wav car-bridge.dex"
 for f in $files; do
     [ -f "$assets/$f" ] && [ ! -L "$assets/$f" ] || finish BAD_ASSETS
 done
@@ -91,7 +77,7 @@ write_sound() {
         chown 1000:1000 "$ROOT/race_sound.$$" && chmod 0640 "$ROOT/race_sound.$$" &&
         mv -f "$ROOT/race_sound.$$" "$CONTROL/race_sound"
 }
-if [ "$target" = race ]; then write_sound "$sound_value" || finish BAD_STATE; fi
+write_sound "$sound_value" || finish BAD_STATE
 write_command() {
     [ ! -L "$CONTROL/command" ] || return 1
     if [ -f "$CONTROL/command" ] && [ "$(cat "$CONTROL/command")" = "$1" ]; then return 0; fi
@@ -99,22 +85,20 @@ write_command() {
         chown 1000:1000 "$ROOT/command.$$" && chmod 0640 "$ROOT/command.$$" &&
         mv -f "$ROOT/command.$$" "$CONTROL/command"
 }
-if [ "$target" = race ]; then
-    token_source="${assets%/*}/car-broker.token"
-    token_target="$CONTROL/car-token"
-    [ ! -L "$token_target" ] || finish BAD_STATE
-    if [ -e "$token_source" ]; then
-        [ -f "$token_source" ] && [ ! -L "$token_source" ] || finish BAD_ASSETS
-        [ "$(stat -c %s "$token_source")" = 64 ] || finish BAD_ASSETS
-        LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$token_source" || finish BAD_ASSETS
-        if ! cmp -s "$token_source" "$token_target"; then
-            cp "$token_source" "$ROOT/car-token.$$" &&
-                chown 1000:1000 "$ROOT/car-token.$$" && chmod 0400 "$ROOT/car-token.$$" &&
-                mv -f "$ROOT/car-token.$$" "$token_target" || finish BAD_STATE
-        fi
-    elif [ -e "$token_target" ]; then
-        rm -f "$token_target" || finish BAD_STATE
+token_source="${assets%/*}/car-broker.token"
+token_target="$CONTROL/car-token"
+[ ! -L "$token_target" ] || finish BAD_STATE
+if [ -e "$token_source" ]; then
+    [ -f "$token_source" ] && [ ! -L "$token_source" ] || finish BAD_ASSETS
+    [ "$(stat -c %s "$token_source")" = 64 ] || finish BAD_ASSETS
+    LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$token_source" || finish BAD_ASSETS
+    if ! cmp -s "$token_source" "$token_target"; then
+        cp "$token_source" "$ROOT/car-token.$$" &&
+            chown 1000:1000 "$ROOT/car-token.$$" && chmod 0400 "$ROOT/car-token.$$" &&
+            mv -f "$ROOT/car-token.$$" "$token_target" || finish BAD_STATE
     fi
+elif [ -e "$token_target" ]; then
+    rm -f "$token_target" || finish BAD_STATE
 fi
 # Disable immediately. Enable only after verifying the OEM build and resident version.
 if [ "$desired" = 0 ]; then write_command disabled || finish BAD_STATE; fi
@@ -176,7 +160,7 @@ state_result() {
     # A previous process can reuse a PID. Only trust state after this key was attempted.
     if [ -f "$marker/attempted" ] && [ "$state_pid" = "$pid" ] && [ "$state_version" = "$VERSION" ] &&
             [ "$state_ready" = 1 ] && [ "$state_error" = 0 ] &&
-            { [ "$state_enabled" = "$desired" ] || [ "$target" = media ]; }; then
+            [ "$state_enabled" = "$desired" ]; then
         [ "$desired" = 1 ] && finish READY_ENABLED
         finish READY_DISABLED
     fi
@@ -214,15 +198,14 @@ rm -f "$state"
 rm -f "$CONTROL/launch-request.json" "$CONTROL/launch-state.json"
 # Both sounds must be ready before any new hook can run. A partial copy cannot
 # acknowledge readiness or trigger injection; a fresh process retries the pair.
-audio_files=
-if [ "$target" = race ]; then audio_files="race-in.wav race-out.wav car-bridge.dex"; fi
+audio_files="race-in.wav race-out.wav car-bridge.dex"
 for f in $audio_files; do
     cp "$assets/$f" "$ROOT/$f.$$" && chmod 0640 "$ROOT/$f.$$" && chown 0:1000 "$ROOT/$f.$$" &&
         mv -f "$ROOT/$f.$$" "$ROOT/$f" || finish BAD_ASSETS
 done
 cp "$assets/frida-inject" "$ROOT/inject.$$" && chmod 0750 "$ROOT/inject.$$" && chown 0:1000 "$ROOT/inject.$$" &&
     mv -f "$ROOT/inject.$$" "$ROOT/frida-inject" &&
-    cp "$assets/$payload" "$ROOT/hook.$$" && chmod 0640 "$ROOT/hook.$$" && chown 0:1000 "$ROOT/hook.$$" &&
+    cp "$assets/hook.js" "$ROOT/hook.$$" && chmod 0640 "$ROOT/hook.$$" && chown 0:1000 "$ROOT/hook.$$" &&
     mv -f "$ROOT/hook.$$" "$ROOT/hook.js" || finish BAD_ASSETS
 [ "$(start_time "$pid")" = "$started" ] &&
     [ "$(tr '\000' '\n' < "$PROC/$pid/cmdline" | head -n 1)" = "$PACKAGE" ] || finish PROCESS_CHANGED

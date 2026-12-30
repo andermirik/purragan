@@ -21,7 +21,6 @@ import java.io.InputStream;
 public final class SuperRaceService extends Service {
     static final String KEY = "super_race_hook";
     private static volatile String status = "Перехват ещё не проверен";
-    private static volatile String musicStatus="Автовоспроизведение штатного Bluetooth ещё не проверено";
     private static boolean running;
     private static volatile boolean launchUi;
     private static volatile boolean carAdapter;
@@ -30,18 +29,11 @@ public final class SuperRaceService extends Service {
     private volatile boolean closed;
     private boolean registered;
     private String previousCode;
-    private String previousMusicCode;
-
-    private static boolean suppressAutoplay(Context context) {
-        return !context.getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("bt_on_open",false);
-    }
-
     static boolean enabled(Context context) {
         return context.getSharedPreferences(PlaySettings.PREFERENCES, 0).getBoolean(KEY, true);
     }
 
     static String label() { return status; }
-    static String musicLabel() { return musicStatus; }
 
     private static boolean disablingDone(String result) {
         // These paths have already persisted disabled, even if the OEM process
@@ -69,8 +61,8 @@ public final class SuperRaceService extends Service {
 
     static synchronized void sync(Context context) {
         android.content.SharedPreferences prefs = context.getSharedPreferences(PlaySettings.PREFERENCES, 0);
-        if (!enabled(context) && !suppressAutoplay(context) && !running && !prefs.getBoolean("hook_requested", false)) return;
-        if (enabled(context) || suppressAutoplay(context)) prefs.edit().putBoolean("hook_requested", true).apply();
+        if (!enabled(context) && !running && !prefs.getBoolean("hook_requested", false)) return;
+        if (enabled(context)) prefs.edit().putBoolean("hook_requested", true).apply();
         try { context.startForegroundService(new Intent(context, SuperRaceService.class)); }
         catch (RuntimeException failure) { status = "Android не запустил перехват Super Race"; }
     }
@@ -110,7 +102,6 @@ public final class SuperRaceService extends Service {
             // A new power/settings event retries a static incompatibility or
             // reconciles a previously disabled target. Idle checks do not hash
             // an unused OEM APK repeatedly.
-            previousMusicCode=null;
             previousCode=null;
             worker.removeCallbacks(check);
             worker.post(check);
@@ -120,7 +111,7 @@ public final class SuperRaceService extends Service {
     private final Runnable check = new Runnable() {
         @Override public void run() {
             if (closed) return;
-            if(!enabled(SuperRaceService.this) && !suppressAutoplay(SuperRaceService.this) && !launchUi && !carAdapter &&
+            if(!enabled(SuperRaceService.this) && !launchUi && !carAdapter &&
                     !getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("hook_requested",false)) {
                 stopSelf();
                 return;
@@ -128,7 +119,7 @@ public final class SuperRaceService extends Service {
             // The native Binder owns health and reconnection. With no other
             // policy pending, a healthy adapter needs no root reconciliation.
             if(carAdapter && CarServiceAdapter.transportConnected()
-                    && !enabled(SuperRaceService.this) && !suppressAutoplay(SuperRaceService.this)
+                    && !enabled(SuperRaceService.this)
                     && !launchUi && !getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("hook_requested",false)) {
                 worker.postDelayed(this,10000);
                 return;
@@ -138,7 +129,7 @@ public final class SuperRaceService extends Service {
             try {
                 File directory = assets();
                 sent=enabled(SuperRaceService.this)?"1":"0";
-                if("1".equals(sent) || suppressAutoplay(SuperRaceService.this)) {
+                if("1".equals(sent)) {
                     synchronized(SuperRaceService.class) {
                         getSharedPreferences(PlaySettings.PREFERENCES,0).edit().putBoolean("hook_requested",true).apply();
                     }
@@ -149,8 +140,8 @@ public final class SuperRaceService extends Service {
             }
             if (closed) return;
             synchronized(SuperRaceService.class) {
-                if("0".equals(sent) && !enabled(SuperRaceService.this) && !suppressAutoplay(SuperRaceService.this) &&
-                        disablingDone(previousMusicCode) && disablingDone(code)) {
+                if("0".equals(sent) && !enabled(SuperRaceService.this) &&
+                        disablingDone(code)) {
                     getSharedPreferences(PlaySettings.PREFERENCES,0).edit().putBoolean("hook_requested",false).apply();
                 }
             }
@@ -160,8 +151,8 @@ public final class SuperRaceService extends Service {
                 Log.i("Purragan", "Super Race " + code);
             }
             // These launcher results already persisted 'disabled', or found no target process.
-            if (!enabled(SuperRaceService.this) && !suppressAutoplay(SuperRaceService.this)
-                    && !launchUi && !carAdapter && disablingDone(code) && disablingDone(previousMusicCode)) stopSelf();
+            if (!enabled(SuperRaceService.this)
+                    && !launchUi && !carAdapter && disablingDone(code)) stopSelf();
             else if (!"COMPONENT_MISSING".equals(code)) worker.postDelayed(this, 10000);
             else stopSelf();
         }
@@ -173,7 +164,7 @@ public final class SuperRaceService extends Service {
         long updated = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
         File marker = new File(directory, "installed-" + updated);
         if (marker.isFile()) return directory;
-        for (String name : new String[]{"frida-inject", "hook.js", "media-hook.js", "car-bridge.dex", "launch.sh", "race-in.wav", "race-out.wav"}) {
+        for (String name : new String[]{"frida-inject", "hook.js", "car-bridge.dex", "launch.sh", "race-in.wav", "race-out.wav"}) {
             File temporary = new File(directory, name + ".tmp");
             try (InputStream input = getAssets().open("frida/" + name);
                     FileOutputStream output = new FileOutputStream(temporary)) {
@@ -191,19 +182,6 @@ public final class SuperRaceService extends Service {
     private String execute(File directory, String desired) throws Exception {
         String launcher="/system/bin/sh " + DeviceShell.quote(new File(directory,"launch.sh").getAbsolutePath())
                 + " " + DeviceShell.quote(directory.getAbsolutePath());
-        String music=previousMusicCode;
-        if(!"WRONG_BUILD".equals(music) && !("DISABLED".equals(music) && !suppressAutoplay(this)))
-            music=DeviceShell.run(this,launcher+" "+(suppressAutoplay(this)?"1":"0")+" 0 0 media",
-                    "NYAN_HOOK",20,()->!closed);
-        if(!music.equals(previousMusicCode)) {
-            previousMusicCode=music;
-            Log.i("Purragan","Music autoplay policy "+music);
-        }
-        musicStatus="READY_ENABLED".equals(music)?"Автовоспроизведение штатного Bluetooth заблокировано":
-                "READY_DISABLED".equals(music)||"DISABLED".equals(music)?"Автовоспроизведение штатного Bluetooth разрешено":
-                "WAIT_TARGET".equals(music)?"Автовоспроизведение: ожидаем штатный плеер":
-                "WRONG_BUILD".equals(music)?"Автовоспроизведение: версия штатного плеера отличается":
-                "Автовоспроизведение: защита не подтверждена ("+music+")";
         String command = launcher + " " + desired
                 + " " + (getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("super_race_sound",true)?"1":"0")
                 + " " + ((launchUi||carAdapter)?"1":"0");

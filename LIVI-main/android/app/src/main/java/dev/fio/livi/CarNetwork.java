@@ -23,6 +23,22 @@ final class CarNetwork {
 
     private CarNetwork(String alias) { this.alias = alias; }
     private static final String RECORD = "profile";
+    private static final String LINK_NAME = "use_car_ssid_for_bluetooth";
+
+    synchronized boolean linked(Context context) {
+        return this==CAR && prefs(context).getBoolean(LINK_NAME,false);
+    }
+
+    synchronized boolean link(Context context,boolean enabled) {
+        if(this!=CAR)return false;
+        boolean old=linked(context);
+        if(old==enabled)return true;
+        SharedPreferences store=prefs(context);
+        if(store.edit().putBoolean(LINK_NAME,enabled).commit())return true;
+        // A failed commit can still change the in-memory preferences.
+        store.edit().putBoolean(LINK_NAME,old).apply();
+        return false;
+    }
     private static final String MODE = "AES/GCM/NoPadding";
 
     private SharedPreferences prefs(Context context) {
@@ -55,13 +71,36 @@ final class CarNetwork {
             finally { Arrays.fill(input, (byte)0); }
             byte[] bytes = Arrays.copyOf(iv, iv.length + ciphertext.length);
             System.arraycopy(ciphertext, 0, bytes, iv.length, ciphertext.length);
-            return prefs(context).edit().putString(RECORD, Base64.encodeToString(bytes, Base64.NO_WRAP)).commit();
+            if(!storeRecord(context,Base64.encodeToString(bytes,Base64.NO_WRAP)))return false;
+            if(this==CAR)knownSsid=ssid;
+            return true;
         } catch (Exception unavailable) {
             return false;
         }
     }
 
+    synchronized boolean storeRecord(Context context,String encoded) {
+        SharedPreferences store=prefs(context);
+        String previous=store.getString(RECORD,null);
+        if(store.edit().putString(RECORD,encoded).commit()) {
+            knownSsid=null;
+            return true;
+        }
+        store.edit().putString(RECORD,previous).apply();
+        return false;
+    }
+
+    // Only keep the public name in memory. A Bluetooth check after a profile
+    // refresh need not decrypt the password again.
+    private String knownSsid;
+
+    synchronized String savedName(Context context) {
+        if(this==CAR && knownSsid==null)read(context);
+        return knownSsid;
+    }
+
     synchronized String[] read(Context context) {
+        knownSsid=null;
         try {
             String saved = prefs(context).getString(RECORD, null);
             if (saved == null) return null;
@@ -74,7 +113,9 @@ final class CarNetwork {
             byte[] data = cipher.doFinal(bytes, 12, bytes.length - 12);
             try {
                 JSONArray pair = new JSONArray(new String(data, StandardCharsets.UTF_8));
-                return new String[]{pair.getString(0), pair.getString(1)};
+                String[] result={pair.getString(0),pair.getString(1)};
+                if(this==CAR)knownSsid=result[0];
+                return result;
             } finally { Arrays.fill(data, (byte)0); }
         } catch (Exception unavailable) {
             return null;
@@ -82,11 +123,12 @@ final class CarNetwork {
     }
 
     synchronized boolean forget(Context context) {
+        knownSsid=null;
         try {
             KeyStore store = KeyStore.getInstance(STORE);
             store.load(null);
             store.deleteEntry(alias);
-            return prefs(context).edit().remove(RECORD).commit();
+            return prefs(context).edit().remove(RECORD).remove(LINK_NAME).commit();
         } catch (Exception unavailable) {
             return false;
         }

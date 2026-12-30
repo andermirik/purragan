@@ -33,6 +33,27 @@ public final class NyanHome extends FrameLayout {
                 .putExtra("notification",visible?"foreground":"background"));
     }
 
+    public static Intent stockPlayerIntent() {
+        return new Intent("com.iflytek.autofly.media.service.MODE_CHANGE")
+                .setClassName("com.iflytek.autofly.mediagroup","com.iflytek.autofly.IntentUriService")
+                .putExtra("audio_source",10);
+    }
+
+    public static void stockBluetooth(Activity host) {
+        android.media.AudioManager audio=host.getSystemService(android.media.AudioManager.class);
+        if(audio==null || audio.getMode()!=android.media.AudioManager.MODE_NORMAL ||
+                android.provider.Settings.System.getInt(host.getContentResolver(),"com.iflytek.autofly.tts.state",0)==1) {
+            Toast.makeText(host,"Дождитесь окончания звонка или голосовой подсказки",Toast.LENGTH_LONG).show();
+            return;
+        }
+        // MODE_CHANGE also opens MediaGroup and starts playback. Only an
+        // explicit tap may request it, never a wake or a metadata notification.
+        try {
+            if(host.startService(stockPlayerIntent())!=null)return;
+        } catch(RuntimeException unavailable) { /* Firmware without this command. */ }
+        Toast.makeText(host,"Не удалось открыть штатный плеер Bluetooth",Toast.LENGTH_LONG).show();
+    }
+
     public static Intent settingsIntent() {
         return new Intent().setClassName("dev.univ.nyanplay","dev.univ.nyanplay.PlaySettings");
     }

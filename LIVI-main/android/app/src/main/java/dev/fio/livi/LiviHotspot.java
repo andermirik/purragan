@@ -70,6 +70,16 @@ final class LiviHotspot {
     // A deliberate fallback from PURRAGAN releases this preference.
     static volatile boolean preferCarAp;
 
+    // Called off the UI thread after the system editor closes. Never stop the phone route.
+    static synchronized boolean updateCarProfile(Activity activity,String[] pair) {
+        android.content.Context context=activity.getApplicationContext();
+        boolean saved=java.util.Arrays.equals(CarNetwork.CAR.read(context),pair)
+                || CarNetwork.CAR.save(context,pair[0],pair[1]);
+        CarHotspot.refreshSession(pair);
+        if(carAp && CarHotspot.different(granted,pair))stop();
+        return saved;
+    }
+
     static synchronized void carApLost() {
         if (!carAp) return;
         carAp = false;

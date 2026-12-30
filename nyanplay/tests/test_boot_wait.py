@@ -33,9 +33,9 @@ class MainActivity extends Context {
 class NetworkUi {static final int ERROR=4;}
 class LocalWifiService extends Context {
  static final String SHUTDOWN_HU="android.intent.action.ACTION_SHUTDOWN_HU";
- boolean awake=false;
  void deliver(String action){wakeReceiver.onReceive(this,new Intent(action));}
 '''+wake+'''
+ static void bootNote(Context c,String note){}
  static boolean busy=true;
  static int state;
  static boolean isBusy(){return busy;}
@@ -51,8 +51,8 @@ abstract class BroadcastReceiver {public abstract void onReceive(Context c,Inten
 class PlaySettings {static boolean enabled=true;static boolean boot(Context c){return enabled;}}
 class BootReceiver {
  static final String ACTION_BOOT_HU="android.intent.action.ACTION_BOOT_HU";
- static int launches;
- void onReceive(Context c,Intent i){assert i.getAction().equals(ACTION_BOOT_HU);launches++;}
+ static int launches; static boolean seen;static void powerOff(){seen=false;}
+ void onReceive(Context c,Intent i){assert i.getAction().equals(ACTION_BOOT_HU);if(!seen)launches++;seen=true;}
 }
 public class WaitTest {
  public static void main(String[] args) {

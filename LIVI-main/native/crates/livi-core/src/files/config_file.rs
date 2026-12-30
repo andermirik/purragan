@@ -125,6 +125,10 @@ impl ConfigFile {
     }
 
     pub fn load(&self, host: &HostFacts) -> Config {
+        self.load_for_host(host, cfg!(target_os = "android"))
+    }
+
+    fn load_for_host(&self, host: &HostFacts, android: bool) -> Config {
         let source = [&self.path, &self.backup].into_iter().find(|p| p.exists());
         let file = source
             .and_then(|p| read_json(p))
@@ -134,6 +138,9 @@ impl ConfigFile {
         }
 
         let mut defaults = defaults();
+        if android && source.is_none() {
+            defaults.wireless_cp_enabled = true;
+        }
         if file.get("carName").is_none()
             && let Some(name) = &host.car_name
         {
@@ -169,8 +176,7 @@ impl ConfigFile {
             }
         }
         let mut config = self.board.apply(merge(&named, &defaults));
-        #[cfg(target_os = "android")]
-        if file.get("carName").is_none() || matches!(config.car_name.trim(), "" | "LIVI" | "nyangan" | "Nyangun" | "PURRAGAN") {
+        if android && (file.get("carName").is_none() || matches!(config.car_name.trim(), "" | "LIVI" | "nyangan" | "Nyangun" | "PURRAGAN")) {
             config.car_name = livi_core_proto::helper::ANDROID_CAR_NAME.into();
         }
         keep_known_hidden(&mut config);
@@ -495,9 +501,29 @@ pub mod tests {
     }
 
     #[test]
+    fn only_a_fresh_android_install_enables_wireless_carplay() {
+        let host = HostFacts::default();
+        let dir = TempDir::new();
+        let file = file_in(&dir);
+        let mut config = file.load_for_host(&host, true);
+        assert!(config.wireless_cp_enabled);
+        assert!(!config.wireless_aa_enabled);
+        assert!(file.load_for_host(&host, true).wireless_cp_enabled);
+        config.wireless_cp_enabled = false;
+        file.save(&config).unwrap();
+        assert!(!file.load_for_host(&host, true).wireless_cp_enabled);
+        fs::remove_file(&file.path).unwrap();
+        assert!(!file.load_for_host(&host, true).wireless_cp_enabled);
+        fs::write(&file.path, "{}").unwrap();
+        assert!(!file.load_for_host(&host, true).wireless_cp_enabled);
+        let other = TempDir::new();
+        assert!(!file_in(&other).load_for_host(&host, false).wireless_cp_enabled);
+    }
+
+    #[test]
     fn a_fresh_install_writes_the_defaults_and_their_mirror() {
         let dir = TempDir::new();
-        let config = file_in(&dir).load(&HostFacts::default());
+        let config = file_in(&dir).load_for_host(&HostFacts::default(), false);
         assert_eq!(
             Config {
                 wifi_password: defaults().wifi_password,
