@@ -19,7 +19,14 @@ final class CarNetwork {
     private static final String STORE = "AndroidKeyStore";
     static final CarNetwork CAR = new CarNetwork("nyanplay.car.network.v1");
     static final CarNetwork PHONE = new CarNetwork("nyanplay.phone.network.v1");
+    static final CarNetwork INTERNET = new CarNetwork("nyanplay.internet.network.v1");
     private final String alias;
+
+    // Existing installations can reuse the phone's network until a separate
+    // internet profile is chosen. Do not copy it or fall back on a read error.
+    static CarNetwork forJoin(Context context,boolean internet) {
+        return internet && INTERNET.prefs(context).getString(RECORD,null)!=null ? INTERNET : PHONE;
+    }
 
     private CarNetwork(String alias) { this.alias = alias; }
     private static final String RECORD = "profile";
@@ -84,6 +91,7 @@ final class CarNetwork {
         String previous=store.getString(RECORD,null);
         if(store.edit().putString(RECORD,encoded).commit()) {
             knownSsid=null;
+            revision++;
             return true;
         }
         store.edit().putString(RECORD,previous).apply();
@@ -93,6 +101,10 @@ final class CarNetwork {
     // Only keep the public name in memory. A Bluetooth check after a profile
     // refresh need not decrypt the password again.
     private String knownSsid;
+    // Workers can discard an older cache update without decrypting a second
+    // time or holding the receiver lock across a KeyStore operation.
+    private volatile long revision;
+    long revision(){return revision;}
 
     synchronized String savedName(Context context) {
         if(this==CAR && knownSsid==null)read(context);
@@ -128,7 +140,9 @@ final class CarNetwork {
             KeyStore store = KeyStore.getInstance(STORE);
             store.load(null);
             store.deleteEntry(alias);
-            return prefs(context).edit().remove(RECORD).remove(LINK_NAME).commit();
+            boolean removed=prefs(context).edit().remove(RECORD).remove(LINK_NAME).commit();
+            if(removed)revision++;
+            return removed;
         } catch (Exception unavailable) {
             return false;
         }

@@ -9,10 +9,16 @@ b=source.index('    private static String connectionStatus(',a)
 flow=source[a:b]
 a=source.index('    private static final class Client {')
 client=source[a:source.rindex('\n}')]
+sync=source[source.index('    static void sync('):source.index('    static TextView controls(')]
 fixture=r'''package dev.univ.nyanplay;
 class SystemClock {static long time;static int calls,hookAt;static Runnable hook;static long elapsedRealtime(){if(++calls==hookAt&&hook!=null){hook.run();hook=null;}return time;}}
+class Context {int value,starts,stops;void startForegroundService(Intent i){starts++;}void stopService(Intent i){stops++;}}
+class Intent {Intent(Context c,Class<?> type){}}
 class IsgMemory {
- static final String WAIT="wait";String status;boolean closed;int revision,observedRevision,target=1;
+ static IsgMemory active;static String status;static final String IDLE="idle";
+ static int wanted(Context c){return c.value;}
+'''+sync+r'''
+ static final String WAIT="wait";boolean closed;int revision,observedRevision,target=1;
  CarServiceAdapter adapter=new CarServiceAdapter();Client client;final IsgPolicy policy=new IsgPolicy();
  final Worker worker=new Worker();int stops;
  int wanted(IsgMemory s){return target;}void fail(String s){status=s;closed=true;stops++;}
@@ -49,6 +55,11 @@ class CarServiceAdapter {
 }
 public class IsgFlowTest {
  public static void main(String[] args){
+  Context context=new Context();
+  IsgMemory.active=new IsgMemory();context.value=1;IsgMemory.sync(context);assert context.starts==0;
+  context.value=0;IsgMemory.sync(context);assert context.stops==1 && IsgMemory.active.closed;
+  context.value=2;IsgMemory.sync(context);assert context.starts==1;
+  IsgMemory.active.run(1000);assert IsgMemory.active.adapter.reads==0;
   for(int target:new int[]{1,2}){
    IsgMemory normal=new IsgMemory();normal.target=target;normal.adapter.actual=3-target;
    normal.run(1000);assert normal.adapter.writes==0;

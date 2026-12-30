@@ -17,6 +17,7 @@ fixture='''package dev.univ.nyanplay;
 class MainActivity extends Context {
  boolean active=true,leaving,localRequested=true,failed;
  int checks,failures,connections,begins;
+ boolean mayContinue(){return allowed;} boolean allowed=true;
  void begin(){begins++;}
  static boolean ap;
  boolean isFinishing(){return false;} boolean isDestroyed(){return false;}
@@ -63,6 +64,8 @@ public class WaitTest {
   assert waiting.failures==0 && waiting.connections==1;
   MainActivity failure=new MainActivity();LocalWifiService.state=NetworkUi.ERROR;
   failure.tick();assert failure.failures==1 && failure.connections==0;
+  MainActivity stale=new MainActivity();stale.allowed=false;stale.tick();
+  assert stale.failures==0 && stale.connections==0 && stale.timer.posts==0;
   MainActivity hidden=new MainActivity();hidden.active=false;hidden.tick();
   assert hidden.failures==0 && hidden.connections==0 && hidden.timer.posts==0;
   InternetSession.held=true;MainActivity held=new MainActivity();held.tick();

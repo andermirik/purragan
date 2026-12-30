@@ -30,7 +30,7 @@ final class LaunchSession {
     private Sprint feed;
     private Runnable listener;
     private JSONObject snapshot;
-    private boolean entered,automatic,busy,readAgain,closed,uncertain;
+    private boolean entered,automatic,busy,readAgain,closed,uncertain,releaseRead;
     private int departure;
     private long deadline;
     private volatile int generation;
@@ -80,6 +80,11 @@ final class LaunchSession {
         if(busy)return;
         if(owner!=null && raw()==1 && owner.equals(snapshot.optString("instance")) && capable()){
             send("off",false);
+            return;
+        }
+        if(owner!=null && raw()==0 && !releaseRead){
+            releaseRead=true;
+            send("read",false);
             return;
         }
         if(owner!=null || uncertain)port.warn("Launch Control мог остаться включён. Проверь переключатель");
@@ -166,7 +171,7 @@ final class LaunchSession {
         // confirmed ON for teardown whether its callback wins or loses onStop.
         String reason=result.optString("reason");
         boolean cancelled="CANCELLED_BEFORE_DISPATCH".equals(reason) || "RESULT_NOT_OBSERVED".equals(reason);
-        if(!read || (!closed && !cancelled)){
+        if(!read || ((!closed || releaseRead) && !cancelled)){
             snapshot=result;
             boolean confirmed="confirmed".equals(result.optString("kind"));
             if(!read){
@@ -174,7 +179,8 @@ final class LaunchSession {
                 boolean ok=confirmed && raw()==(on?1:2);
                 owner=ok && on?result.optString("instance"):null;
                 uncertain=!ok && (!on || !"rejected".equals(result.optString("kind")));
-                if(!ok)message=on?"Включение не подтверждено":"Выключение не подтверждено";
+                if(!ok && on && "STOP_NOT_CONFIRMED".equals(reason))message="Остановка не подтверждена";
+                else if(!ok)message=on?"Включение не подтверждено":"Выключение не подтверждено";
             }else if(raw()!=0){
                 if(raw()==2)uncertain=false;
                 if(owner!=null && (raw()!=1 || !owner.equals(result.optString("instance")))){

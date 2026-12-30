@@ -9,9 +9,25 @@ import java.util.List;
 final class PhoneWifi {
     private final WifiManager wifi;
     private final SharedPreferences prefs;
+    private final boolean internet;
     private int selected=-1;
+    private boolean androidPassword;
 
-    PhoneWifi(WifiManager wifi, SharedPreferences prefs) {
+    // A profile may be selected for CarPlay or temporary internet access.
+    // Keep ownership across A -> B -> A, without storing names or passwords.
+    private static String key(String ssid) {
+        return "network."+java.util.UUID.nameUUIDFromBytes(ssid.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    static void changed(SharedPreferences prefs,String ssid) {
+        String key=key(ssid);
+        if(prefs.getInt(key,-1)>=0)prefs.edit().putBoolean(key+".changed",true).apply();
+    }
+
+    boolean androidPassword(){return androidPassword;}
+
+    PhoneWifi(WifiManager wifi, SharedPreferences prefs,boolean internet) {
+        this.internet=internet;
         this.wifi=wifi;
         this.prefs=prefs;
     }
@@ -29,6 +45,8 @@ final class PhoneWifi {
     }
 
     boolean select(String ssid, String password) {
+        androidPassword=false;
+        String key=key(ssid);
         List<WifiConfiguration> saved=wifi.getConfiguredNetworks();
         if(saved==null) return false;
         WifiConfiguration target=new WifiConfiguration();
@@ -41,10 +59,15 @@ final class PhoneWifi {
             if(!config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.WPA_PSK)) continue;
             id=config.networkId;
             if(id<0) return false;
-            if(id==prefs.getInt("created",-1) && prefs.getBoolean("changed",false)) {
+            // The old single "created" ID cannot establish ownership after
+            // Android reassigns IDs. Allow connecting, never write its key.
+            if(id!=prefs.getInt(key,-1)) {
+                androidPassword=true;
+            } else if(prefs.getBoolean(key+".changed",false)
+                    || prefs.getBoolean(key+".internet",false)!=internet) {
                 target.networkId=id;
-                if(wifi.updateNetwork(target)<0) return false;
-                prefs.edit().putBoolean("changed",false).apply();
+                if(wifi.updateNetwork(target)!=id) {androidPassword=true;return false;}
+                prefs.edit().putBoolean(key+".changed",false).putBoolean(key+".internet",internet).apply();
             }
             break;
         }
@@ -52,7 +75,7 @@ final class PhoneWifi {
             if(selected>=0) return false;
             id=wifi.addNetwork(target);
             if(id<0) return false;
-            prefs.edit().putInt("created",id).putBoolean("changed",false).apply();
+            prefs.edit().putInt(key,id).putBoolean(key+".changed",false).putBoolean(key+".internet",internet).apply();
         }
         selected=id;
         return wifi.enableNetwork(id,true);

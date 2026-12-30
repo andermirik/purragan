@@ -23,6 +23,16 @@ final class ReleaseNotes {
         }catch(NumberFormatException ignored){return null;}
     }
 
+    // Catalog metadata is a hint only. The signed APK is checked again after download.
+    static Integer compareBuild(String tag,String installed,long localCode,String body) {
+        Integer order=compare(tag,installed);
+        if(order==null || order!=0)return order;
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?m)^Сборка Android ([0-9]+)[ \\t]*\\r?$").matcher(body);
+        if(!m.find())return null;
+        try {return Long.compare(Long.parseLong(m.group(1)),localCode);}
+        catch(NumberFormatException ignored){return null;}
+    }
+
     static String date(String utc){
         if(!utc.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T.*"))return "";
         String[] months={"января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"};

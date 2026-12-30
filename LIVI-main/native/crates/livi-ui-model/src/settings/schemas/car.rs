@@ -243,7 +243,7 @@ pub fn schema() -> Node {
                 "clusterOverlays",
                 vec![
                     choice(
-                        Label::new("settings.clusterOverlaysLivi", "Purragan"),
+                        Label::new("settings.clusterOverlaysLivi", "PURRAGAN"),
                         OptionValue::Text("livi"),
                     ),
                     choice(

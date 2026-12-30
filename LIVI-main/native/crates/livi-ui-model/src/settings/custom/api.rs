@@ -46,7 +46,7 @@ pub fn rows(state: &Value, t: &Strings) -> Vec<Row> {
                 title: delete.clone(),
                 message: t.t(
                     "settings.apiDeleteConfirm",
-                    "Apps using this token can no longer control Purragan.",
+                    "Apps using this token can no longer control PURRAGAN.",
                 ),
                 yes: remove.clone(),
                 action: Action::DeleteApiToken,

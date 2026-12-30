@@ -29,6 +29,18 @@ public final class HfpGainService extends Service {
     private static int boot(Context c) {
         return android.provider.Settings.Global.getInt(c.getContentResolver(),"boot_count",-1);
     }
+    private static int savedMask(Context c) {
+        android.content.SharedPreferences prefs=c.getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE);
+        int mask=prefs.getInt(MASK,0)&3;
+        if(mask==0)return 0;
+        int session=boot(c);
+        return session>=0 && session==prefs.getInt(BOOT,-1)?mask:0;
+    }
+    // A previous disable may have exhausted its ADB retries. Another MCU
+    // profile can keep this service alive even with boost switched off.
+    private static boolean restorePending(Context c) {
+        return !boost(c) && (running?owned:savedMask(c))!=0;
+    }
     private static void remember(Context c,int mask) {
         if(owned==mask)return;
         owned=mask;
@@ -62,7 +74,7 @@ public final class HfpGainService extends Service {
     static void sync(Context c){sync(c,false);}
     static void sync(Context c,boolean wake) {
         boolean repeat=wake && MicGainMemory.wanted(c)!=MicGain.NONE;
-        if(!repeat && required(c)==running && accepted==MicGainMemory.wanted(c)
+        if(!repeat && !restorePending(c) && required(c)==running && accepted==MicGainMemory.wanted(c)
                 && (running?boosting==boost(c) && voiceChoice==HfpDsp.choice(c):!HfpDsp.pending(c)))return;
         try { c.startForegroundService(new Intent(c,HfpGainService.class).putExtra("refresh_mcu",repeat)); }
         catch(RuntimeException e) {
@@ -92,9 +104,7 @@ public final class HfpGainService extends Service {
     public IBinder onBind(Intent intent){return null;}
     @Override public void onCreate() {
         super.onCreate();
-        android.content.SharedPreferences prefs=getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE);
-        int session=boot(this);
-        owned=session>=0 && session==prefs.getInt(BOOT,-1)?prefs.getInt(MASK,0)&3:0;
+        owned=savedMask(this);
         thread.start();
         worker=new Handler(thread.getLooper());
         mcu=new MicGainMemory(this,worker);
@@ -115,7 +125,7 @@ public final class HfpGainService extends Service {
             accepted=desired;
             mcu.schedule(0);
         }
-        if(on && running && boosting==boost(this) && voiceChoice==HfpDsp.choice(this))return START_STICKY;
+        if(on && running && !restorePending(this) && boosting==boost(this) && voiceChoice==HfpDsp.choice(this))return START_STICKY;
         if(on && !running && last==-1 && HfpDsp.choice(this)!=0)probeVoiceChannel();
         voiceChoice=HfpDsp.choice(this);
         boosting=boost(this);

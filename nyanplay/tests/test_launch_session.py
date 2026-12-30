@@ -25,7 +25,7 @@ final class LaunchControlBridge {
     static final class Runner {
         static boolean currentCommands(JSONObject state){
             Object version=state.opt("commandVersion");
-            return version instanceof Number && ((Number)version).doubleValue()==2;
+            return version instanceof Number && ((Number)version).doubleValue()==3;
         }
         static boolean raw(Object value){
             return value instanceof Number && (((Number)value).doubleValue()==1 || ((Number)value).doubleValue()==2);
@@ -46,7 +46,7 @@ public final class LaunchSessionTest {
 
     static JSONObject state(String kind,int raw){
         return new JSONObject().put("kind",kind).put("raw",raw).put("instance",INSTANCE)
-                .put("acc",true).put("commandVersion",2).put("capability",0);
+                .put("acc",true).put("commandVersion",3).put("capability",0);
     }
     static JSONObject read(int raw){return state("read",raw);}
     static JSONObject confirmed(int raw){return state("confirmed",raw);}
@@ -155,7 +155,7 @@ public final class LaunchSessionTest {
     }
     static void guards(){
         for(JSONObject input:new JSONObject[]{read(OFF).put("acc",false),read(OFF).put("acc",null),
-                read(OFF).put("commandVersion",1),read(0),unknown("BACKEND_NOT_READY")}){
+                read(OFF).put("commandVersion",2),read(0),unknown("BACKEND_NOT_READY")}){
             Fixture f=new Fixture();f.enter(true);f.sample(D,0);f.respond("read",input);
             f.manyTicks();assert !f.session.writable();f.session.close();f.counts(0,0);f.end();
         }
@@ -244,6 +244,19 @@ public final class LaunchSessionTest {
             }
         }
     }
+    static void releaseAfterFailedRefresh(){
+        for(JSONObject result:new JSONObject[]{read(ON),read(OFF),read(ON).put("instance",OTHER),
+                unknown("READBACK_TIMEOUT"),read(ON).put("acc",false),read(ON).put("commandVersion",2)}){
+            Fixture f=waitingOn();f.respond("on",confirmed(ON));
+            f.session.pause();f.enter(false);f.respond("read",unknown("READ_FAILED"));
+            f.session.close();f.session.close();f.respond("read",result);
+            boolean ours=result.optInt("raw")==ON && INSTANCE.equals(result.optString("instance"))
+                    && Boolean.TRUE.equals(result.opt("acc")) && result.optInt("commandVersion")==3;
+            if(ours)f.respond("off",confirmed(OFF));
+            f.counts(1,ours?1:0);f.end();
+            assert f.warnings.isEmpty()==(ours || result.optInt("raw")==OFF);
+        }
+    }
     static void uncertain(){
         for(String why:new String[]{"READBACK_TIMEOUT","INSTANCE_CHANGED"}){
             Fixture f=waitingOn();f.respond("on",unknown(why));f.manyTicks();
@@ -274,7 +287,7 @@ public final class LaunchSessionTest {
         assert !LaunchSession.consume(null) && !LaunchSession.consume("unexpected");
         assert LaunchSession.consume(ticket) && !LaunchSession.consume(ticket);
         automatic();preserveExisting();guards();beforeDispatch();lateReply();quickReopen();
-        pauseDuringRead();cancelledRefresh();uncertain();manual();coldSubscription();
+        pauseDuringRead();cancelledRefresh();releaseAfterFailedRefresh();uncertain();manual();coldSubscription();
         System.out.println("OK LaunchSession: entry, guards, ownership, pause/resume, close, late replies, manual and tickets");
     }
 }'''

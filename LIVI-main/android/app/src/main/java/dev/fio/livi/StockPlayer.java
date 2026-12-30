@@ -95,7 +95,7 @@ final class StockPlayer {
         return b!=null && "01".equals(query(b,SOURCE)) && Integer.valueOf(-1).equals(query(b,TYPE))?b:null;
     }
 
-    Status status(String title,String artist) {
+    Status status(String title,String artist,String album) {
         try {
             IBinder b=remote();
             if(b==null)return Status.UNKNOWN;
@@ -106,6 +106,7 @@ final class StockPlayer {
             String[] now=(String[])query(b,AUDIO);
             if(now==null)return Status.UNKNOWN;
             return title.equals(now[0]) && (artist==null || artist.isEmpty() || artist.equals(now[1]))
+                    && (album==null || album.isEmpty() || album.equals(now[2]))
                     ?Status.CURRENT:Status.STALE;
         } catch(RemoteException | RuntimeException unavailable){return Status.UNKNOWN;}
     }
@@ -132,13 +133,13 @@ final class StockPlayer {
         if(size<=0 || size>in.dataAvail()-4)return null;
         in.setDataPosition(in.dataPosition()+((size+3)&~3));
         int kind=in.readInt();
-        if(kind==-1)return new String[]{null,null}; // AudioParcel with no current track
+        if(kind==-1)return new String[]{null,null,null}; // AudioParcel with no current track
         if(kind!=4 || !MUSIC.equals(in.readString()))return null;
         in.readInt(); // index
-        in.readString(); // album
+        String album=in.readString();
         in.readString(); // duration
         in.readString(); // cover
         String artist=in.readString(),title=in.readString();
-        return "26".equals(in.readString())?new String[]{title,artist}:null;
+        return "26".equals(in.readString())?new String[]{title,artist,album}:null;
     }
 }

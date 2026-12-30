@@ -26,7 +26,11 @@ public final class IsgMemory extends Service {
         Intent service=new Intent(c,IsgMemory.class);
         if(wanted(c)==0){
             status=IDLE;
-            if(active!=null)c.stopService(service);
+            IsgMemory stopping=active;
+            if(stopping!=null){
+                stopping.closed=true;
+                c.stopService(service);
+            }
             return;
         }
         if(active!=null && !active.closed)return;
@@ -78,7 +82,7 @@ public final class IsgMemory extends Service {
     }
 
     @Override public int onStartCommand(Intent intent,int flags,int id){
-        if(wanted(this)==0){stopSelf();return START_NOT_STICKY;}
+        if(wanted(this)==0){closed=true;stopSelf();return START_NOT_STICKY;}
         if(adapter==null)try{
             adapter=CarServiceAdapter.open(this,()->{
                 if(!closed){worker.removeCallbacks(tick);worker.post(tick);}
@@ -99,7 +103,7 @@ public final class IsgMemory extends Service {
     }
     @Override public void onDestroy(){
         closed=true;
-        active=null;
+        if(active==this)active=null;
         worker.removeCallbacksAndMessages(null);
         if(adapter!=null)adapter.close();
         thread.quitSafely();

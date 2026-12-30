@@ -34,6 +34,13 @@ public final class MainActivity extends Activity {
     private boolean installingReceiver;
     private String receiverError;
 
+    private boolean mayContinue() {
+        if(BootReceiver.allowed(this,getIntent()))return true;
+        leaving=true;
+        finish();
+        return false;
+    }
+
     private void prepareReceiver() {
         home.status("Подготавливаем встроенный приёмник…");
         if(installingReceiver)return;
@@ -42,12 +49,15 @@ public final class MainActivity extends Activity {
             installingReceiver=false;
             receiverError=error;
             if(!active || isFinishing() || isDestroyed())return;
+            if(!mayContinue())return;
             if(error==null)resumeConnection();else receiverFailure();
         });
     }
 
     private void receiverFailure() {
-        BootReceiver.cancelOpening();
+        BootReceiver.end(getIntent(),"Ошибка подготовки приёмника");
+        // The retry and the Android installer are explicit user actions.
+        setIntent(new Intent(this,MainActivity.class));
         if(choice!=null)choice.dismiss();
         choice=new NyanDialog(this,"Установка приёмника",receiverError);
         choice.setOnCancelListener(d->finish());
@@ -73,7 +83,7 @@ public final class MainActivity extends Activity {
     private int checks;
     private final Runnable waitForAp=new Runnable() {
         public void run() {
-            if (!active || leaving || isFinishing() || isDestroyed()) return;
+            if (!active || leaving || isFinishing() || isDestroyed() || !mayContinue()) return;
             if(InternetSession.active(MainActivity.this)){begin();return;}
             if(localRequested && LocalWifiService.isBusy()) {
                 home.status(LocalWifiService.last(MainActivity.this));
@@ -112,6 +122,7 @@ public final class MainActivity extends Activity {
         return false;
     }
     private void connect(boolean system) {
+        if(!mayContinue())return;
         if(InternetSession.active(this)){begin();return;}
         if (leaving) return;
         leaving=true;
@@ -127,7 +138,7 @@ public final class MainActivity extends Activity {
         receiver.putExtra("system_tether",system);
         receiver.putExtra("iphone_hotspot_test", PlaySettings.phoneHotspotTest(this));
         PlaySettings.receiverOptions(this,receiver);
-        BootReceiver.handoff(receiver);
+        BootReceiver.handoff(getIntent(),receiver);
         try { startActivity(receiver); receiverStarted=true; }
         catch (SecurityException | android.content.ActivityNotFoundException e) {
             failureSettings("receiver");
@@ -143,14 +154,15 @@ public final class MainActivity extends Activity {
     private void networkFailure() {failureSettings("network");}
 
     private void failureSettings(String reason) {
-        BootReceiver.cancelOpening();
+        BootReceiver.end(getIntent(),"Ошибка открытия: "+reason);
         leaving=true;
         startActivity(new Intent(this,PlaySettings.class).putExtra("connection_failure",reason));
         finish();
     }
 
     private void showOptions(String message) {
-        BootReceiver.cancelOpening();
+        BootReceiver.end(getIntent(),"Открыт выбор подключения");
+        setIntent(new Intent(this,MainActivity.class));
         if (choice!=null) choice.dismiss();
         boolean allowed=Settings.System.canWrite(this);
         choice=new NyanDialog(this,allowed?"Точка Wi-Fi не запустилась":"Доступ к настройкам",message);
@@ -182,25 +194,27 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        BootReceiver.end(getIntent(),"Заставка открыта повторно");
         setIntent(intent);
-        if(active && hasWindowFocus())BootReceiver.splash(this,true);
+        if(active && hasWindowFocus())BootReceiver.splash(this,getIntent(),true);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if(focused && active && !leaving)BootReceiver.splash(this,true);
+        if(focused && active && !leaving)BootReceiver.splash(this,getIntent(),true);
     }
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if(!receiverStarted)BootReceiver.cancelOpening();
+        if(!receiverStarted)BootReceiver.end(getIntent(),"Выход с заставки");
     }
 
     @Override protected void onResume() {
         super.onResume();
         dev.univ.nyanui.NyanHome.foreground(this,true);
         active=true;
-        if(hasWindowFocus())BootReceiver.splash(this,true);
+        if(hasWindowFocus())BootReceiver.splash(this,getIntent(),true);
+        if(!mayContinue() || installingReceiver)return;
         if(!ReceiverInstaller.installed(this)) {
             if(receiverError!=null)receiverFailure();else prepareReceiver();
             return;
@@ -228,7 +242,7 @@ public final class MainActivity extends Activity {
     }
 
     private void begin() {
-        if (leaving) return;
+        if (leaving || !mayContinue()) return;
         if(InternetSession.active(this)) {
             if(LocalWifiService.internetSwitching()) {
                 home.status(InternetSession.status(this));
@@ -308,13 +322,13 @@ public final class MainActivity extends Activity {
         active=false;
         timer.removeCallbacks(waitForAp);
         if(!receiverStarted) {
-            BootReceiver.splash(this,false);
+            BootReceiver.splash(this,getIntent(),false);
             dev.univ.nyanui.NyanHome.foreground(this,false);
         }
         super.onPause();
     }
     @Override protected void onDestroy() {
-        if(isFinishing() && !receiverStarted)BootReceiver.cancelOpening();
+        if(isFinishing() && !receiverStarted)BootReceiver.end(getIntent(),"Заставка закрыта");
         if (choice!=null) choice.dismiss();
         super.onDestroy();
     }

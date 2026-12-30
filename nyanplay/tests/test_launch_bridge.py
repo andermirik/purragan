@@ -87,7 +87,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 public class LaunchTest {
  static final String I=DeviceShell.INSTANCE,S="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
- static JSONObject state()throws Exception{return LaunchControlBridge.Runner.reply(I,S,"read",null).put("raw",1).put("commandVersion",2);}
+ static JSONObject state()throws Exception{return LaunchControlBridge.Runner.reply(I,S,"read",null).put("raw",1).put("commandVersion",3);}
  static JSONObject request(String action,JSONObject previous,AtomicBoolean valid)throws Exception {
   CountDownLatch done=new CountDownLatch(1);AtomicReference<JSONObject>result=new AtomicReference<>();
   LaunchControlBridge.request(new android.content.Context(),action,previous,"on".equals(action)?3000:Long.MAX_VALUE,valid::get,r->{result.set(r);done.countDown();});
@@ -97,9 +97,9 @@ public class LaunchTest {
  public static void main(String[] args)throws Exception {
   JSONObject contract=LaunchControlBridge.Runner.clean(state().put("raw",2).put("acc",true).put("capability",0));
   assert contract.opt("acc").equals(Boolean.TRUE) && contract.getInt("capability")==0 && contract.getInt("raw")==2;
-  assert contract.getInt("commandVersion")==2;
-  assert !LaunchControlBridge.Runner.currentCommands(new JSONObject().put("commandVersion","2"));
-  assert !LaunchControlBridge.Runner.currentCommands(new JSONObject().put("commandVersion",1));
+  assert contract.getInt("commandVersion")==3;
+  assert !LaunchControlBridge.Runner.currentCommands(new JSONObject().put("commandVersion","3"));
+  assert !LaunchControlBridge.Runner.currentCommands(new JSONObject().put("commandVersion",2));
   JSONObject invalid=LaunchControlBridge.Runner.clean(state().put("acc",2).put("capability",true));
   assert invalid.isNull("acc") && invalid.isNull("capability");
   kind(LaunchControlBridge.Runner.clean(LaunchControlBridge.Runner.reply(null,S,"unknown","BACKEND_NOT_READY")),"unknown","BACKEND_NOT_READY");
@@ -112,7 +112,7 @@ public class LaunchTest {
   assert !LaunchControlBridge.Runner.uuid("../"+I)&&!LaunchControlBridge.Runner.raw("1");
   kind(request("on",state(),new AtomicBoolean(false)),"rejected","CANCELLED_BEFORE_DISPATCH");assert DeviceShell.calls==0;
   kind(request("on",null,new AtomicBoolean(true)),"rejected","READ_REQUIRED");assert DeviceShell.calls==0;
-  kind(request("on",state().put("commandVersion",1),new AtomicBoolean(true)),"rejected","BACKEND_UPDATE_REQUIRED");assert DeviceShell.calls==0;
+  kind(request("on",state().put("commandVersion",2),new AtomicBoolean(true)),"rejected","BACKEND_UPDATE_REQUIRED");assert DeviceShell.calls==0;
   kind(request("on",LaunchControlBridge.Runner.reply(I,S,"read",null).put("raw",2),new AtomicBoolean(true)),"rejected","BACKEND_UPDATE_REQUIRED");assert DeviceShell.calls==0;
   kind(request("read; reboot",null,new AtomicBoolean(true)),"rejected","INVALID_ACTION");assert DeviceShell.calls==0;
   kind(request("read",null,new AtomicBoolean(true)),"read",null);

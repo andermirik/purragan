@@ -71,13 +71,36 @@ final class LiviHotspot {
     static volatile boolean preferCarAp;
 
     // Called off the UI thread after the system editor closes. Never stop the phone route.
-    static synchronized boolean updateCarProfile(Activity activity,String[] pair) {
-        android.content.Context context=activity.getApplicationContext();
-        boolean saved=java.util.Arrays.equals(CarNetwork.CAR.read(context),pair)
-                || CarNetwork.CAR.save(context,pair[0],pair[1]);
-        CarHotspot.refreshSession(pair);
-        if(carAp && CarHotspot.different(granted,pair))stop();
-        return saved;
+    static boolean updateCarProfile(Activity activity,String[] pair) {
+        Context context=activity.getApplicationContext();
+        long revision;
+        synchronized(CarNetwork.CAR) {
+            if(!CarHotspot.currentEditor(activity))return false;
+            String[] previous=CarNetwork.CAR.read(context);
+            if(!CarHotspot.currentEditor(activity))return false;
+            if(!java.util.Arrays.equals(previous,pair) && !CarNetwork.CAR.save(context,pair[0],pair[1]))return false;
+            revision=CarNetwork.CAR.revision();
+        }
+        // A successful commit outlives the editor. Only a newer profile
+        // supersedes it, not activity destruction during commit.
+        return refreshCarProfile(revision,pair);
+    }
+
+    static boolean forgetCarProfile(Context context) {
+        long revision;
+        synchronized(CarNetwork.CAR) {
+            if(!CarNetwork.CAR.forget(context))return false;
+            revision=CarNetwork.CAR.revision();
+        }
+        return refreshCarProfile(revision,null);
+    }
+
+    private static synchronized boolean refreshCarProfile(long revision,String[] pair) {
+        if(revision!=CarNetwork.CAR.revision())return false;
+        if(pair==null)CarHotspot.forgetSession();
+        else CarHotspot.refreshSession(pair);
+        if(carAp && (pair==null || CarHotspot.different(granted,pair)))stop();
+        return true;
     }
 
     static synchronized void carApLost() {
@@ -140,7 +163,12 @@ final class LiviHotspot {
                 long until=android.os.SystemClock.elapsedRealtime()+25000;
                 while(android.os.SystemClock.elapsedRealtime()<until && !activity.isDestroyed()
                         && !activity.isFinishing() && !activity.getIntent().getBooleanExtra("iphone_hotspot_test",false)
-                        && preferCarAp && !CarHotspot.present())Thread.sleep(POLL_MS);
+                        && preferCarAp && !CarHotspot.present()) {
+                    // Let the editor and disconnect callbacks run while Android
+                    // prepares ap0. Another worker may attach during this wait.
+                    LiviHotspot.class.wait(POLL_MS);
+                    if(granted!=null)return granted;
+                }
                 if(CarHotspot.present() && preferCarAp
                         && !activity.getIntent().getBooleanExtra("iphone_hotspot_test",false)) {
                     granted=CarHotspot.attach(activity);

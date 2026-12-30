@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parents[1]
 source=(root/'LIVI-main/android/app/src/main/java/dev/fio/livi/CarHotspot.java').read_text()
 recover=source[source.index('    static synchronized void recover('):source.index('    static boolean present(')]
 livi=(root/'LIVI-main/android/app/src/main/java/dev/fio/livi/LiviHotspot.java').read_text()
-sync=livi[livi.index('    static synchronized boolean updateCarProfile('):livi.index('    static synchronized void carApLost(')]
+sync=livi[livi.index('    static boolean updateCarProfile('):livi.index('    static synchronized void carApLost(')]
 session=source[source.index('    static boolean different('):source.index('    // Called on the receiver worker thread')]
 profile=source[source.index('    static String[] systemNetwork('):source.index('    private static final Runnable monitor')]
 files={
@@ -34,23 +34,31 @@ files={
 'android/os/SystemClock':'''public class SystemClock {public static long now=1000;public static long elapsedRealtime(){return now;}}''',
 'android/util/Log':'''public class Log {public static void w(String tag,String message){}}''',
 'dev/fio/livi/CarRecoveryTest':'''import android.app.Activity;
+import android.content.Context;
 class CarNetwork {
  static final CarNetwork CAR=new CarNetwork();
- String[] saved; int writes; boolean fail;
+ String[] saved; int writes; boolean fail; Runnable committing;
+ long rev;long revision(){return rev;}
+ boolean forget(android.content.Context c){if(fail)return false;rev++;saved=null;return true;}
  String[] read(android.content.Context c){return saved;}
  boolean save(android.content.Context c,String name,String key){
-  writes++;if(fail)return false;saved=new String[]{name,key};return true;
+  assert !Thread.holdsLock(LiviHotspot.class);
+  writes++;if(fail)return false;saved=new String[]{name,key};rev++;
+  if(committing!=null)committing.run();
+  return true;
  }
 }
 class LiviHotspot {
  static boolean preferCarAp=true,carAp;
  static String[] granted;
  static int stops;
- static void stop(){stops++;granted=null;carAp=false;}
+ static void stop(){assert !Thread.holdsLock(CarNetwork.CAR);stops++;granted=null;carAp=false;}
+ static boolean stale(long revision,String[] pair){return refreshCarProfile(revision,pair);}
 '''+sync+'''
 }
 class CarHotspot {
  static long lastRecovery;static String[] session;
+ static boolean currentEditor(Activity a){return !a.destroyed && !a.finishing;}
 '''+recover+profile+session+'''
  static String[] profile(Activity a){return systemNetwork(a);}
 }
@@ -86,6 +94,32 @@ public class CarRecoveryTest {
   store.fail=true;
   assert !LiviHotspot.updateCarProfile(a,new String[]{"another","fixture-new"});
   assert store.saved[0].equals("renamed");
+  store.fail=false;
+  LiviHotspot.carAp=true;
+  LiviHotspot.granted=CarHotspot.session=new String[]{"ap0","renamed","fixture-new","0"};
+  a.finishing=true;
+  assert !LiviHotspot.updateCarProfile(a,new String[]{"stale","fixture-new"});
+  assert store.writes==3 && LiviHotspot.stops==1 && CarHotspot.session!=null;
+  a.finishing=false;store.fail=true;
+  assert !LiviHotspot.updateCarProfile(a,new String[]{"failure","fixture-new"});
+  assert LiviHotspot.stops==1 && CarHotspot.session!=null;
+  store.fail=false;
+  store.committing=()->a.finishing=true;
+  assert LiviHotspot.updateCarProfile(a,new String[]{"changed","fixture-other"});
+  assert a.finishing && LiviHotspot.granted==null && CarHotspot.session==null && LiviHotspot.stops==2;
+  LiviHotspot.carAp=true;
+  LiviHotspot.granted=CarHotspot.session=new String[]{"ap0","changed","fixture-other","0"};
+  assert !LiviHotspot.stale(store.revision()-1,new String[]{"old","fixture-old"});
+  assert LiviHotspot.stops==2 && CarHotspot.session!=null;
+  store.fail=true;
+  assert !LiviHotspot.forgetCarProfile(a.getApplicationContext());
+  assert LiviHotspot.stops==2 && CarHotspot.session!=null;
+  store.fail=false;
+  assert LiviHotspot.forgetCarProfile(a.getApplicationContext());
+  assert LiviHotspot.stops==3 && LiviHotspot.granted==null && CarHotspot.session==null;
+  LiviHotspot.granted=new String[]{"wlan0","phone","untouched","0"};
+  assert LiviHotspot.forgetCarProfile(a.getApplicationContext());
+  assert LiviHotspot.stops==3 && LiviHotspot.granted[0].equals("wlan0");
   System.out.println("OK car AP: recovery request, duplicate/mode guards, retry after denial and actual SSID credentials");
  }
 }'''

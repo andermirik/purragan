@@ -62,13 +62,14 @@ public final class CarHotspotEditor extends Activity {
         setContentView(status);
         new Thread(()->{
             String[] pair=CarHotspot.systemNetwork(this);
+            if(!CarHotspot.currentEditor(this))return;
             if(pair!=null)sync(pair,true);
             else if(!afterEdit) {
                 String[] saved=CarNetwork.CAR.read(this);
                 if(saved!=null)showName(saved[0],false);
-                else runOnUiThread(()->{if(!isDestroyed() && !isFinishing())edit();});
+                else runOnUiThread(()->{if(CarHotspot.currentEditor(this))edit();});
             } else runOnUiThread(()->{
-                if(isDestroyed() || isFinishing())return;
+                if(!CarHotspot.currentEditor(this))return;
                 manual=new CompletableFuture<>();
                 manual.thenAccept(values->{
                     if(values==null)finish();
@@ -88,9 +89,13 @@ public final class CarHotspotEditor extends Activity {
     }
 
     private void showName(String ssid,boolean system) {
-        CarName.State state=CarName.apply(this,null);
+        CarName.State state;
+        synchronized(CarNetwork.CAR) {
+            if(!CarHotspot.currentEditor(this))return;
+            state=CarName.apply(this,null);
+        }
         runOnUiThread(()->{
-            if(isDestroyed() || isFinishing())return;
+            if(!CarHotspot.currentEditor(this))return;
             returned=false;
             boolean linked=state!=CarName.State.SEPARATE;
             String detail=state==CarName.State.MATCH?"Имя Bluetooth совпадает с именем Wi-Fi.":
@@ -105,7 +110,12 @@ public final class CarHotspotEditor extends Activity {
             choices.action(linked?"Отвязать":"Связать",!linked,()->{
                 choices.dismiss();
                 new Thread(()->{
-                    if(!CarName.link(this,ssid,!linked)) {
+                    boolean saved;
+                    synchronized(CarNetwork.CAR) {
+                        if(!CarHotspot.currentEditor(this))return;
+                        saved=CarName.link(this,ssid,!linked);
+                    }
+                    if(!saved) {
                         runOnUiThread(()->done("Не удалось изменить связь имён. Проверьте сохранённую сеть ГУ."));
                     } else if(linked) {
                         runOnUiThread(()->done("При следующем запуске приёмник вернёт своё имя Bluetooth."));
@@ -118,7 +128,7 @@ public final class CarHotspotEditor extends Activity {
     }
 
     private void done(String message) {
-        if(isDestroyed() || isFinishing())return;
+        if(!CarHotspot.currentEditor(this))return;
         Toast.makeText(this,message,Toast.LENGTH_LONG).show();
         finish();
     }

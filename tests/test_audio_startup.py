@@ -78,7 +78,7 @@ public class AudioStartupTest {
  // UNI-V platformservice.a.b registers type 2 once but posts its cached
  // AvrcpMediaInfo to all listeners on each register, even the same binder.
  static class MusicBus extends Binder {
-  IBinder listener;String cache="first",display,artist="artist";int requests,releases,rejections;boolean accepting=true,notifying;
+  IBinder listener;String cache="first",display,artist="artist",album="record",shownArtist,shownAlbum;int requests,releases,rejections;boolean accepting=true,notifying,loseReply;
   public String getInterfaceDescriptor(){return "com.iflytek.autofly.bluetoothservice.aidl.IBluetoothServiceAIDL";}
   public boolean transact(int op,Parcel d,Parcel r,int f)throws RemoteException {
    assert !notifying:"reentrant call during synchronous listener callback";
@@ -87,6 +87,7 @@ public class AudioStartupTest {
     assert listener==null || listener==token;
     if(rejections>0){rejections--;r.writeInt(-1);return true;}
     listener=token;requests++;emit(1,cache);
+    if(loseReply){loseReply=false;throw new RemoteException();}
    } else {assert op==2 && listener==token;listener=null;releases++;}
    r.writeInt(0);return true;
   }
@@ -95,9 +96,9 @@ public class AudioStartupTest {
    try{assert listener.transact(playing?2:1,Parcel.obtain(),Parcel.obtain(),0);}finally{notifying=false;}
   }
   void emit(int type,String name)throws RemoteException {
-   if(type==1){cache=name;if(accepting)display=name;}
+   if(type==1){cache=name;if(accepting){display=name;shownArtist=artist;shownAlbum=album;}}
    Parcel data=Parcel.obtain();data.writeInt(type);data.writeInt(type==1?1:0);
-   if(type==1){data.writeString(name);data.writeString(artist);data.writeString("record");data.writeLong(123);}
+   if(type==1){data.writeString(name);data.writeString(artist);data.writeString(album);data.writeLong(123);}
    data.writeLong(45);notifying=true;
    try{assert listener.transact(4,data,Parcel.obtain(),0);}finally{notifying=false;}
   }
@@ -112,14 +113,25 @@ public class AudioStartupTest {
   MusicBus bus=new MusicBus();hu.tracks.onServiceConnected(null,bus);Handler.drain();
   assert bus.requests==0;
   m.music.remote=2;Handler.advance(1500);Handler.advance(1500);Handler.advance(3000);
-  assert bus.requests==2:"readiness was not retried";
+  assert bus.requests==1:"readiness was not retried";
   controls.follow(false);Handler.drain();assert bus.releases==1;
   Context retry=new Context();retry.trackAvailable=true;
   RaceAudio resub=new RaceAudio(retry,p->{});resub.follow(true);Handler.drain();
   MusicBus slow=new MusicBus();slow.rejections=1;retry.tracks.onServiceConnected(null,slow);Handler.drain();
   assert slow.requests==0;Handler.advance(1500);Handler.advance(1500);Handler.advance(3000);
-  assert slow.requests==2 && retry.trackBinds==1:"registration not retried";
+  assert slow.requests==1 && retry.trackBinds==1:"registration not retried";
   resub.follow(false);Handler.drain();assert slow.releases==1;
+  Context dropped=new Context();dropped.trackAvailable=dropped.playerAvailable=true;
+  m.music.active=true;
+  RaceAudio repaired=new RaceAudio(dropped,p->{});repaired.follow(true);Handler.drain();
+  MusicBus missing=new MusicBus();missing.loseReply=true;missing.accepting=false;
+  Remote stock=new Remote();stock.route="26";stock.type=0;stock.music=missing;
+  dropped.player.onServiceConnected(null,stock);dropped.tracks.onServiceConnected(null,missing);Handler.drain();
+  Handler.advance(500);assert missing.requests==1 && stock.queries==0;
+  Handler.advance(500);assert missing.requests==2 && missing.display==null;
+  missing.accepting=true;settleRecovery();
+  assert missing.requests==3 && stock.queries==4 && "first".equals(missing.display);
+  repaired.follow(false);Handler.drain();assert missing.releases==1;
   Context silent=new Context();silent.trackAvailable=true;
   RaceAudio timeout=new RaceAudio(silent,p->{});timeout.follow(true);Handler.drain();
   ServiceConnection stale=silent.tracks;Handler.advance(5500);Handler.advance(1500);
@@ -147,7 +159,7 @@ public class AudioStartupTest {
   RaceAudio controls=new RaceAudio(hu,p->{});controls.foreground(false);controls.follow(true);Handler.drain();
   MusicBus bus=new MusicBus();bus.accepting=false;hu.tracks.onServiceConnected(null,bus);settleRecovery();
   assert hu.playerBinds==1:"no background connection to the stock player";
-  assert bus.display==null;
+  assert bus.display==null && bus.requests==1:"broadcast without a player";
   Remote stock=new Remote();stock.route="26";stock.type=0;stock.music=bus;
   bus.accepting=true;hu.player.onServiceConnected(null,stock);settleRecovery();
   assert "first".equals(bus.display) && stock.reads>0:"missed music already in progress";
@@ -157,7 +169,9 @@ public class AudioStartupTest {
   for(int n=0;n<100;n++)bus.emit(1,"first");
   settleRecovery();assert bus.requests==after && stock.reads==reads;
   bus.emit(1,"second");settleRecovery();
-  assert bus.requests==after+1 && stock.reads==reads:"per-track polling";
+  assert bus.requests==after && stock.reads==reads+1:"current track replayed";
+  assert stock.queries==2*stock.reads;
+  reads=stock.reads;
   after=bus.requests;
   m.music.active=false;bus.playback(false);settleRecovery();
   bus.display="stale";bus.playback(true);settleRecovery();
@@ -219,44 +233,49 @@ public class AudioStartupTest {
   stale.onServiceConnected(null,stock);settleRecovery();assert stock.queries==end;
  }
  static void trackTest()throws Exception {
-  Context hu=new Context();hu.trackAvailable=true;
-  Manager m=new Manager();ServiceManager.manager=m;m.music.active=false;
+  Context hu=new Context();hu.trackAvailable=hu.playerAvailable=true;
+  Manager m=new Manager();ServiceManager.manager=m;m.music.active=true;
   RaceAudio controls=new RaceAudio(hu,p->{});controls.follow(true);Handler.drain();
   assert hu.trackBinds==1:"no background Bluetooth metadata subscription";
   MusicBus bus=new MusicBus();bus.accepting=false;hu.tracks.onServiceConnected(null,bus);Handler.drain();
-  assert bus.display==null;
-  bus.accepting=true;Handler.advance(2000);Handler.advance(4000);
+  assert bus.display==null && bus.requests==1:"broadcast without a player";
+  Remote stock=new Remote();stock.route="26";stock.music=bus;
+  hu.player.onServiceConnected(null,stock);bus.accepting=true;settleRecovery();
   assert bus.requests==2 && "first".equals(bus.display):"first title lost or replayed repeatedly";
+  int queries=stock.queries;
   for(int n=0;n<10000;n++)bus.emit(2,null);
   for(int n=0;n<100;n++)bus.emit(1,"first");
-  Handler.drain();Handler.advance(4000);assert bus.requests==2;
-  // Player dropped the first update while changing channel. No user action.
+  settleRecovery();assert bus.requests==2 && stock.queries==queries;
+  // Two dropped updates, only the last one matters.
   bus.accepting=false;bus.emit(1,"second");bus.emit(1,"third");Handler.drain();
-  assert "first".equals(bus.display);bus.accepting=true;Handler.advance(2000);Handler.advance(4000);
-  assert "third".equals(bus.display) && bus.requests==3:"lost title or echo loop";
-  bus.emit(1,"next");Handler.drain();m.source.change(3);Handler.advance(4000);
+  assert "first".equals(bus.display);bus.accepting=true;settleRecovery();
+  assert "third".equals(bus.display) && bus.requests==3 && stock.queries==queries+4:"lost title or echo loop";
+  bus.emit(1,"next");Handler.drain();m.source.change(3);settleRecovery();
   assert bus.requests==3 && m.source.switches==0;
-  m.source.change(2);Handler.advance(2000);assert bus.requests==4;
+  m.source.change(2);hu.player.onServiceConnected(null,stock);settleRecovery();
+  assert bus.requests==3:"replayed current on return";
   Intent hfp=new Intent("android.bluetooth.headsetclient.profile.action.AUDIO_STATE_CHANGED");hfp.state=2;
-  hu.events.onReceive(hu,hfp);bus.emit(1,"during call");Handler.drain();Handler.advance(4000);
-  assert bus.requests==4;hfp.state=0;hu.events.onReceive(hu,hfp);Handler.advance(2000);
-  assert bus.requests==5;
-  bus.artist="other";bus.emit(1,"during call");Handler.drain();Handler.advance(2000);
-  assert bus.requests==6:"same title but another artist";
+  hu.events.onReceive(hu,hfp);bus.accepting=false;bus.emit(1,"during call");settleRecovery();
+  assert bus.requests==3;hfp.state=0;hu.events.onReceive(hu,hfp);bus.accepting=true;
+  hu.player.onServiceConnected(null,stock);settleRecovery();assert bus.requests==4;
+  bus.accepting=false;bus.artist="other";bus.emit(1,"during call");bus.accepting=true;settleRecovery();
+  assert bus.requests==5:"same title but another artist";
+  bus.accepting=false;bus.album="other";bus.emit(1,"during call");bus.accepting=true;settleRecovery();
+  assert bus.requests==6:"same title and artist but another album";
   bus.emit(1,"before tts");Handler.drain();Settings.System.tts=1;ContentResolver.observer.onChange(false);
-  Handler.advance(4000);assert bus.requests==6;
-  Settings.System.tts=0;ContentResolver.observer.onChange(false);Handler.advance(2000);
-  assert bus.requests==7;
-  bus.emit(1,"while switching");Handler.drain();m.source.current=3;Handler.advance(2000);
-  assert bus.requests==7:"stale source";m.source.current=2;
-  bus.emit(1,"profile down");Handler.drain();m.music.a2dp=false;Handler.advance(2000);
-  assert bus.requests==7:"profile disconnected without broadcast";m.music.a2dp=true;
+  settleRecovery();assert bus.requests==6;
+  Settings.System.tts=0;ContentResolver.observer.onChange(false);
+  hu.player.onServiceConnected(null,stock);settleRecovery();assert bus.requests==6;
+  bus.accepting=false;bus.emit(1,"while switching");Handler.drain();m.source.current=3;settleRecovery();
+  assert bus.requests==6:"stale source";m.source.current=2;
+  bus.emit(1,"profile down");Handler.drain();m.music.a2dp=false;settleRecovery();
+  assert bus.requests==6:"profile disconnected without broadcast";m.music.a2dp=true;
   bus.emit(1,"old service");Handler.drain();hu.tracks.onServiceDisconnected(null);Handler.drain();
-  MusicBus replacement=new MusicBus();hu.tracks.onServiceConnected(null,replacement);Handler.drain();
-  bus.emit(1,"stale");Handler.drain();Handler.advance(2000);
-  assert bus.requests==7 && replacement.requests==2;
-  replacement.emit(1,"last");Handler.drain();controls.follow(false);Handler.drain();Handler.advance(5000);
-  assert replacement.requests==2 && replacement.releases==1 && hu.trackReleases==1 && m.music.ops==0;
+  MusicBus replacement=new MusicBus();stock.music=replacement;hu.tracks.onServiceConnected(null,replacement);Handler.drain();
+  bus.emit(1,"stale");settleRecovery();
+  assert bus.requests==6 && replacement.requests==1;
+  replacement.emit(1,"last");Handler.drain();controls.follow(false);settleRecovery();
+  assert replacement.requests==1 && replacement.releases==1 && hu.trackReleases==1 && m.music.ops==0;
   assert hu.binds==0 && m.source.switches==0;
  }
  static class Remote extends Binder {
@@ -273,8 +292,8 @@ public class AudioStartupTest {
    r.writeInt(malformed?Integer.MAX_VALUE:4);r.writeInt(1234);
    if(empty){r.writeInt(-1);return true;}
    r.writeInt(4);r.writeString("com.iflytek.autofly.mediarpc.MusicParcel");
-   r.writeInt(0);r.writeString("record");r.writeString("123");r.writeString("");
-   r.writeString(music.artist);r.writeString(music.display);r.writeString("26");
+   r.writeInt(0);r.writeString(music.shownAlbum);r.writeString("123");r.writeString("");
+   r.writeString(music.shownArtist);r.writeString(music.display);r.writeString("26");
   }
   return true;
  }
@@ -386,7 +405,7 @@ public class AudioStartupTest {
    if(n==8)up.device=2;if(n==9){down.repeat=1;controls.wheel(down);}
    if(n==10)Handler.advance(600);
    if(n==11)cold.music.remote=0;
-   if(n==12)hu.events.onReceive(hu,new Intent("android.bluetooth.avrcp-controller.profile.action.TRACK_EVENT"));
+   if(n==12)hu.events.onReceive(hu,profile);
    if(n==13)cold.source.current=3;
    if(n==14)controls.foreground(false);
    controls.wheel(up);Handler.drain();
@@ -396,12 +415,16 @@ public class AudioStartupTest {
    cold.music.remote=2;cold.source.current=2;controls.foreground(true);
   }
   assert cold.music.last==11;
+  controls.wheel(new android.view.KeyEvent(87,0));Handler.drain();
+  hu.events.onReceive(hu,new Intent("android.bluetooth.avrcp-controller.profile.action.TRACK_EVENT"));
+  controls.wheel(new android.view.KeyEvent(87,1));Handler.drain();
+  assert cold.music.ops==2 && cold.music.last==11:"metadata swallowed NEXT";
   for(int[] pair:new int[][]{{88,12},{85,8},{85,9},{126,8},{127,9}}){
     controls.wheel(new android.view.KeyEvent(pair[0],0));
     controls.wheel(new android.view.KeyEvent(pair[0],1));Handler.drain();
     assert cold.music.last==pair[1];
   }
-  assert cold.music.ops==6;
+  assert cold.music.ops==7;
   channel.projection(true,false,true,false);channel.projection(true,true,true,false);
   selected.channel=1;hu.connection.onServiceConnected(null,selected);Thread.sleep(25);Handler.drain();
   assert hu.binds==2 && selected.writes==1:"settings return overrode manual source";

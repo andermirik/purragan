@@ -22,7 +22,8 @@ function createLaunchControlBridge(Java, context) {
     const consumed = new Set();
     let active = null;
     let lastStatus = null;
-    let state = {instance: instance, commandVersion: 2, seq: null, kind: 'idle', raw: null,
+    const commandVersion = 3;
+    let state = {instance: instance, commandVersion, seq: null, kind: 'idle', raw: null,
         acc: null, capability: null, at: 0};
 
     if (context === null || String(context.getPackageName()) !== 'com.incall.apps.vehiclesetting')
@@ -41,7 +42,7 @@ function createLaunchControlBridge(Java, context) {
     }
     function result(seq, kind, reason, snapshot) {
         const value = snapshot || {raw: null, acc: null, capability: null};
-        const next = {instance: instance, commandVersion: 2, seq: seq, kind: kind, reason: reason,
+        const next = {instance: instance, commandVersion, seq: seq, kind: kind, reason: reason,
             raw: value.raw, acc: value.acc, capability: value.capability, at: now()};
         if (state.rejection) next.rejection = state.rejection;
         publish(next);
@@ -88,6 +89,31 @@ function createLaunchControlBridge(Java, context) {
             } catch (_) { error = 'READ_FAILED'; }
         }
         return {value: value, manager: manager, error: error};
+    }
+    // Same C281 properties and zero freshness as SprintSpeed/Sprint. Read
+    // speed last: a queued command may outlive the zero that authorized it.
+    function stopped(manager) {
+        try {
+            const properties = manager.mCarPropertyMgr.value;
+            function read(id) {
+                const event = properties.getProperty(id, 0);
+                if (event === null || event.getPropertyId() !== id ||
+                    event.getAreaId() !== 0 || event.getStatus() !== 0) throw Error('Unavailable');
+                return event;
+            }
+            const Integer = Java.use('java.lang.Integer');
+            const vector = Java.use('java.lang.reflect.Array');
+            const gear = read(557921322).getValue();
+            if (vector.getLength(gear) < 2 || Java.cast(vector.get(gear, 0), Integer).intValue() !== 0) return false;
+            const code = Java.cast(vector.get(gear, 1), Integer).intValue();
+            if (code < 0 || code === 1 || code >= 14) return false;
+            if (Java.cast(read(692073501).getValue(), Integer).intValue() !== 0) return false;
+            const speed = read(291504647);
+            if (Java.cast(speed.getValue(), Java.use('java.lang.Float')).floatValue() !== 0) return false;
+            const timestamp = Number(speed.getTimestamp());
+            const age = Number(Clock.elapsedRealtimeNanos()) - timestamp;
+            return timestamp > 0 && age >= 0 && age <= 500000000;
+        } catch (_) { return false; }
     }
     function owns(op) {
         if (active !== op || state.instance !== instance || state.seq !== op.seq) return false;
@@ -167,6 +193,10 @@ function createLaunchControlBridge(Java, context) {
         // Publishing the status is also I/O. Check immediately before the only
         // write, and never leave an active operation if publishing itself fails.
         if (request.expires <= now()) { reject(seq, 'EXPIRED', observed.value); return; }
+        if (request.action === 'on') {
+            if (!stopped(observed.manager)) { reject(seq, 'STOP_NOT_CONFIRMED', observed.value); return; }
+            if (request.expires <= now()) { reject(seq, 'EXPIRED', observed.value); return; }
+        }
         active = op;
         try {
             observed.manager.setIntProperty(property, area, op.command);

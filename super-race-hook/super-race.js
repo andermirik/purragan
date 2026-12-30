@@ -154,7 +154,7 @@ function saveStatus(error = null) {
     const root = '/data/local/tmp/nyanplay-hook/control/';
     try {
         const status = JSON.stringify({
-            pid: Process.id, hookVersion: 8, ready: ready,
+            pid: Process.id, hookVersion: 9, ready: ready,
             enabled: enabled, transition: ownsTransition, error: error,
             raceSound: raceSound, toneState: toneState, toneError: toneError
         });

@@ -48,13 +48,16 @@ final class SonyDsp {
         return "Sony DSP  ·  "+effect+(expected!=0?(match?"  ·  совпадает":"  ·  отличается"):"")+"\n"+bands;
     }
 
+    // The EQ setter may have succeeded before its readback was lost. Until
+    // we see the loaded curve we cannot attribute custom levels to our writes.
+    private static final String SWITCHING=",switching";
     private static int[] decode(String text){
         String[] parts=text.split(",",-1);
-        if(parts.length!=7)throw new IllegalArgumentException();
-        int[] values=new int[7];
+        if(parts.length!=7 && parts.length!=10)throw new IllegalArgumentException();
+        int[] values=new int[parts.length];
         for(int i=0;i<values.length;i++){
             values[i]=Integer.parseInt(parts[i]);
-            if(!valid(i>=5?EFFECT:i,values[i]))throw new IllegalArgumentException();
+            if(!valid(i==5 || i==6?EFFECT:i,values[i]))throw new IllegalArgumentException();
         }
         return values;
     }
@@ -64,11 +67,18 @@ final class SonyDsp {
         return base[0]+","+base[1]+","+base[2]+","+base[3]+","+base[4]+","+target+","+previous;
     }
 
+    // A preset can load a different custom curve on switching modes. Keep
+    // those three values only until all writes have been verified.
+    private static String withCustom(String state,int[] custom,int offset){
+        return state+","+custom[offset]+","+custom[offset+1]+","+custom[offset+2];
+    }
+
     // A manual listening mode owns only area 0. Only an attached ten-band EQ owns areas 1..4.
     static void apply(Port port,int profile,int manual,String backup,boolean keepStock)throws Exception{
         int effect=manual==0?profile:manual;
         if(effect!=0 && !valid(EFFECT,effect))throw new IllegalArgumentException();
-        int[] old=backup==null?null:decode(backup);
+        boolean switching=backup!=null && backup.endsWith(SWITCHING);
+        int[] old=backup==null?null:decode(switching?backup.substring(0,backup.length()-SWITCHING.length()):backup);
         if(profile==0 && old==null){
             if(manual==0)return;
             int before=port.read(EFFECT);
@@ -80,26 +90,39 @@ final class SonyDsp {
         int[] target={effect,SoundEq.CUSTOM,NEUTRAL,NEUTRAL,NEUTRAL};
         boolean restoring=profile==0;
         boolean ownedEffect=old!=null && (now[EFFECT]==old[5] || now[EFFECT]==old[6]);
-        String committed=null;
+        String committed=null,pending=null;
         if(restoring){
+            if(switching && !keepStock && now[EQ]==SoundEq.CUSTOM)throw new Unconfirmed();
             // Treat the three OEM bands as one unit. A manual OEM edit wins.
             target[EFFECT]=manual!=0?manual:ownedEffect?old[EFFECT]:now[EFFECT];
             boolean owned=!keepStock && now[EQ]==SoundEq.CUSTOM;
-            for(int i=HIGH;i<=LOW;i++)owned &= now[i]==NEUTRAL || now[i]==old[i];
+            for(int i=HIGH;i<=LOW;i++)owned &= now[i]==NEUTRAL || now[i]==old[i]
+                    || (old.length==10 && now[i]==old[i+5]);
             for(int i=EQ;i<=LOW;i++)target[i]=owned?old[i]:now[i];
         }else if(!Arrays.equals(now,target) || old!=null){
             int[] base=old==null?now:old;
             if(keepStock)System.arraycopy(now,EQ,base,EQ,4);
-            String pending=snapshot(base,effect,ownedEffect?now[EFFECT]:effect);
+            pending=snapshot(base,effect,ownedEffect?now[EFFECT]:effect);
+            if(old!=null && old.length==10 && !keepStock && now[EQ]==SoundEq.CUSTOM)
+                pending=withCustom(pending,old,7);
+            if(now[EQ]!=SoundEq.CUSTOM)pending+=SWITCHING;
+            else if(switching && !keepStock)pending=withCustom(pending,now,HIGH);
             if(keepStock || !pending.equals(backup))port.remember(pending);
-            if(ownedEffect && now[EFFECT]!=effect)committed=snapshot(base,effect,effect);
+            committed=snapshot(base,effect,effect);
         }
         if(!Arrays.equals(now,target)){
             // The EQ mode switch can load new levels. Read them back before adjusting bands.
             if(now[EQ]!=target[EQ] && target[EQ]==SoundEq.CUSTOM){
+                int[] targetBase=old==null?now:old;
                 set(port,EQ,now[EQ],target[EQ]);
                 now=read(port);
                 if(now[EQ]!=target[EQ])throw new Unconfirmed();
+                pending=pending.substring(0,pending.length()-SWITCHING.length());
+                for(int i=HIGH;i<=LOW;i++)if(now[i]!=NEUTRAL && now[i]!=targetBase[i]){
+                    pending=withCustom(pending,now,HIGH);
+                    break;
+                }
+                port.remember(pending);
             }
             if(now[EQ]==SoundEq.CUSTOM){
                 for(int i=HIGH;i<=LOW;i++)if(now[i]!=target[i])set(port,i,now[i],target[i]);
@@ -111,7 +134,7 @@ final class SonyDsp {
                     (target[EQ]==SoundEq.CUSTOM && !Arrays.equals(check,target)))throw new Unconfirmed();
         }
         if(restoring)port.remember(null);
-        else if(committed!=null)port.remember(committed);
+        else if(committed!=null && !committed.equals(pending))port.remember(committed);
     }
 
     private static void set(Port port,int area,int before,int value)throws Exception{

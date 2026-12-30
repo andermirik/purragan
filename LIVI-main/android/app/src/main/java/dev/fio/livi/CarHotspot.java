@@ -102,10 +102,14 @@ final class CarHotspot {
         }));
     }
 
-    // These references are confined to the UI thread. A background connection
-    // must not hold the receiver lock waiting for a dialog behind Settings.
+    // Only the UI thread changes these. Workers use the Activity identity
+    // to discard results belonging to a replaced or dismissed editor.
     private static CompletableFuture<String[]> asking;
-    private static Activity editor;
+    private static volatile Activity editor;
+
+    static boolean currentEditor(Activity activity) {
+        return editor==activity && !activity.isFinishing() && !activity.isDestroyed();
+    }
 
     static void editing(Activity activity,boolean open) {
         if(open) {

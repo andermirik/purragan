@@ -9,12 +9,13 @@ java = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
 'android/content/SharedPreferences': '''
 public class SharedPreferences {
-    public int id=-1; public boolean changed;
-    public int getInt(String key,int fallback){return id;}
-    public boolean getBoolean(String key,boolean fallback){return changed;}
-    public SharedPreferences edit(){return this;}
-    public SharedPreferences putInt(String k,int x){id=x;return this;}
-    public SharedPreferences putBoolean(String k,boolean x){changed=x;return this;}
+    public java.util.Map<String,Object> fields=new java.util.HashMap<>();
+    public int writes;
+    public int getInt(String key,int fallback){return (int)fields.getOrDefault(key,fallback);}
+    public boolean getBoolean(String key,boolean fallback){return (boolean)fields.getOrDefault(key,fallback);}
+    public SharedPreferences edit(){writes++;return this;}
+    public SharedPreferences putInt(String k,int x){fields.put(k,x);return this;}
+    public SharedPreferences putBoolean(String k,boolean x){fields.put(k,x);return this;}
     public void apply(){}
 }''',
 'android/net/wifi/WifiConfiguration': '''
@@ -32,21 +33,24 @@ public class WifiManager {
     public java.util.List<WifiConfiguration> getConfiguredNetworks(){return list;}
     public int addNetwork(WifiConfiguration c){
         add++; if(reject)return -1;
-        list.add(c); c.networkId=9; return 9;
+        list.add(c); c.networkId=8+add; return c.networkId;
     }
     public int updateNetwork(WifiConfiguration c){update++;return reject?-1:c.networkId;}
-    public boolean enableNetwork(int id,boolean only){assert only&&id==9;enable++;return !reject;}
+    public boolean enableNetwork(int id,boolean only){assert only && id>=9;enable++;return !reject;}
 }''',
 'android/content/Context': '''public class Context {
-    public int launches,tethers,services,watches; public boolean denyService,denyActivity;
+    public Intent requested; public int launches,tethers,services,watches; public boolean denyService,denyActivity;
     public void startForegroundService(Intent i){services++;}
     public Context getApplicationContext(){return this;}
     public Object getContentResolver(){return this;}
-    public void startActivity(Intent i){assert i.flags==1;launches++;if(denyActivity)throw new SecurityException();}
+    public void startActivity(Intent i){assert i.flags==1;requested=i;launches++;if(denyActivity)throw new SecurityException();}
 }''',
 'android/content/Intent': '''public class Intent {
     public static String ACTION_BOOT_COMPLETED="boot",ACTION_MY_PACKAGE_REPLACED="replaced";
     public static int FLAG_ACTIVITY_NEW_TASK=1;
+    long attempt;
+    public Intent putExtra(String key,long id){attempt=id;return this;}
+    public long getLongExtra(String key,long def){return attempt==0?def:attempt;}
     boolean returned;public Intent(String a){action=a;}
     public boolean getBooleanExtra(String key,boolean def){return key.equals("internet_return")?returned:def;}
     public int flags; public String action=ACTION_BOOT_COMPLETED;
@@ -158,19 +162,19 @@ public class BootTest {
             assert test.launches==1;
             Intent launch=new Intent(test,MainActivity.class);
             switch(mode) {
-             case 0: BootReceiver.splash(test,true);break;
-             case 1: BootReceiver.handoff(launch);assert launch.result().getClass()==android.os.ResultReceiver.class;
+             case 0: BootReceiver.splash(test,test.requested,true);break;
+             case 1: BootReceiver.handoff(test.requested,launch);assert launch.result().getClass()==android.os.ResultReceiver.class;
                 Intent phone=dev.univ.nyanui.OpeningResult.forward(launch,new Intent(test,MainActivity.class));
                 dev.univ.nyanui.OpeningResult.report(phone,true);assert phone.result()==null;break;
              case 2: PlaySettings.boot=false;break;
              case 3: InternetSession.held=true;break;
              case 4: android.provider.Settings.Global.state="active";break;
              case 5: BootReceiver.cancelOpening();break;
-             case 6: BootReceiver.handoff(launch);receiver.onReceive(test,new Intent(test,MainActivity.class));
+             case 6: BootReceiver.handoff(test.requested,launch);receiver.onReceive(test,new Intent(test,MainActivity.class));
                 launch.result().send(1,null); assert !LocalWifiService.note.contains("приёмника");
-                BootReceiver.splash(test,true);break;
-             case 8: BootReceiver.splash(test,true);BootReceiver.splash(test,false);BootReceiver.networkFinished(test,"AP");break;
-             case 9: BootReceiver.handoff(launch);break;
+                BootReceiver.splash(test,test.requested,true);break;
+             case 8: BootReceiver.splash(test,test.requested,true);BootReceiver.splash(test,test.requested,false);BootReceiver.networkFinished(test,BootReceiver.currentPower(),"AP");break;
+             case 9: BootReceiver.handoff(test.requested,launch);break;
              case 10: android.provider.Settings.Global.top="other/Menu";break;
              case 11: android.provider.Settings.Global.top="com.iflytek.autofly.launcher/.apps.AppListActivity";break;
              case 12: android.provider.Settings.Global.top="com.incall.welscreen/com.incall.activity.WelcomeActivity";break;
@@ -178,11 +182,11 @@ public class BootTest {
             android.os.Handler.drain();
             assert test.launches==((mode>=6&&mode<10)||mode==12?2:1):mode;
             if(mode==0) {
-                BootReceiver.networkFinished(test,"Точка готова");
+                BootReceiver.networkFinished(test,BootReceiver.currentPower(),"Точка готова");
                 assert LocalWifiService.note.contains("заставка") && LocalWifiService.note.contains("Точка готова");
             }
             if(mode==7) {
-                BootReceiver.handoff(launch);
+                BootReceiver.handoff(test.requested,launch);
                 assert LocalWifiService.note.contains("не подтверждено");
             }
             if(mode==1)assert BootReceiver.openingStatus(test).contains("приёмника");
@@ -197,11 +201,21 @@ public class BootTest {
         receiver.onReceive(wake,new Intent(wake,MainActivity.class));receiver.onReceive(wake,hu);assert wake.launches==1;
         android.os.SystemClock.now+=300000;receiver.onReceive(wake,hu);assert wake.launches==2;
         BootReceiver.powerOff();receiver.onReceive(wake,hu);assert wake.launches==3;
+        Intent automatic=wake.requested;
+        assert BootReceiver.allowed(wake,automatic);
+        android.provider.Settings.Global.state="valid";
+        assert !BootReceiver.allowed(wake,automatic);
+        assert BootReceiver.allowed(wake,new Intent(wake,MainActivity.class));
+        android.provider.Settings.Global.state="invalid";
+        BootReceiver.powerOff();receiver.onReceive(wake,hu);
+        BootReceiver.end(automatic,"stale");assert BootReceiver.allowed(wake,wake.requested);
         long ignition=BootReceiver.currentPower();
-        BootReceiver.powerOff();BootReceiver.returnFromInternet(wake,ignition);assert wake.launches==3;
-        android.os.SystemClock.now+=1000;receiver.onReceive(wake,hu);assert wake.launches==4;
+        BootReceiver.powerOff();assert !BootReceiver.allowed(wake,wake.requested);
+        LocalWifiService.note="off";BootReceiver.networkFinished(wake,ignition,"late");assert LocalWifiService.note.equals("off");
         BootReceiver.returnFromInternet(wake,ignition);assert wake.launches==4;
-        BootReceiver.returnFromInternet(wake,BootReceiver.currentPower());assert wake.launches==5;
+        android.os.SystemClock.now+=1000;receiver.onReceive(wake,hu);assert wake.launches==5;
+        BootReceiver.returnFromInternet(wake,ignition);assert wake.launches==5;
+        BootReceiver.returnFromInternet(wake,BootReceiver.currentPower());assert wake.launches==6;
         System.out.println("OK boot: 32 cold/wake combinations, independent 5 GHz launch, denied service and activity");
     }
 }''',
@@ -212,7 +226,7 @@ public class SelectionTest {
     public static void main(String[] args) {
         WifiManager wifi=new WifiManager();
         SharedPreferences store=new SharedPreferences();
-        PhoneWifi client=new PhoneWifi(wifi,store);
+        PhoneWifi client=new PhoneWifi(wifi,store,false);
         WifiConfiguration open=new WifiConfiguration();
         open.SSID=PhoneWifi.quoted("phone"); open.networkId=4; wifi.list.add(open);
         assert !PhoneWifi.protectedNetwork(wifi,4,"phone");
@@ -220,17 +234,32 @@ public class SelectionTest {
         assert wifi.add==1 && wifi.enable==1 && wifi.update==0;
         assert PhoneWifi.protectedNetwork(wifi,9,"phone");
         assert !PhoneWifi.protectedNetwork(wifi,9,"other");
-        assert new PhoneWifi(wifi,store).select("phone","fixture1");
-        assert wifi.add==1 && wifi.update==0;
-        store.changed=true;
+        int writes=store.writes;
+        for(int i=0;i<100;i++)assert new PhoneWifi(wifi,store,false).select("phone","fixture1");
+        assert wifi.add==1 && wifi.update==0 && store.writes==writes;
+        PhoneWifi data=new PhoneWifi(wifi,store,true);
+        assert data.select("other","fixture3") && wifi.add==2;
+        PhoneWifi.changed(store,"phone");
+        assert data.select("other","fixture3") && wifi.update==0;
         assert client.select("phone","fixture2") && wifi.update==1;
         assert client.select("phone","fixture2") && wifi.update==1;
-        store.id=-1; store.changed=true;
-        assert client.select("phone","fixture2") && wifi.update==1;
+        assert data.select("phone","fixture4") && wifi.update==2;
+        assert client.select("phone","fixture2") && wifi.update==3;
+        assert !store.fields.toString().contains("fixture") && !store.fields.toString().contains("phone");
+        PhoneWifi.changed(store,"phone");
+        wifi.reject=true;
+        assert !client.select("phone","fixture2") && client.androidPassword() && wifi.update==4;
+        wifi.reject=false;
+        assert client.select("phone","fixture2") && !client.androidPassword() && wifi.update==5;
+        wifi.list.get(1).networkId=42;
+        PhoneWifi.changed(store,"phone");
+        assert client.select("phone","fixture5") && client.androidPassword() && wifi.update==5;
+        store.fields.clear();store.putInt("created",42).putBoolean("changed",true);
+        assert client.select("phone","fixture5") && client.androidPassword() && wifi.update==5;
         wifi.reject=true;
         assert !client.select("phone","fixture2");
         wifi.list.clear();
-        assert !new PhoneWifi(wifi,store).select("phone","fixture2");
+        assert !new PhoneWifi(wifi,store,false).select("phone","fixture2");
         wifi.list=null;
         assert !client.select("phone","fixture2");
         System.out.println("OK Wi-Fi: add, reuse, exact protected SSID, change, foreign profile, rejection");

@@ -33,6 +33,7 @@ public final class BootReceiver extends BroadcastReceiver {
         // without treating an update as ignition or opening/playing anything.
         if(updated)return;
         cancelOpening();
+        if(power)lastPower=-1;
         if(InternetSession.active(app)) {
             // Let the exit callback recheck wired CarPlay and the current preference.
             if(power)lastPower=now;
@@ -48,7 +49,7 @@ public final class BootReceiver extends BroadcastReceiver {
             LocalWifiService.bootNote(app,"Подготавливаем точку 5 ГГц");
             try { LocalWifiService.boot(app); }
             catch(RuntimeException denied) {
-                networkFinished(app,"Android не запустил службу Wi-Fi ("+denied.getClass().getSimpleName()+")");
+                networkFinished(app,lastPower,"Android не запустил службу Wi-Fi ("+denied.getClass().getSimpleName()+")");
             }
             if(PlaySettings.boot(app))requestOpen(app);
             return;
@@ -86,7 +87,9 @@ public final class BootReceiver extends BroadcastReceiver {
     // event only. A late Wi-Fi result must never reopen a dismissed activity.
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final int WAIT=6500;
-    private static long lastPower=-1;
+    private static volatile long lastPower=-1;
+    private static final String ATTEMPT="dev.univ.nyanplay.boot_attempt";
+    private static long sequence=android.os.SystemClock.elapsedRealtime();
     private static Opening opening;
     private static String windowStatus,networkStatus;
 
@@ -109,8 +112,25 @@ public final class BootReceiver extends BroadcastReceiver {
         networkStatus=null;
     }
 
-    static void splash(Context app,boolean visible) {
-        if(opening==null || opening.forwarded)return;
+    // A user launch never inherits an automatic attempt, even with singleTop.
+    private static boolean owns(Intent source) {
+        return opening!=null && source.getLongExtra(ATTEMPT,0)==opening.id;
+    }
+
+    static boolean allowed(Context app,Intent source) {
+        if(source.getLongExtra(ATTEMPT,0)==0)return true;
+        if(!owns(source))return false;
+        if(lastPower>=0 && PlaySettings.boot(app) && !InternetSession.active(app) && !wired(app))return true;
+        opening.finish("Автооткрытие отменено");
+        return false;
+    }
+
+    static void end(Intent source,String status) {
+        if(owns(source))opening.finish(status);
+    }
+
+    static void splash(Context app,Intent source,boolean visible) {
+        if(!owns(source) || opening.forwarded)return;
         if(visible) {
             main.removeCallbacks(opening);
             windowStatus="Открыта заставка, ждём приёмник";
@@ -118,8 +138,8 @@ public final class BootReceiver extends BroadcastReceiver {
         } else opening.arm();
     }
 
-    static void handoff(Intent receiver) {
-        if(opening==null)return;
+    static void handoff(Intent source,Intent receiver) {
+        if(!owns(source))return;
         opening.forwarded=true;
         dev.univ.nyanui.OpeningResult.attach(receiver,opening);
         windowStatus="Ждём окно приёмника";
@@ -127,7 +147,8 @@ public final class BootReceiver extends BroadcastReceiver {
         opening.arm();
     }
 
-    static void networkFinished(Context app,String result) {
+    static void networkFinished(Context app,long power,String result) {
+        if(power<0 || power!=lastPower)return;
         networkStatus=result;
         saveStatus(app);
     }
@@ -149,6 +170,7 @@ public final class BootReceiver extends BroadcastReceiver {
 
     private static final class Opening extends android.os.ResultReceiver implements Runnable {
         final Context app;
+        final long id=++sequence;
         boolean retried,forwarded;
         Opening(Context app){super(main);this.app=app;}
 
@@ -193,7 +215,7 @@ public final class BootReceiver extends BroadcastReceiver {
 
         void launch() {
             try {
-                app.startActivity(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                app.startActivity(new Intent(app,MainActivity.class).putExtra(ATTEMPT,id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 windowStatus=retried?"Повторный запрос открытия, ждём окно":"Запрошено открытие Purragan";
             } catch(RuntimeException denied) {
                 windowStatus="Android не открыл Purragan ("+denied.getClass().getSimpleName()+")";

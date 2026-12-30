@@ -48,7 +48,7 @@ final class StockTrack {
         failures=0;
         if(!active)return;
         if(binding==null)request();
-        else if(service!=null)defer();
+        else if(service!=null && !subscribed)request();
     }
 
     void playback(boolean running) {
@@ -64,14 +64,16 @@ final class StockTrack {
         worker.removeCallbacks(verify);
     }
 
-    // Only at start/reconnect. Let the usual AVRCP event and its echo
-    // settle first. Neither progress nor individual songs poll MediaGroup.
-    private void playerChanged() {
+    // One settled check per change. A late connection or start supersedes
+    // the queued title check. Never broadcast a replay just to read status.
+    private void playerChanged() {scheduleCheck(1000);}
+
+    private void scheduleCheck(int delay) {
         worker.removeCallbacks(recover);
         worker.removeCallbacks(verify);
         retryStart=started;
         if(!closed && active && !paused && player.connected() && last!=null)
-            worker.postDelayed(recover,1000);
+            worker.postDelayed(recover,delay);
     }
 
     private void checkPlayer(boolean repair) {
@@ -85,7 +87,7 @@ final class StockTrack {
             }
             return;
         }
-        StockPlayer.Status status=player.status((String)last[0],(String)last[1]);
+        StockPlayer.Status status=player.status((String)last[0],(String)last[1],(String)last[2]);
         Log.i("NyanAudio","Stock metadata "+(repair?"check ":"result ")+status);
         if(repair && (status==StockPlayer.Status.STALE || status==StockPlayer.Status.IDLE)
                 && allowed.getAsBoolean() && playing.getAsBoolean() && transact(REGISTER))
@@ -107,8 +109,15 @@ final class StockTrack {
             } catch(RuntimeException denied){Log.w("NyanAudio","Stock metadata unavailable");}
         } else if(service==null)return;
         else if(allowed.getAsBoolean()) {
-            subscribed=true; // Release our own token even when the reply is lost.
-            if(transact(REGISTER)){failures=0;return;}
+            if(listener==null)listener=new Listener(this);
+            if(transact(REGISTER)){
+                subscribed=true;
+                failures=0;
+                // An earlier attempt may have delivered the track but lost
+                // its reply. The repeated callback is then a duplicate.
+                if(last!=null)scheduleCheck(500);
+                return;
+            }
         }
         retry();
     }
@@ -129,7 +138,6 @@ final class StockTrack {
                     if(!API.equals(remote.getInterfaceDescriptor())){unbind();return;}
                 } catch(RemoteException | RuntimeException unavailable){run();return;}
                 service=remote;
-                listener=new Listener(StockTrack.this);
                 if(active)request();
             });
         }
@@ -188,19 +196,8 @@ final class StockTrack {
 
     private void changed(Object[] track) {
         if(Arrays.equals(last,track))return;
-        boolean initial=last==null || last[0]==null || "".equals(last[0]);
         last=track;
-        worker.removeCallbacks(verify);
-        if(initial)playerChanged();
-        worker.removeCallbacks(refresh);
-        // The player can miss even the initial snapshot at cold start.
-        // The equality check above rejects the echo of our own request.
-        if(active && track[0]!=null && !"".equals(track[0]))defer();
-    }
-
-    private void defer() {
-        worker.removeCallbacks(refresh);
-        worker.postDelayed(refresh,500);
+        scheduleCheck(500);
     }
 
     private boolean transact(int op) {
@@ -223,7 +220,8 @@ final class StockTrack {
         resetPlayback();
         worker.removeCallbacks(refresh);
         if(listener!=null)listener.owner=null;
-        if(subscribed && service!=null)transact(UNREGISTER);
+        // The service may have accepted the token even if we lost its reply.
+        if(listener!=null && service!=null)transact(UNREGISTER);
         subscribed=false;
         service=null;
         listener=null;

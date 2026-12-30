@@ -88,7 +88,7 @@ public class CarPropertyManager {
  public void onCarDisconnected(){}
 }''',
     'dev/univ/nyanplay/SuperRaceService.java': '''package dev.univ.nyanplay;
-class SuperRaceService {static boolean requested;static void carAdapter(android.content.Context c,boolean b){requested=b;}}
+class SuperRaceService {static boolean requested,pending;static void carAdapter(android.content.Context c,boolean b,boolean cleanup){requested=b;pending=cleanup;}}
 ''',
     'dev/univ/nyanplay/OptionalTest.java': '''package dev.univ.nyanplay;public class OptionalTest {
  public static void main(String[] args)throws Exception {
@@ -157,13 +157,13 @@ public class AdapterTest {
   second.onClose(()->{assert next.revoked==0;cleaned[0]++;});
   first.close();drain();assert cleaned[0]==1 && first.status()==CarServiceAdapter.Status.CLOSED && second.isConnected() && next.revoked==0;
   fails(IllegalStateException.class,()->first.manager("audio"));assert Files.exists(directory.resolve("car-broker.token"));
-  second.close();second.close();drain();assert cleaned[0]==2 && next.revoked==1 && !SuperRaceService.requested;
+  second.close();second.close();drain();assert cleaned[0]==2 && next.revoked==1 && !SuperRaceService.requested && !SuperRaceService.pending;
   assert !Files.exists(directory.resolve("car-broker.token"));
   CarServiceAdapter third=CarServiceAdapter.open(context,null);String rotated=token(directory);assert !rotated.equals(nonce);
   fails(SecurityException.class,()->send(registry,1,1,nonce,new Relay()));
   Relay dead=new Relay();dead.dead=true;fails(IllegalStateException.class,()->send(registry,1,1,rotated,dead));
   drain();assert !third.isConnected() && dead.revoked==1;
-  third.close();
+  third.close();assert SuperRaceService.pending;
   System.out.println("OK production car adapter: UID/token auth, native SDK, metadata, input alias, no write retry, generation/death/reconnect, shared clients, revoke and token rotation");
  }
 }''',

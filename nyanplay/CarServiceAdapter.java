@@ -44,7 +44,7 @@ final class CarServiceAdapter implements AutoCloseable {
             adapter=new CarServiceAdapter(shared,listener);
             shared.clients.add(adapter);
             if(shared.token!=null) {
-                try {SuperRaceService.carAdapter(app,true);}
+                try {SuperRaceService.carAdapter(app,true,false);}
                 catch(RuntimeException failure) {
                     shared.status=Status.UNAVAILABLE;
                     log("start",failure);
@@ -118,7 +118,7 @@ final class CarServiceAdapter implements AutoCloseable {
                     Log.w("Purragan","Car broker token cleanup failed");
                 // Keep this ordering serialized with open(): closing an old client
                 // must not remove the next session's token or supervisor demand.
-                try {SuperRaceService.carAdapter(owner.app,false);}
+                try {SuperRaceService.carAdapter(owner.app,false,old==null && owner.token!=null);}
                 catch(RuntimeException failure){log("stop",failure);}
             }
         }

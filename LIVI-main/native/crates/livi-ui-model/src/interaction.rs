@@ -147,7 +147,7 @@ pub fn view(ask: &Ask, t: &Strings) -> InteractionView {
             let restart = if *host {
                 t.t("settings.restartSystem", "Restart System")
             } else {
-                t.t("interaction.restartLivi", "Restart Purragan")
+                t.t("interaction.restartLivi", "Restart PURRAGAN")
             };
             let answer = |accept| Act::Send(Action::AnswerRestart { accept });
             InteractionView {
@@ -355,7 +355,7 @@ mod tests {
             v.choices[1].act,
             Act::Send(Action::AnswerRestart { accept: true })
         );
-        assert_eq!(v.choices[1].label, "Restart Purragan");
+        assert_eq!(v.choices[1].label, "Restart PURRAGAN");
         assert_eq!(asked(true).choices[1].label, "Restart System");
     }
 

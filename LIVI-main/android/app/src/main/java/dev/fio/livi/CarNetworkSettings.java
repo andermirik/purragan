@@ -26,8 +26,7 @@ public final class CarNetworkSettings extends Activity {
         prompt.action("Забыть сеть",false,()->{
                 prompt.dismiss();
                 new Thread(() -> {
-                    boolean done = CarNetwork.CAR.forget(getApplicationContext());
-                    if (done) CarHotspot.forgetSession();
+                    boolean done = LiviHotspot.forgetCarProfile(getApplicationContext());
                     runOnUiThread(() -> {
                         Toast.makeText(getApplicationContext(), done ? "Сеть удалена" : "Не удалось удалить сеть", Toast.LENGTH_LONG).show();
                         finish();

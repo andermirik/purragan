@@ -575,6 +575,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         boolean held=InternetSession.active(this),busy=saving || LocalWifiService.isBusy() || (releases!=null && releases.installing);
         internetReturn.setVisibility(held?View.VISIBLE:View.GONE);
         internetReturn.setEnabled(!busy && !installingInternet);
+        internetReturn.setAlpha(internetReturn.isEnabled()?1f:.5f);
         internetConnect.setEnabled(!busy && !installingInternet);
         internetConnect.setAlpha(internetConnect.isEnabled()?1f:.6f);
         putText(internetConnect,installingInternet?"Подготавливаем…":LocalWifiService.internetSwitching()?"Переключаем Wi-Fi…":held?"Переподключиться":"Подключиться к iPhone");
@@ -640,6 +641,15 @@ public final class PlaySettings extends PhoneWindowActivity {
         });
     }
 
+    static boolean saveMode(SharedPreferences prefs,int target) {
+        boolean phone=prefs.getBoolean("iphone_hotspot_test",false);
+        boolean local=prefs.getBoolean("local_wifi",true);
+        if(prefs.edit().putBoolean("iphone_hotspot_test",target==2).putBoolean("local_wifi",target==1).commit())return true;
+        // A failed commit also updates the in-memory map. Restore both so Retry actually writes.
+        prefs.edit().putBoolean("iphone_hotspot_test",phone).putBoolean("local_wifi",local).apply();
+        return false;
+    }
+
     private void applyMode() {
         if(saving || LocalWifiService.isBusy() || InternetSession.active(this) || !observed)return;
         if(failureBanner!=null)failureBanner.setVisibility(View.GONE);
@@ -651,8 +661,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         saving=true;
         updateNetworkUi();
         background.post(()->{
-            boolean saved=target==selectedMode() || prefs.edit().putBoolean("iphone_hotspot_test",target==2)
-                    .putBoolean("local_wifi",target==1).commit();
+            boolean saved=target==selectedMode() || saveMode(prefs,target);
             runOnUiThread(()->{
                 saving=false;
                 if(!saved) Toast.makeText(this,"Не удалось сохранить режим",Toast.LENGTH_LONG).show();
@@ -686,7 +695,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         if(modeControls.isEnabled()==held)setControlsEnabled(modeControls,!held);
         carOptions.setVisibility(!held && pendingMode!=2?View.VISIBLE:View.GONE);
         setControlsEnabled(carOptions,!held && !busy && !installingInternet);
-        carOptions.setAlpha(busy?.55f:1f);
+        carOptions.setAlpha(carOptions.isEnabled()?1f:.55f);
         if(held) {
             putText(connectionTitle,"CarPlay приостановлен");
             connectionTitle.setTextColor(WHITE);
@@ -1098,6 +1107,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         micUndo.setEnabled(undo&&!micBusy);
         micUndo.setAlpha(micUndo.isEnabled()?1f:.45f);
         micApply.setEnabled(!micBusy);
+        micApply.setAlpha(micBusy?.5f:1f);
         micApply.setText(micBusy?"Подождите…":currentMic==null || currentMic[micChannel]==micChoice?"Обновить":"Применить");
     }
     private void readMic(){requestMic(-1,-1,-1);}

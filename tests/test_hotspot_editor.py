@@ -71,7 +71,14 @@ class CarHotspot {
 ''' + guard + '''
  static String[] network,answer;
  static int prompts;
- static String[] systemNetwork(Activity a){assert editor==a;return network;}
+ static volatile CompletableFuture<String[]> blocked;
+ static volatile boolean reading;
+ static String[] systemNetwork(Activity a){
+  assert editor==a;
+  CompletableFuture<String[]> pending=blocked;
+  if(pending==null)return network;
+  reading=true;return pending.join();
+ }
  static void prompt(Activity a,CompletableFuture<String[]> f,boolean edit){
   assert edit;prompts++;f.complete(answer);
  }
@@ -133,6 +140,17 @@ public class EditorTest {
   dialog().press("Изменить Wi-Fi");assert e.finished && LiviHotspot.saved==CarHotspot.answer;e.onDestroy();
   CarHotspotEditor f=new CarHotspotEditor();LiviHotspot.fail=true;CarHotspot.network=new String[]{"unsaved","fixture"};
   f.onCreate(null);waitFor(()->f.finished);assert !CarName.linked && dev.univ.nyanui.NyanDialog.current==null;f.onDestroy();
+  LiviHotspot.fail=false;CarName.linked=true;
+  CompletableFuture<String[]> late=CarHotspot.blocked=new CompletableFuture<>();
+  CarHotspotEditor old=new CarHotspotEditor();old.onCreate(null);waitFor(()->CarHotspot.reading);
+  CarHotspot.blocked=null;
+  CarHotspot.network=new String[]{"current","fixture"};
+  CarHotspotEditor current=new CarHotspotEditor();current.onCreate(null);
+  assert dialog().message.contains("current");
+  late.complete(new String[]{"obsolete","fixture"});
+  for(Thread t:Thread.getAllStackTraces().keySet())if("car-wifi-read".equals(t.getName()))t.join(1000);
+  assert LiviHotspot.saved==CarHotspot.network && "current".equals(CarName.bluetooth);
+  assert dialog().message.contains("current");old.onDestroy();current.onDestroy();
   System.out.println("OK car name UI: edit, link, rename, unlink, cached SSID, cancel, storage failure");
  }
 }'''

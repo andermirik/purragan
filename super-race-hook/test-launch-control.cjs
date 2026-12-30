@@ -13,12 +13,21 @@ function id(n) { return '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
 function harness() {
     const files = new Map();
     const timers = [];
-    const calls = {reads: [], writes: [], publications: 0, singletons: 0, fileReads: []};
+    const calls = {motion: [], reads: [], writes: [], publications: 0, singletons: 0, fileReads: []};
     const env = {time: 10000, raw: 2, acc: true, capability: 0, manager: true,
         readError: false, writeError: false, apply: false, failRename: false, failDelete: false,
-        readLatency: 0, pendingPublishLatency: 0};
+        readLatency: 0, pendingPublishLatency: 0, gear: [0,3], valid: 0, speed: 0, age: 0, delay: 0};
     let serial = 100;
     const manager = {
+        mCarPropertyMgr: {value: {getProperty(id, area) {
+            calls.motion.push([id, area]);
+            const value = {557921322: env.gear, 692073501: env.valid, 291504647: env.speed}[id];
+            if (env.missing === id) return null;
+            if (id === 291504647) env.time += env.delay;
+            return {getPropertyId: () => id, getAreaId: () => area,
+                getStatus: () => env.unavailable === id ? 1 : 0,
+                getValue: () => value, getTimestamp: () => (env.time - env.age) * 1000000};
+        }}},
         getIntProperty(property, area) {
             assert.equal(files.has(requestPath), false, 'claim deleted before car access');
             assert.equal([...files.keys()].some(path => path.includes('launch-claim-')), false);
@@ -53,14 +62,19 @@ function harness() {
                 files.set(target.path, files.get(path)); files.delete(path); return true;
             }
         }; }},
-        'android.os.SystemClock': {elapsedRealtime() {return env.time;}},
+        'android.os.SystemClock': {elapsedRealtime() {return env.time;}, elapsedRealtimeNanos() {return env.time * 1000000;}},
+        'java.lang.Integer': {}, 'java.lang.Float': {},
+        'java.lang.reflect.Array': {getLength: a => a.length, get: (a, i) => a[i]},
         'java.util.UUID': {randomUUID() {return {toString() {return id(serial++);}};}},
         'e.c.a.c.d.b': {q() {calls.singletons++; return controller;}},
         'com.incall.apps.vehiclesetting.utils.VehicleSettingUtil': {
             get isAccOn() {return {value: env.acc};}
         }
     };
-    const Java = {use(name) {assert(classes[name], name); return classes[name];}, perform(fn) {fn();}};
+    const Java = {cast(v, type) {
+        if(typeof v !== 'number') throw Error('wrong type');
+        return type === classes['java.lang.Float'] ? {floatValue: () => v} : {intValue: () => v};
+    }, use(name) {assert(classes[name], name); return classes[name];}, perform(fn) {fn();}};
     const context = {
         File: {
             readAllText(path) {
@@ -99,7 +113,7 @@ function harness() {
 
 test('initial identity and idle polling do no car work, timers or repeated flash writes', () => {
     const h = harness();
-    assert.deepEqual(h.status(), {instance: h.bridge.instance, commandVersion: 2, seq: null, kind: 'idle',
+    assert.deepEqual(h.status(), {instance: h.bridge.instance, commandVersion: 3, seq: null, kind: 'idle',
         raw: null, acc: null, capability: null, at: 0});
     assert.equal(h.bridge.identity(), h.bridge.instance);
     for (let n = 0; n < 100; n++) assert.equal(h.bridge.poll(), false);
@@ -138,6 +152,31 @@ test('on/off issue one fixed explicit command, preserve OEM value semantics, the
         for (let n = 0; n < 30; n++) h.tick();
         assert.equal(h.calls.writes.length, 1);
     }
+});
+
+test('only ON rechecks gear, validity, fresh zero and expiry just before writing', () => {
+    for (const change of [{gear:[0,1]}, {gear:[1,3]}, {gear:[0,14]}, {gear:[0,-1]}, {gear:[]},
+            {speed:0.1}, {speed:NaN}, {speed:'0'}, {valid:1}, {age:501}, {age:-1},
+            ...[557921322,692073501,291504647].flatMap(id => [{missing:id},{unavailable:id}])]) {
+        const h = harness();
+        h.request('read');
+        assert.equal(h.calls.motion.length, 0);
+        Object.assign(h.env, change);
+        h.request('on');
+        assert.equal(h.status().reason, 'STOP_NOT_CONFIRMED');
+        assert.equal(h.calls.writes.length, 0);
+        const before = h.calls.motion.length;
+        h.env.raw = 1;
+        h.request('off');
+        assert.equal(h.calls.motion.length, before);
+        assert.equal(h.calls.writes.length, 1);
+    }
+    const h = harness(); h.env.age=500; h.env.gear=[0,0]; h.request('on');
+    assert.deepEqual(h.calls.motion, [[557921322,0],[692073501,0],[291504647,0]]);
+    assert.equal(h.calls.writes.length, 1);
+    const late=harness(); late.env.delay=501; late.request('on', {expires:10500});
+    assert.equal(late.status().reason, 'EXPIRED');
+    assert.equal(late.calls.writes.length, 0);
 });
 
 test('strict request schema rejects malformed JSON, actions, UUIDs, expectedRaw and numeric strings', () => {

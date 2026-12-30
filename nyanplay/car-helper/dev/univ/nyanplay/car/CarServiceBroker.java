@@ -75,12 +75,17 @@ public final class CarServiceBroker {
     private final Runnable watch=new Runnable() {
         @Override public void run() {
             try {
-                if(nonce==null) {
-                    String token=readToken();
-                    if(token!=null && !token.equals(revokedNonce)) {
-                        appUid=context.getPackageManager().getApplicationInfo(APP,0).uid;
-                        nonce=token;
-                    }
+                synchronized(lock){if(current!=null)return;}
+                // Before registration the app has no relay to revoke. Its last
+                // client can disappear while either bind awaits a callback.
+                String token=readToken();
+                if(nonce!=null && !nonce.equals(token)){
+                    park(nonce);
+                    return;
+                }
+                if(nonce==null && token!=null && !token.equals(revokedNonce)) {
+                    appUid=context.getPackageManager().getApplicationInfo(APP,0).uid;
+                    nonce=token;
                 }
                 if(nonce!=null) {
                     registry.bind();
@@ -88,8 +93,9 @@ public final class CarServiceBroker {
                     publish();
                 }
             } catch(Exception failure) {warn("Broker connection",failure);}
-            if(nonce==null || !registry.bound || !car.bound)
-                worker.postDelayed(this,1000);
+            synchronized(lock){if(current!=null)return;}
+            worker.removeCallbacks(this);
+            worker.postDelayed(this,1000);
         }
     };
 

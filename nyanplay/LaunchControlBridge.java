@@ -97,9 +97,10 @@ final class LaunchControlBridge {
         }
         static boolean action(String value){return "read".equals(value)||"on".equals(value)||"off".equals(value);}
         static boolean raw(Object value){return value instanceof Number && (((Number)value).doubleValue()==1 || ((Number)value).doubleValue()==2);}
+        private static final int COMMAND_VERSION=3;
         static boolean currentCommands(JSONObject state){
             Object version=state.opt("commandVersion");
-            return version instanceof Number && ((Number)version).doubleValue()==2;
+            return version instanceof Number && ((Number)version).doubleValue()==COMMAND_VERSION;
         }
         static JSONObject reply(String instance,String seq,String kind,String reason) {
             JSONObject out=new JSONObject();
@@ -119,7 +120,7 @@ final class LaunchControlBridge {
             boolean localError=state.isNull("instance") && ("unknown".equals(kind)||"rejected".equals(kind));
             if((!uuid(instance) && !localError) || (!state.isNull("seq") && !uuid(seq)))throw new IOException();
             JSONObject out=reply(instance,state.isNull("seq")?null:seq,kind,null);
-            if(currentCommands(state))out.put("commandVersion",2);
+            if(currentCommands(state))out.put("commandVersion",COMMAND_VERSION);
             if(raw(state.opt("raw")))out.put("raw",state.getInt("raw"));
             Object acc=state.opt("acc");
             if(acc instanceof Boolean)out.put("acc",acc);

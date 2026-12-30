@@ -271,7 +271,8 @@ final class UpdatePanel extends android.content.ContextWrapper {
             long size=chosen.optLong("size");
             if(!url.equals(BASE+tag+"/"+chosen.optString("name")) || size<=0 || size>Integer.MAX_VALUE)continue;
             String version=ReleaseNotes.version(tag);
-            Integer order=ReleaseNotes.compare(tag,own.versionName);
+            Integer order=ReleaseNotes.compareBuild(tag,own.versionName,own.getLongVersionCode(),r.optString("body"));
+            boolean checkBuild=order==null && Integer.valueOf(0).equals(ReleaseNotes.compare(tag,own.versionName));
             boolean offer=order==null||order>0;
             String date=ReleaseNotes.date(r.optString("published_at"));
             String detail=(date.isEmpty()?"":date+"    ·    ")+String.format(java.util.Locale.ROOT,"%.1f МБ",size/1e6);
@@ -283,7 +284,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
             }
             if(first){
                 parent=feature();
-                String heading=offer?"Purragan "+version:order==0&&!stale?"У вас последняя версия. Можно мурчать.":"Версия "+version;
+                String heading=checkBuild?"Сверьте сборку "+version:offer?"Purragan "+version:order==0&&!stale?"У вас последняя версия. Можно мурчать.":"Версия "+version;
                 line(parent,heading,31,NyanHome.WHITE,0);
                 line(parent,detail,20,Glass.SECONDARY,4);
                 first=false;
@@ -324,7 +325,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
             if(offer && !stale){
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,screen.px(68));
                 lp.topMargin=screen.px(16);
-                parent.addView(Glass.button(screen,"Установить "+version,true,()->download(url,size,digest)),lp);
+                parent.addView(Glass.button(screen,checkBuild?"Скачать и проверить сборку":"Установить "+version,true,()->download(url,size,digest)),lp);
             }
         }
         if(first){installed();line(rows,"Доступных версий пока нет",22,Glass.SECONDARY,16);}
@@ -360,8 +361,9 @@ final class UpdatePanel extends android.content.ContextWrapper {
         });
     }
     private void ready(String expected,PackageInfo verified){
+        offline=false;
         rows.removeAllViews();
-        progress.setVisibility(View.GONE);
+        busy(false);
         status.setText("Готово к установке   ·   "+own.versionName+" → "+verified.versionName);
         button("Установить "+verified.versionName,()->install(expected,verified));
         button("К списку версий",()->show(catalog,false));
@@ -375,6 +377,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
                 return;
             }
             rows.removeAllViews();
+            busy(true);
             status.setText("Проверяем файл перед установкой…");
             task=worker.submit(()->{
                 try {
@@ -396,14 +399,16 @@ final class UpdatePanel extends android.content.ContextWrapper {
     }
     private void launchInstaller(){
         try {
+            busy(true);
+            progress.setVisibility(View.GONE);
             host.startActivityForResult(new Intent(Intent.ACTION_INSTALL_PACKAGE,Uri.parse("content://dev.univ.nyanplay.receiver/update.apk"))
                     .putExtra(Intent.EXTRA_RETURN_RESULT,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),INSTALL);
-        } catch(RuntimeException denied){status.setText("Android не открыл установщик. Проверьте разрешение на установку.");}
+        } catch(RuntimeException denied){busy(false);status.setText("Android не открыл установщик. Проверьте разрешение на установку.");}
     }
     void result(int result){
+        busy(false);
         if(result==Activity.RESULT_OK){
             rows.removeAllViews();
-            busy(false);
             status.setText("Обновление установлено. Откройте Purragan заново.");
         }else status.setText("Установка не завершена. Файл уже загружен.");
     }

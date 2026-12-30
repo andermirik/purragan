@@ -28,6 +28,7 @@ public final class PhoneJoin extends Activity {
     private NyanDialog dialog;
     private boolean active, loading, asked;
     private String[] profile;
+    private CarNetwork source;
     private int tick;
     private int setupTicks;
     private long nextRequest;
@@ -127,10 +128,12 @@ public final class PhoneJoin extends Activity {
         }
         loading=true;
         new Thread(()->{
-            String[] saved=CarNetwork.PHONE.read(getApplicationContext());
+            CarNetwork store=CarNetwork.forJoin(getApplicationContext(),internet);
+            String[] saved=store.read(getApplicationContext());
             runOnUiThread(()->{
                 loading=false;
                 if(!active || isDestroyed() || isFinishing()) return;
+                source=store;
                 profile=saved;
                 if(internet){
                     displayNetworks();
@@ -265,7 +268,11 @@ public final class PhoneJoin extends Activity {
             startForegroundService(new Intent().setClassName("dev.univ.nyanplay","dev.univ.nyanplay.LocalWifiService")
                     .putExtra(NyanHome.INTERNET_ACTION,"exit").putExtra(NyanHome.INTERNET_RETURN,true));
             finish();
-        } catch(RuntimeException denied){active=true;status("Не удалось вернуть CarPlay. Повторите ещё раз.");}
+        } catch(RuntimeException denied) {
+            active=true;
+            status("Не удалось вернуть CarPlay. Повторите ещё раз.");
+            primary("Переподключиться",this::begin);
+        }
     }
 
     private void refreshNetworks(){
@@ -311,8 +318,11 @@ public final class PhoneJoin extends Activity {
 
     private void status(String text){if(internet)internetStatus.setText(text);else home.status(text);}
     private void primary(String text,Runnable action){
-        if(internet){internetAction.setText(text);internetAction.setOnClickListener(v->action.run());}
-        else home.primary(text,action);
+        if(!internet){home.primary(text,action);return;}
+        internetAction.setText(text);
+        internetAction.setEnabled(action!=null);
+        internetAction.setAlpha(action==null?.5f:1f);
+        internetAction.setOnClickListener(action==null?null:v->action.run());
     }
 
     private void probe(Network network) {
@@ -320,16 +330,26 @@ public final class PhoneJoin extends Activity {
         probing=true;
         int generation=++probeGeneration;
         status("Wi-Fi подключён · Проверяем HTTPS и GitHub…");
-        primary("Проверяем…",()->{});
+        primary("Проверяем…",null);
         new Thread(()->{
             InternetProbe.Result result=InternetProbe.check(network);
             runOnUiThread(()->{
                 if(generation!=probeGeneration || !active || isDestroyed() || isFinishing())return;
                 probing=false;
-                if(profile==null || !network.equals(PhoneNetwork.internetNetwork(this,profile[0])))return;
-                status(result.github()?"Интернет подключён":result.message());
-                signal.connected(result.internet());
                 primary("Переподключиться",this::reconnect);
+                try {
+                    if(profile!=null && network.equals(PhoneNetwork.internetNetwork(this,profile[0]))) {
+                        status(result.github()?"Интернет подключён":result.message());
+                        signal.connected(result.internet());
+                        return;
+                    }
+                    status("Сеть изменилась. Проверяем подключение…");
+                } catch(SecurityException denied) {
+                    status("Android не разрешил проверить подключение к Wi-Fi.");
+                }
+                // A short outage can end before the next timer tick. Even
+                // the same Network then needs a fresh probe.
+                resetNetwork();
             });
         },"nyan-internet-check").start();
     }
@@ -421,9 +441,11 @@ public final class PhoneJoin extends Activity {
         dialog.dismiss();
         dialog=null;
         status("Сохраняем настройки…");
+        CarNetwork store=internet?CarNetwork.INTERNET:CarNetwork.PHONE;
+        boolean unchanged=pair!=null && source==store && java.util.Arrays.equals(profile,pair);
         new Thread(()->{
-            boolean ok=pair==null ? CarNetwork.PHONE.forget(this) : CarNetwork.PHONE.save(this,pair[0],pair[1]);
-            if(ok) getSharedPreferences("phone_wifi",MODE_PRIVATE).edit().putBoolean("changed",true).apply();
+            boolean ok=unchanged || (pair==null ? store.forget(this) : store.save(this,pair[0],pair[1]));
+            if(ok && !unchanged && pair!=null)PhoneWifi.changed(getSharedPreferences("phone_wifi",MODE_PRIVATE),pair[0]);
             runOnUiThread(()->{
                 loading=false;
                 if(isDestroyed() || isFinishing()) return;
@@ -432,6 +454,7 @@ public final class PhoneJoin extends Activity {
                     primary("Повторить",this::form);
                 } else if(edit) finish();
                 else if(active) {
+                    source=store;
                     profile=pair;
                     if(internet)displayNetworks();
                     retry();
@@ -444,10 +467,24 @@ public final class PhoneJoin extends Activity {
         timer.removeCallbacksAndMessages(null);
         if(profile==null){form();return;}
         probeGeneration++;probing=false;checkedNetwork=null;
-        selector=new PhoneWifi(wifi,getSharedPreferences("phone_wifi",MODE_PRIVATE));
+        selector=new PhoneWifi(wifi,getSharedPreferences("phone_wifi",MODE_PRIVATE),source==CarNetwork.INTERNET);
         tick=0;
         nextRequest=0;
         check();
+    }
+
+    private void androidPassword() {
+        status("Используется пароль из Android. Если сеть не подключается, измените пароль в настройках Wi-Fi магнитолы.");
+        primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+    }
+
+    private void resetNetwork() {
+        signal.connected(false);
+        checkedNetwork=null;
+        probeGeneration++;
+        probing=false;
+        tick=0;
+        nextRequest=0;
     }
 
     private void check() {
@@ -464,7 +501,7 @@ public final class PhoneJoin extends Activity {
                     timer.postDelayed(this::check,3000);
                     return;
                 }
-                if(checkedNetwork!=null){signal.connected(false);checkedNetwork=null;probeGeneration++;probing=false;tick=0;nextRequest=0;}
+                if(checkedNetwork!=null)resetNetwork();
             }
             if(!internet && PhoneNetwork.ready(this,profile[0])) {
                 startActivity(dev.univ.nyanui.OpeningResult.forward(getIntent(),new Intent(this,LiviActivity.class))
@@ -481,6 +518,7 @@ public final class PhoneJoin extends Activity {
                 return;
             }
             if(tick>=45) {
+                if(selector.androidPassword()){androidPassword();return;}
                 if(auto && !edit && !internet) {
                     try {
                         startActivity(NyanHome.settingsIntent().putExtra("connection_failure","phone"));
@@ -510,12 +548,17 @@ public final class PhoneJoin extends Activity {
                         "Получаем адрес в сети iPhone…");
                 } else if(tick>=nextRequest) {
                     nextRequest=tick+10;
-                    status(selector.select(profile[0],profile[1])?"Подключаемся к iPhone…":"Выберите точку iPhone в настройках Wi-Fi");
-                }
+                    boolean selected=selector.select(profile[0],profile[1]);
+                    if(selector.androidPassword()) {
+                        androidPassword();
+                        if(!selected)return;
+                    } else status(selected?"Подключаемся к iPhone…":"Выберите точку iPhone в настройках Wi-Fi");
+                } else if(selector.androidPassword())androidPassword();
             }
             tick++;
             timer.postDelayed(this::check,1000);
         } catch(SecurityException denied) {
+            if(internet)resetNetwork();
             status("Android не разрешил подключение. Проверьте доступ к Wi-Fi");
             primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
         }

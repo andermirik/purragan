@@ -7,7 +7,7 @@ APP_FILES1=/data/user/0/dev.univ.nyanplay/files
 APP_FILES2=/data/data/dev.univ.nyanplay/files
 PACKAGE=com.incall.apps.vehiclesetting
 EXPECTED=e769a32b28aaa460ef8a8ec70d665d6cfa5cbb211f1b2bd3f7236d3088f26eae
-VERSION=8
+VERSION=9
 umask 077
 exec 2>/dev/null
 finish() { printf 'NYAN_HOOK %s\n' "$1"; exit 0; }

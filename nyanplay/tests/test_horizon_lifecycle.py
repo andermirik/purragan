@@ -141,7 +141,7 @@ files = {
     import android.os.SystemClock;
     final class LaunchControlBridge {
         static final class Runner {
-            static boolean currentCommands(JSONObject state){return Integer.valueOf(2).equals(state.opt("commandVersion"));}
+            static boolean currentCommands(JSONObject state){return Integer.valueOf(3).equals(state.opt("commandVersion"));}
             static boolean raw(Object value){return Integer.valueOf(1).equals(value)||Integer.valueOf(2).equals(value);}
         }
         static final class Request {
@@ -154,7 +154,7 @@ files = {
             void deliver(int raw){
                 reply.accept(new JSONObject().put("kind",action.equals("read")?"read":"confirmed")
                         .put("instance","11223344-2222-3333-4444-555555555555").put("raw",raw)
-                        .put("commandVersion",2).put("acc",true));
+                        .put("commandVersion",3).put("acc",true));
             }
         }
         static final Deque<Request> queue=new ArrayDeque<>();

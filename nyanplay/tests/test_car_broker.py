@@ -181,6 +181,8 @@ public class BrokerTest {
   Binder.uid=12345;rejected(stale,7,PROPERTY);
   // Real callback queuing: an unannounced backend replacement invalidates the
   // old native managers, publishes tx2, then registers the replacement relay.
+  java.nio.file.Path token=java.nio.file.Paths.get(args[0]);
+  java.nio.file.Files.write(token,"00112233445566778899aabbccddeeff".getBytes("US-ASCII"));
   Handler.clear();android.content.Context ctx=new android.content.Context();
   CarServiceBroker queued=c.newInstance(ctx);Handler.clear();
   field(queued,"nonce","00112233445566778899aabbccddeeff");field(queued,"appUid",12345);
@@ -214,8 +216,20 @@ public class BrokerTest {
   afterNull.onServiceConnected(null,recovered);Handler.drain();
   int immediateBefore=Handler.posts;delayedBefore=Handler.delayed;
   afterNull.onServiceDisconnected(null);Handler.drain();
-  assert Handler.posts>=immediateBefore+2 && Handler.delayed==delayedBefore;
+  assert Handler.posts>=immediateBefore+2 && Handler.delayed==delayedBefore+1;
   assert field(qbCar,"target")==null && field(queued,"current")==null;
+  java.nio.file.Files.delete(token);
+  ((Runnable)field(queued,"watch")).run();Handler.drain();
+  assert field(queued,"nonce")==null && !((Boolean)field(qbCar,"bound")) && !((Boolean)field(qbRegistry,"bound"));
+  int bindsAfterClose=android.content.Context.binds;
+  for(int i=0;i<100;i++)((Runnable)field(queued,"watch")).run();
+  assert android.content.Context.binds==bindsAfterClose;
+  java.nio.file.Files.write(token,"bbaabbccddeeff001122334455667788".getBytes("US-ASCII"));
+  ((Runnable)field(queued,"watch")).run();
+  assert android.content.Context.binds==bindsAfterClose+2;
+  java.nio.file.Files.delete(token);
+  ((Runnable)field(queued,"watch")).run();Handler.drain();
+  assert field(queued,"nonce")==null && !((Boolean)field(qbCar,"bound")) && !((Boolean)field(qbRegistry,"bound"));
   System.out.println("OK native relay UID, identity, aliases, callback, oneway, failure, revoke, replacement and queued stale callbacks");
   System.out.println("WORK 1000 unchanged reads: 1000 native manager transactions, 0 manager discovery/metadata/binds/worker posts; 1 ambiguous mutation: 1 write, 0 replay");
  }
@@ -223,7 +237,7 @@ public class BrokerTest {
 }
 
 with TemporaryDirectory() as directory:
-    base = Path(directory)
+    base = Path(directory).resolve()
     sources = []
     for name, body in files.items():
         path = base / (name + '.java')
@@ -231,5 +245,8 @@ with TemporaryDirectory() as directory:
         path.write_text('package ' + name.rsplit('/', 1)[0].replace('/', '.') + ';\n' + body)
         sources.append(path)
     source = root / 'car-helper/dev/univ/nyanplay/car/CarServiceBroker.java'
+    fixture = base / source.name
+    fixture.write_text(source.read_text().replace('/data/local/tmp/nyanplay-hook/control/car-token', str(base / 'car-token')))
+    source = fixture
     subprocess.run([jdk / 'javac', '--release', '8', '-d', base, *sources, source], check=True)
-    subprocess.run([jdk / 'java', '-ea', '-cp', base, 'dev.univ.nyanplay.car.BrokerTest'], check=True)
+    subprocess.run([jdk / 'java', '-ea', '-cp', base, 'dev.univ.nyanplay.car.BrokerTest', base / 'car-token'], check=True)

@@ -10,12 +10,15 @@ public final class SonyDspTest {
         final List<String> writes=new ArrayList<>();
         String saved;
         int reads,backups,fail=-1;
-        boolean denied,manualOnly;
+        boolean denied,manualOnly,loadCustom,loseReply;
         public int read(int area){reads++;return values[area];}
-        public void write(int area,int value){
+        public void write(int area,int value)throws Exception{
             assert saved!=null || (manualOnly && area==SonyDsp.EFFECT);
             writes.add(area+"="+value);
             if(area!=fail)values[area]=value;
+            if(loadCustom && area==SonyDsp.EQ && value==SoundEq.CUSTOM)
+                System.arraycopy(new int[]{3,12,14},0,values,SonyDsp.HIGH,3);
+            if(loseReply && area==SonyDsp.EQ)throw new SonyDsp.Unconfirmed();
         }
         public void waitForCallback(){}
         public void remember(String state){
@@ -27,6 +30,55 @@ public final class SonyDspTest {
             writes.clear();reads=0;backups=0;
             SonyDsp.apply(this,effect,0,saved,false);
         }
+    }
+    private static void interruptedSwitch()throws Exception{
+        for(boolean edited:new boolean[]{false,true}){
+            Fake car=new Fake();car.loadCustom=car.loseReply=true;
+            try{car.run(2);throw new AssertionError();}catch(SonyDsp.Unconfirmed expected){}
+            car.loseReply=false;
+            if(edited)car.values[SonyDsp.LOW]=5;
+            String backup=car.saved;
+            int[] current=car.values.clone();
+            try{car.run(0);throw new AssertionError();}catch(SonyDsp.Unconfirmed expected){}
+            assert car.saved.equals(backup) && car.writes.isEmpty() && car.backups==0;
+            assert Arrays.equals(current,car.values);
+            if(edited){
+                SonyDsp.apply(car,0,0,car.saved,true);
+                assert car.saved==null && Arrays.equals(current,car.values);
+            }else{
+                car.run(2);car.run(0);
+                assert car.saved==null && Arrays.equals(car.values,new Fake().values);
+            }
+        }
+        Fake car=new Fake();car.fail=SonyDsp.EQ;
+        try{car.run(2);throw new AssertionError();}catch(SonyDsp.Unconfirmed expected){}
+        car.run(0);assert car.saved==null && car.writes.isEmpty();
+    }
+    private static void customRestore()throws Exception{
+        int[] initial=new Fake().values;
+        for(int failure:new int[]{SonyDsp.HIGH,SonyDsp.MID,SonyDsp.LOW,SonyDsp.EFFECT}){
+            Fake car=new Fake();
+            car.loadCustom=true;car.fail=failure;
+            for(int attempt=0;attempt<2;attempt++){
+                try{car.run(2);throw new AssertionError();}catch(SonyDsp.Unconfirmed expected){}
+                assert car.saved.split(",").length==10;
+            }
+            car.fail=-1;car.run(0);
+            assert Arrays.equals(initial,car.values) && car.saved==null:failure;
+        }
+        Fake car=new Fake();car.loadCustom=true;
+        car.run(2);assert car.saved.split(",").length==7;
+        car.run(2);assert car.backups==0 && car.reads==5 && car.writes.isEmpty();
+        car.values[SonyDsp.LOW]=14; // matches an intermediate value but is now a manual edit
+        car.run(0);assert car.values[SonyDsp.LOW]==14 && car.values[SonyDsp.EQ]==SoundEq.CUSTOM;
+        car=new Fake();car.loadCustom=true;car.fail=SonyDsp.MID;
+        try{car.run(2);throw new AssertionError();}catch(SonyDsp.Unconfirmed expected){}
+        car.fail=-1;car.values[SonyDsp.HIGH]=7;car.run(0);
+        assert car.values[SonyDsp.HIGH]==7 && car.values[SonyDsp.EQ]==SoundEq.CUSTOM;
+        car=new Fake();car.loadCustom=true;car.fail=SonyDsp.MID;
+        try{car.run(2);throw new AssertionError();}catch(SonyDsp.Unconfirmed expected){}
+        car.fail=-1;SonyDsp.apply(car,0,0,car.saved,true);
+        assert car.values[SonyDsp.MID]==12 && car.values[SonyDsp.EQ]==SoundEq.CUSTOM;
     }
     public static void main(String[] args)throws Exception{
         byte[] config=new byte[34];
@@ -51,6 +103,7 @@ public final class SonyDspTest {
         SonyDsp.apply(stock,0,4,stock.saved,false);
         manualBase[0]=4;
         assert Arrays.equals(stock.values,manualBase) && stock.saved==null;
+        interruptedSwitch();customRestore();
         Fake car=new Fake();
         int[] initial=car.values.clone();
         car.run(2);

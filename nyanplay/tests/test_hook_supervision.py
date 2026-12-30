@@ -4,26 +4,37 @@ from tempfile import TemporaryDirectory
 import subprocess
 root=Path(__file__).resolve().parents[1]
 s=(root/'SuperRaceService.java').read_text()
-a=s.index('    private static boolean disablingDone(');b=s.index('\n    static void carAdapter',a)
+a=s.index('    private static boolean disablingDone(');b=s.index('\n    static void launchUi',a)
 released=s[a:b]
-a=s.index('    private final Runnable check =');b=s.index('\n    private File assets()',a)
+a=s.index('    private void scheduleNow()');b=s.index('\n    private File assets()',a)
 check=s[a:b]
 fixture='''package dev.univ.nyanplay;
 import java.io.File;
-class Log {static void i(String a,String b){}}
-class CarServiceAdapter {static boolean connected;static boolean transportConnected(){return connected;}}
+class Log {static void i(String a,String b){} static void w(String a,String b){}}
+class Context {
+ final SuperRaceService.Prefs prefs=new SuperRaceService.Prefs();
+ SuperRaceService.Prefs getSharedPreferences(String name,int flags){return prefs;}
+ int starts;
+ void startForegroundService(Intent i){starts++;}
+}
+class Intent {Intent(Context c,Class<?> s){}}
+class CarServiceAdapter {static void transportStatus(String code){}static boolean connected;static boolean transportConnected(){return connected;}}
 class PlaySettings {static final String PREFERENCES="nyanplay";}
-class SuperRaceService {
- boolean closed,launchUi,carAdapter,enabled,stopped;String previousCode,status;
- int executions;String raceResult="DISABLED";final Worker worker=new Worker();final Prefs prefs=new Prefs();
+class SuperRaceService extends Context {
+ static boolean carAdapter,running; boolean closed,launchUi,enabled,stopped,closeDuringExecution;String previousCode,status;
+ int executions;String raceResult="DISABLED";final Worker worker=new Worker();
  static boolean enabled(SuperRaceService s){return s.enabled;}
- Prefs getSharedPreferences(String name,int flags){return prefs;}
+
  File assets(){return new File("/fixture");}
- String execute(File f,String desired){executions++;return raceResult;}
+ String execute(File f,String desired){executions++;if(closeDuringExecution){closeDuringExecution=false;carAdapter(this,false,true);}return raceResult;}
  String describe(String result){return result;}void stopSelf(){stopped=true;}
- static class Worker {int posts;void postDelayed(Runnable r,int ms){assert ms==10000;posts++;}}
+ static class Worker {int posts;java.util.List<Runnable> queue=new java.util.ArrayList<>();
+ void post(Runnable r){queue.add(r);}
+ void removeCallbacks(Runnable r){queue.remove(r);}
+ void drain(){while(!queue.isEmpty())queue.remove(0).run();}
+ void postDelayed(Runnable r,int ms){assert ms==10000;posts++;}}
  static class Prefs {boolean pending=true;boolean getBoolean(String k,boolean fallback){assert k.equals("hook_requested");return pending;}Prefs edit(){return this;}Prefs putBoolean(String k,boolean v){assert k.equals("hook_requested");pending=v;return this;}void apply(){}}
- void run(){check.run();}
+ void run(){check.run();} void start(){scheduleNow();}
 '''+released+check+'''}
 public class SupervisorTest {
  public static void main(String[] args){
@@ -42,6 +53,15 @@ public class SupervisorTest {
   assert adapter.executions==1:"healthy adapter launched root reconciliation";
   CarServiceAdapter.connected=false;adapter.run();
   assert adapter.executions==2:"connection loss did not resume setup";
+  for(String result:new String[]{"READY_DISABLED","DISABLED","WAIT_TARGET","COMPONENT_MISSING"}){
+   SuperRaceService late=new SuperRaceService();
+   late.carAdapter=true;late.prefs.pending=false;late.closeDuringExecution=true;late.raceResult=result;
+   late.run();
+   assert !late.stopped && late.prefs.pending && late.starts==1 && late.executions==1:result;
+   late.start(); // queued Android start coalesces with the stale-result retry
+   late.raceResult="DISABLED";late.worker.drain();
+   assert late.stopped && !late.prefs.pending && late.executions==2 && late.worker.posts==0:result;
+  }
   SuperRaceService race=new SuperRaceService();race.enabled=true;race.raceResult="READY_ENABLED";race.run();
   assert !race.stopped&&race.worker.posts==1;
   System.out.println("OK production supervisor: independent adapter, disable confirmed for absent/incompatible target, uncertain cleanup retained");

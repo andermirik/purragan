@@ -262,7 +262,8 @@ final class RaceAudio {
         final BroadcastReceiver receiver=new BroadcastReceiver() {
             @Override public void onReceive(Context c,Intent intent) {
                 if(done || !ready)return;
-                idlePlayer=null;
+                // Metadata can arrive between DOWN and UP without changing the route.
+                if(!AVRCP.equals(intent.getAction()))idlePlayer=null;
                 if(HFP.equals(intent.getAction())) {
                     hfp=intent.getIntExtra("android.bluetooth.profile.extra.STATE",0)!=0;
                     updateProtection();
@@ -288,7 +289,7 @@ final class RaceAudio {
                     return;
                 }
                 BluetoothDevice device=intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-                if(device!=null && phone!=null && !device.equals(phone)) {policy.cancel();return;}
+                if(device!=null && phone!=null && !device.equals(phone)) {idlePlayer=null;policy.cancel();return;}
                 if(device!=null)phone=device;
                 if(intent.hasExtra(PLAYBACK)) {
                     PlaybackState state=intent.getParcelableExtra(PLAYBACK);

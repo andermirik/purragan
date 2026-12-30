@@ -140,9 +140,9 @@ files.set(root + 'command', 'disabled');timers[0]();
 controller.A2.value = [0];track.invoke(controller);
 assert.deepEqual(played, [true, false]);
 const overlayState = JSON.parse(files.get(root + 'state.json'));
-assert.equal(overlayState.hookVersion, 8);
+assert.equal(overlayState.hookVersion, 9);
 assert.equal(overlayState.raceSound, 'off');
-console.log('OK overlay opt-in command, enter and null-Activity exit, replacement, disable and hook version 8');
+console.log('OK overlay opt-in command, enter and null-Activity exit, replacement, disable and hook version 9');
 files.set(root+'command','enabled');timers[0]();
 for (const color of [12,3,64,1,0,-2,65,null]) {
     actual=color;

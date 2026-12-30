@@ -21,7 +21,7 @@ import java.io.InputStream;
 public final class SuperRaceService extends Service {
     static final String KEY = "super_race_hook";
     private static volatile String status = "Перехват ещё не проверен";
-    private static boolean running;
+    private static volatile boolean running;
     private static volatile boolean launchUi;
     private static volatile boolean carAdapter;
     private final HandlerThread thread = new HandlerThread("nyan-super-race");
@@ -42,9 +42,18 @@ public final class SuperRaceService extends Service {
                 ||"UPDATE_REBOOT".equals(result)||"WRONG_BUILD".equals(result);
     }
 
-    static void carAdapter(Context context,boolean needed) {
-        carAdapter=needed;
-        if(!needed && !running)return;
+    // A shell command already in flight can have copied the previous token.
+    // Its result cannot confirm a later cleanup, even if the hook is disabled.
+    private static long cleanupRevision;
+    static void carAdapter(Context context,boolean needed,boolean removePendingToken) {
+        synchronized(SuperRaceService.class) {
+            if(removePendingToken) {
+                cleanupRevision++;
+                context.getSharedPreferences(PlaySettings.PREFERENCES,0).edit().putBoolean("hook_requested",true).apply();
+            }
+            carAdapter=needed;
+        }
+        if(!needed && !running && !removePendingToken)return;
         try {context.startForegroundService(new Intent(context,SuperRaceService.class));}
         catch(RuntimeException failure){
             Log.w("Purragan","Car adapter supervisor "+failure.getClass().getSimpleName());
@@ -111,10 +120,14 @@ public final class SuperRaceService extends Service {
     private final Runnable check = new Runnable() {
         @Override public void run() {
             if (closed) return;
-            if(!enabled(SuperRaceService.this) && !launchUi && !carAdapter &&
-                    !getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("hook_requested",false)) {
-                stopSelf();
-                return;
+            long revision;
+            synchronized(SuperRaceService.class) {
+                if(!enabled(SuperRaceService.this) && !launchUi && !carAdapter &&
+                        !getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("hook_requested",false)) {
+                    stopSelf();
+                    return;
+                }
+                revision=cleanupRevision;
             }
             // The native Binder owns health and reconnection. With no other
             // policy pending, a healthy adapter needs no root reconciliation.
@@ -140,21 +153,22 @@ public final class SuperRaceService extends Service {
             }
             if (closed) return;
             synchronized(SuperRaceService.class) {
-                if("0".equals(sent) && !enabled(SuperRaceService.this) &&
-                        disablingDone(code)) {
-                    getSharedPreferences(PlaySettings.PREFERENCES,0).edit().putBoolean("hook_requested",false).apply();
+                if(revision!=cleanupRevision) {
+                    scheduleNow();
+                    return;
                 }
+                status = describe(code);
+                if (!code.equals(previousCode)) {
+                    previousCode = code;
+                    Log.i("Purragan", "Super Race " + code);
+                }
+                if("0".equals(sent) && !enabled(SuperRaceService.this) && disablingDone(code)) {
+                    getSharedPreferences(PlaySettings.PREFERENCES,0).edit().putBoolean("hook_requested",false).apply();
+                    if(!launchUi && !carAdapter){stopSelf();return;}
+                }
+                if (!"COMPONENT_MISSING".equals(code)) worker.postDelayed(this, 10000);
+                else stopSelf();
             }
-            status = describe(code);
-            if (!code.equals(previousCode)) {
-                previousCode = code;
-                Log.i("Purragan", "Super Race " + code);
-            }
-            // These launcher results already persisted 'disabled', or found no target process.
-            if (!enabled(SuperRaceService.this)
-                    && !launchUi && !carAdapter && disablingDone(code)) stopSelf();
-            else if (!"COMPONENT_MISSING".equals(code)) worker.postDelayed(this, 10000);
-            else stopSelf();
         }
     };
 
@@ -185,7 +199,6 @@ public final class SuperRaceService extends Service {
         String command = launcher + " " + desired
                 + " " + (getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("super_race_sound",true)?"1":"0")
                 + " " + ((launchUi||carAdapter)?"1":"0");
-        if("0".equals(desired) && !launchUi && !carAdapter && "DISABLED".equals(previousCode))return "DISABLED";
         String result=DeviceShell.run(this, command, "NYAN_HOOK", 20, () -> !closed);
         if(carAdapter)CarServiceAdapter.transportStatus(result);
         return result;

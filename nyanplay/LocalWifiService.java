@@ -39,6 +39,7 @@ public final class LocalWifiService extends Service {
     private final SharedPreferences.OnSharedPreferenceChangeListener startupListener=(prefs,key)->{
         if("boot".equals(key) && !PlaySettings.boot(this)) {
             BootReceiver.cancelOpening();
+            bootNote(this,"Автооткрытие выключено");
             if(!isBusy())stopIdle(0);
         }
     };
@@ -91,7 +92,9 @@ public final class LocalWifiService extends Service {
     private static volatile boolean queued;
     private static volatile int queuedPhase;
     private String checkedResult;
-    private static boolean bootRequested;
+    // Only the matching wake can publish diagnostics or request a follow-up.
+    private static volatile long pendingPower=-1;
+    private long requestPower=-1;
 
 
     static void bootNote(Context c,String message) {
@@ -180,6 +183,7 @@ public final class LocalWifiService extends Service {
     }
 
     private boolean ready() {
+        if(requestPower>=0 && requestPower!=BootReceiver.currentPower())return false;
         if(InternetSession.active(this))return false;
         if((PlaySettings.localWifi(this)?1:0)!=targetBand || PlaySettings.phoneHotspotTest(this)) {
             fail("Режим подключения изменён. Подготовка отменена");
@@ -204,11 +208,10 @@ public final class LocalWifiService extends Service {
 
     static synchronized void boot(Context context) {
         if(InternetSession.active(context))return;
-        if(isBusy()) {
-            bootRequested=true;
-            return;
-        }
-        enqueue(context,new Intent(context,LocalWifiService.class).putExtra("boot",true));
+        pendingPower=BootReceiver.currentPower();
+        if(isBusy() || pendingPower<0)return;
+        try {enqueue(context,new Intent(context,LocalWifiService.class).putExtra("boot",true));}
+        catch(RuntimeException denied){pendingPower=-1;throw denied;}
     }
 
     static String last(Context context) {
@@ -290,7 +293,12 @@ public final class LocalWifiService extends Service {
         checkedResult=null;
         checking=intent!=null && intent.getBooleanExtra("check",false);
         boolean manual=intent!=null && intent.getBooleanExtra("manual",false);
-        bootRequested|=intent!=null && intent.getBooleanExtra("boot",false);
+        requestPower=intent.getBooleanExtra("boot",false)?pendingPower:-1;
+        if(intent.getBooleanExtra("boot",false) && (requestPower<0 || requestPower!=BootReceiver.currentPower())){
+            pendingPower=-1;
+            stopIdle(id);
+            return watching?START_STICKY:START_NOT_STICKY;
+        }
         running=true;
         save(checking?"Проверяем состояние точки":"Подготавливаем точку");
         networkWorker.execute(()->{
@@ -300,7 +308,7 @@ public final class LocalWifiService extends Service {
                 save("Подключаемся к локальному ADB");
                 ShellPassword password=new ShellPassword(this);
                 String command=script(false);
-                String result=Startup.connect(bootRequested,()->AdbProbe.applyRegion(command,
+                String result=Startup.connect(requestPower>=0,()->AdbProbe.applyRegion(command,
                         manual || password.saved()?()->requestPassword(password):null,this::ready),
                         ()->{
                             save("Ждём запуска локального ADB");
@@ -377,23 +385,29 @@ public final class LocalWifiService extends Service {
 
     private void finishRequest(int id) {
         if(InternetSession.active(this)) {
-            bootRequested=false;
+            pendingPower=-1;
             running=false;
             stopIdle(id);
             return;
         }
-        boolean restart=bootRequested && checking && Startup.needsPreparation(checkedResult,MainActivity.hotspot());
-        boolean startup=bootRequested;
-        bootRequested=false;
+        long power=pendingPower;
+        boolean startup=power>=0 && power==BootReceiver.currentPower();
+        boolean restart=startup && ((requestPower>=0 && power!=requestPower)
+                || (checking && Startup.needsPreparation(checkedResult,MainActivity.hotspot())));
+        pendingPower=-1;
         running=false;
         if(restart) {
-            boot(this);
+            try {boot(this);}
+            catch(RuntimeException denied) {
+                BootReceiver.networkFinished(this,power,"Android не запустил повторную подготовку Wi-Fi");
+                stopIdle(id);
+            }
             return;
         }
         if(startup) {
             boolean ok=phase(this)==NetworkUi.READY && MainActivity.hotspot();
             String wifi=ok?"Точка готова":phase(this)==NetworkUi.READY?"Точка отключилась":last(this);
-            BootReceiver.networkFinished(this,wifi);
+            BootReceiver.networkFinished(this,power,wifi);
         }
         stopIdle(id);
     }
@@ -469,7 +483,7 @@ public final class LocalWifiService extends Service {
                         }
                     } else {
                         InternetSession.status(this,error);
-                        if(!enter && !open)bootNote(this,error);
+                        if(!enter && !open && power>=0 && power==BootReceiver.currentPower())bootNote(this,error);
                         if(open)startActivity(new Intent(this,PlaySettings.class).putExtra(dev.univ.nyanui.NyanHome.INTERNET_ONLY,true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
                     }
                     } catch(RuntimeException unavailable) {
