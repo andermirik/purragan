@@ -163,7 +163,7 @@ with TemporaryDirectory() as d:
  assert reply.strip()=='NYAN_LAUNCH ROOT_REQUIRED'
  for name,body in {
   'ShellPassword':'class ShellPassword {ShellPassword(android.content.Context c){}byte[] read(){return null;}}',
-  'AdbProbe':'class AdbProbe {static String applyRegion(String s,java.util.function.Supplier<byte[]> l,java.util.function.BooleanSupplier v){throw new AssertionError();}}',
+  'AdbProbe':'class AdbProbe {static String applyRegion(String s,java.util.function.Supplier<byte[]> l,java.util.function.BooleanSupplier v,long left){throw new AssertionError();} static String applyRegion(String s,java.util.function.Supplier<byte[]> l,java.util.function.BooleanSupplier v){throw new AssertionError();}}',
   'FrameTest':r'''public class FrameTest {public static void main(String[] args) {
     assert DeviceShell.parse("NYAN_RECEIVER INSTALLED","NYAN_RECEIVER").equals("INSTALLED");
     assert DeviceShell.parseData("other {\"seq\":1}","NYAN_LAUNCH")==null;

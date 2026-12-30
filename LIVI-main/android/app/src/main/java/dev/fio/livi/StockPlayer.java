@@ -3,9 +3,13 @@ package dev.fio.livi;
 
 import android.content.*;
 import android.os.*;
+import android.util.Log;
+import dev.univ.nyanui.StockSource;
+import java.util.function.BooleanSupplier;
+import java.util.concurrent.atomic.AtomicLong;
 
-// One passive MediaGroup connection per Bluetooth session. The OEM app's
-// cold-start path can request focus and resume its last source on its own.
+// Keep the observer passive. A separate short bind can wake MediaGroup once
+// per projection without asking Android to keep restarting a crashed player.
 final class StockPlayer {
     private static final String API="com.iflytek.autofly.mediarpc.IRemoteInterface";
     private static final String MUSIC="com.iflytek.autofly.mediarpc.MusicParcel";
@@ -16,10 +20,18 @@ final class StockPlayer {
     private final Runnable changed;
     private Binding binding;
     private boolean active;
+    private Wake wake;
+    private IBinder reader;
+    private ResultReceiver pending;
+    // Shared across audio route changes in one projection: 0 unused,
+    // -1 attempted, or the end of the quiet period after a successful bind.
+    private final AtomicLong quietUntil;
+    private static final int WAKE_TIMEOUT_MS=5000;
     private int attempts;
-    private final Runnable retry=this::connect;
+    private final Runnable retry=()->connect(true);
 
-    StockPlayer(Context context,Handler worker,Runnable changed) {
+    StockPlayer(Context context,Handler worker,Runnable changed,AtomicLong quietUntil) {
+        this.quietUntil=quietUntil;
         this.context=context;
         this.worker=worker;
         this.changed=changed;
@@ -27,22 +39,30 @@ final class StockPlayer {
 
     private final class Binding implements ServiceConnection {
         IBinder service;
+        // Invalidate a queued source confirmation before dispatching to the worker.
+        volatile boolean suppressWake;
         public void onServiceConnected(ComponentName n,IBinder b) {
+            suppressWake=true;
             worker.post(()->{
                 if(binding!=this || service==b)return;
                 service=b;
+                cancelWake();
                 attempts=0;
                 changed.run();
             });
         }
         public void onServiceDisconnected(ComponentName n) {
+            suppressWake=true;
             worker.post(()->{
                 if(binding!=this)return;
+                cancelWake();
                 service=null;
+                suppressWake=false;
                 changed.run();
             });
         }
         public void onBindingDied(ComponentName n) {
+            suppressWake=true;
             worker.post(()->{
                 if(binding!=this)return;
                 release();
@@ -57,26 +77,96 @@ final class StockPlayer {
         active=enabled;
         attempts=0;
         worker.removeCallbacks(retry);
-        if(enabled)connect();else release();
+        if(enabled)connect(false);else release();
     }
 
-    private void connect() {
-        if(!active || binding!=null)return;
-        Intent intent=new Intent(API).setClassName("com.iflytek.autofly.mediagroup",
+    private static Intent remoteService() {
+        return new Intent(API).setClassName("com.iflytek.autofly.mediagroup",
                 "com.iflytek.autofly.remote.RemoteService");
+    }
+
+    private void connect(boolean reconnect) {
+        if(!active || binding!=null)return;
         Binding next=new Binding();
         attempts++;
         try {
             // With flags=0 Android can notify us when the OEM starts its
             // service. Waiting for that notification requires no polling.
             binding=next;
-            if(context.bindService(intent,next,0))return;
+            if(context.bindService(remoteService(),next,0)){
+                if(reconnect)changed.run();
+                return;
+            }
             release();
             if(attempts<3)worker.postDelayed(retry,1000);
         } catch(RuntimeException denied){release();}
     }
 
+    boolean canWake() {
+        return active && binding!=null && !binding.suppressWake && !connected() && reader!=null && quietUntil.get()==0;
+    }
+
+    void sourceReader(IBinder service) {
+        if(reader==service)return;
+        cancelWake();
+        reader=service;
+        if(canWake())changed.run();
+    }
+
+    // One asynchronous read per projection. Never reuse an earlier confirmation.
+    void checkSource(BooleanSupplier valid) {
+        if(!canWake() || !quietUntil.compareAndSet(0,-1))return;
+        long expires=SystemClock.elapsedRealtime()+StockSource.TIMEOUT_MS;
+        IBinder owner=reader;
+        pending=new ResultReceiver(worker) {
+            @Override protected void onReceiveResult(int code,Bundle ignored) {
+                if(pending!=this)return;
+                pending=null;
+                if(code!=1 || !active || binding==null || connected() || owner!=reader
+                        || SystemClock.elapsedRealtime()>=expires || !valid.getAsBoolean()
+                        || !owner.isBinderAlive() || binding.suppressWake || SystemClock.elapsedRealtime()>=expires)return;
+                wakeOnce();
+            }
+        };
+        if(!StockSource.request(owner,pending))pending=null;
+    }
+
+    boolean settling() {return SystemClock.elapsedRealtime()<quietUntil.get();}
+
+    // MainApplication may restore the OEM's saved source by itself. Do not
+    // counter it with a channel request, even after this short bind ends.
+    private void wakeOnce() {
+        wake=new Wake();
+        try {
+            if(context.bindService(remoteService(),wake,Context.BIND_AUTO_CREATE)){
+                quietUntil.set(SystemClock.elapsedRealtime()+WAKE_TIMEOUT_MS);
+                worker.postDelayed(wake,WAKE_TIMEOUT_MS);
+                Log.i("NyanAudio","Stock player background bind requested");
+                return;
+            }
+        } catch(RuntimeException denied){Log.w("NyanAudio","Stock player bind unavailable");}
+        cancelWake();
+    }
+
+    private final class Wake implements ServiceConnection,Runnable {
+        public void onServiceConnected(ComponentName n,IBinder b){worker.post(this);}
+        public void onServiceDisconnected(ComponentName n){worker.post(this);}
+        public void onBindingDied(ComponentName n){worker.post(this);}
+        public void onNullBinding(ComponentName n){worker.post(this);}
+        public void run(){if(wake==this)cancelWake();}
+    }
+
+    void cancelWake() {
+        pending=null;
+        Wake old=wake;
+        if(old==null)return;
+        wake=null;
+        worker.removeCallbacks(old);
+        try {context.unbindService(old);}catch(RuntimeException ignored){}
+    }
+
     private void release() {
+        cancelWake();
         Binding old=binding;
         binding=null;
         if(old!=null)try {context.unbindService(old);}catch(RuntimeException ignored){}

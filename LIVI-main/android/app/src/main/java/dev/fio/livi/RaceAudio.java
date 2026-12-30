@@ -18,6 +18,8 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Restores only the race ringtone's interrupted Bluetooth session. */
 final class RaceAudio {
@@ -35,8 +37,25 @@ final class RaceAudio {
     private final AudioManager audio;
     private final java.util.function.Consumer<Boolean> musicState;
     private Session session;
+    // The Bluetooth controller can be recreated without disconnecting the phone.
+    private AtomicLong playerWake=new AtomicLong();
+    // A reply may already be queued on the audio thread when the UI loses
+    // and regains focus. Reject it until that thread has handled both events.
+    private volatile int projectionVersion;
+    private IBinder reader;
+    void sourceReader(IBinder service) {
+        if(reader==service)return;
+        int version=++projectionVersion;
+        reader=service;
+        Session current=session;
+        if(current!=null)current.worker.post(()->{
+            current.tracks.player.sourceReader(service);
+            current.handledVersion=version;
+        });
+    }
+    void newProjection(){playerWake=new AtomicLong();}
     final ChanganAudio channel;
-    private volatile boolean foreground,skipTone;
+    private volatile boolean foreground,focused,skipTone;
     private volatile boolean autoPlay,pendingPlay;
     void autoplay(boolean enabled) {
         if(enabled && !autoPlay)pendingPlay=true;
@@ -44,8 +63,25 @@ final class RaceAudio {
         autoPlay=enabled;
     }
     void skipTone(boolean skip){skipTone=skip;}
+    void windowFocus(boolean hasFocus) {
+        if(focused==hasFocus)return;
+        focused=hasFocus;
+        projectionChanged();
+    }
+    private void projectionChanged() {
+        Session current=session;
+        boolean visible=foreground && focused;
+        int version=++projectionVersion;
+        if(current!=null)current.worker.post(()->{
+            current.tracks.projectionChanged(visible);
+            current.handledVersion=version;
+        });
+    }
     void foreground(boolean visible){
-        foreground=visible;
+        if(foreground!=visible) {
+            foreground=visible;
+            projectionChanged();
+        }
         if(!visible)cancelWheel();
         Session current=session;
         if(visible && current!=null)current.worker.post(current::autoplay);
@@ -58,7 +94,10 @@ final class RaceAudio {
         this.musicState=musicState;
         channel=new ChanganAudio(this.context,()->{
             Session current=session;
-            if(current!=null)current.worker.post(current::autoplay);
+            if(current!=null)current.worker.post(()->{
+                current.autoplay();
+                current.tracks.projectionChanged(foreground && focused);
+            });
         });
         audio=context.getSystemService(AudioManager.class);
     }
@@ -70,6 +109,7 @@ final class RaceAudio {
             if(attempts==0)pendingPlay=autoPlay;
             attempts++;
             session=new Session();
+            session.tracks.player.sourceReader(reader);
             session.start();
         } else if(!active && session!=null) {
             Session old=session;
@@ -109,7 +149,19 @@ final class RaceAudio {
         final HandlerThread thread=new HandlerThread("nyan-race-audio");
         final Handler worker=startThread(thread);
         final RaceResume policy=new RaceResume();
-        final StockTrack tracks=new StockTrack(context,worker,this::canRefreshTrack,this::playingNow);
+        final StockTrack tracks=new StockTrack(context,worker,this::canRefreshTrack,this::playingNow,this::canWakePlayer,playerWake);
+        // Source callbacks can arrive on Binder while a confirmation is ahead
+        // of both a departure from BT and a return in the audio queue.
+        final AtomicInteger pendingRoutes=new AtomicInteger();
+        int handledVersion=projectionVersion;
+        boolean canWakePlayer() {
+            if(pendingRoutes.get()!=0 || handledVersion!=projectionVersion || !foreground || !focused || policy.waiting() || !canRefreshTrack())return false;
+            try {
+                if(!channel.bluetoothNow() || !musicPlaying() || interrupted()
+                        || sourceValue()!=RaceResume.BLUETOOTH || done || !foreground || !focused)return false;
+                return handledVersion==projectionVersion && pendingRoutes.get()==0;
+            } catch(RemoteException | RuntimeException unavailable){return false;}
+        }
         boolean playingNow() {
             try {return !done && musicPlaying();}
             catch(RemoteException | RuntimeException unavailable){return false;}
@@ -218,7 +270,7 @@ final class RaceAudio {
         // SourceType 1,3..9,17,18 are ordinary media. Never take focus from
         // telephony, announcements, vehicle audio, navigation or a camera.
         final Runnable reclaim=()->{
-            if(done || !foreground || !ready || policy.waiting())return;
+            if(done || !foreground || !ready || policy.waiting() || tracks.player.settling())return;
             try {
                 if(!interrupted() && musicPlaying() && sourceValue()==policy.source()
                         && foreground && !done)call(source,SOURCE_API,1,RaceResume.BLUETOOTH).recycle();
@@ -232,7 +284,9 @@ final class RaceAudio {
                 if(code!=1)return super.onTransact(code,data,reply,flags);
                 data.enforceInterface(SOURCE_CALLBACK);
                 int current=data.readInt(),previous=data.readInt();
+                if(current!=previous)pendingRoutes.incrementAndGet();
                 worker.post(()->{
+                    if(current!=previous)pendingRoutes.decrementAndGet();
                     if(!done && ready) {
                         if(current==policy.source())return;
                         idlePlayer=null;
@@ -240,7 +294,8 @@ final class RaceAudio {
                         policy.sourceChanged(current,previous,SystemClock.elapsedRealtime());
                         updateProtection();
                         boolean media=current==1 || (current>=3 && current<=9) || current==17 || current==18;
-                        if(foreground && previous==RaceResume.BLUETOOTH && media && !policy.waiting())
+                        if(foreground && previous==RaceResume.BLUETOOTH && media
+                                && !tracks.player.settling() && !policy.waiting())
                             worker.postDelayed(reclaim,current==RaceResume.RINGTONE?RaceResume.MODE_EVENT_WINDOW_MS:0);
                         scheduleRecovery();
                         if(current==RaceResume.BLUETOOTH)autoplay();
@@ -277,6 +332,7 @@ final class RaceAudio {
                         policy.cancel();
                         policy.playback(false);
                         phone=null;
+                        tracks.disconnected();
                         worker.removeCallbacks(recheck);
                         transportReady=false;
                         followTracks();

@@ -13,11 +13,13 @@ final class MicGainMemory {
     private static SharedPreferences prefs(Context c){
         return c.getSharedPreferences(PlaySettings.PREFERENCES,0);
     }
-    static int wanted(Context c){return valid(prefs(c).getInt(KEY,NONE));}
+    // A missing choice uses full DSP gain. Explicit NONE and zero are both meaningful.
+    static int wanted(Context c){return valid(prefs(c).getInt(KEY,MAX));}
     static int initial(Context c){return valid(prefs(c).getInt(BASE,NONE));}
     static String label(Context c){
         int n=wanted(c);
-        return n==NONE?"Purragan не меняет уровень DSP.":"Сохранено "+n+" из "+MAX+". "+status;
+        if(n==NONE)return "Purragan не меняет уровень DSP.";
+        return (prefs(c).contains(KEY)?"Сохранено ":"По умолчанию ")+n+" из "+MAX+". "+status;
     }
     static void choose(Context c,int n){
         if(valid(n)!=n)throw new IllegalArgumentException();
@@ -74,21 +76,39 @@ final class MicGainMemory {
             if(ticket!=revision)return;
 
             try{
-                Port device=new Device(car,generation,ticket,n);
-                Result result=MicGain.apply(device,n,previous->{
-                    // Record at most once. An unknown first level must not later be
-                    // replaced by a value written by Purragan itself.
-                    SharedPreferences settings=prefs(app);
-                    if(!settings.contains(BASE) && !settings.edit().putInt(BASE,previous).commit())
-                        throw new IllegalStateException("Initial level not saved");
-                });
-                if(result==Result.SENT)verify(device,ticket,n,4);
-                else main.post(()->finish(ticket,result==Result.MATCHED && device.current()?n:NONE));
+                applyLevel(new Device(car,generation,ticket,n),ticket,n,2);
             }catch(Exception | LinkageError error){
-                android.util.Log.w("Purragan","Mic DSP "+error.getClass().getSimpleName());
-                main.post(()->finish(ticket,NONE));
+                failed(ticket,error);
             }
         });
+    }
+
+    private void applyLevel(Port device,int ticket,int n,int retries){
+        if(ticket!=revision)return;
+        try{
+            SharedPreferences settings=prefs(app);
+            // Give the HU time to expose the original level on first automatic
+            // use, without blocking SCO events or changing manual saves.
+            boolean retry=retries>0 && !settings.contains(KEY) && !settings.contains(BASE);
+            Result result=MicGain.apply(device,n,retry,previous->{
+                if(settings.contains(BASE))return;
+                // commit() updates the in-memory map even if the disk write fails.
+                if(!settings.edit().putInt(BASE,previous).commit()){
+                    settings.edit().remove(BASE).commit();
+                    throw new IllegalStateException("Initial level not saved");
+                }
+            });
+            if(result==Result.RETRY_READ)worker.postDelayed(()->applyLevel(device,ticket,n,retries-1),150);
+            else if(result==Result.SENT)verify(device,ticket,n,4);
+            else main.post(()->finish(ticket,result==Result.MATCHED && device.current()?n:NONE));
+        }catch(Exception | LinkageError error){
+            failed(ticket,error);
+        }
+    }
+
+    private void failed(int ticket,Throwable error){
+        android.util.Log.w("Purragan","Mic DSP "+error.getClass().getSimpleName());
+        main.post(()->finish(ticket,NONE));
     }
 
     private void verify(Port device,int ticket,int n,int remaining){

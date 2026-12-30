@@ -64,6 +64,10 @@ public final class AdbExecutionSmoke {
         reply("# NYAN_INTERNET\nfixture", "NYAN_WIFI_RU_OK\r\nNYAN_INTERNET OK", "NYAN_INTERNET OK");
         String eq="NYAN_BT_EQ {\"bt\":\"142|H T:49:00000001:00000003:44100:3 |142\"}";
         reply("# NYAN_BT_EQ\nfixture","NYAN_WIFI_RU_OK\r\n"+eq,eq);
+        String stock=StockPreference.HEADER+" "+StockPreference.YES;
+        reply("# "+StockPreference.HEADER+"\nfixture",eq+"\r\nNYAN_WIFI_RU_OK\r\n"+stock,stock);
+        String other=StockPreference.HEADER+" {\"bluetooth\":false}";
+        reply("# "+StockPreference.HEADER+"\nfixture",other,other);
         System.out.println("OK shell transport: RU accepted, wrong band and permission refusal");
     }
 }

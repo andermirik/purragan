@@ -5,6 +5,7 @@ import android.content.*;
 import android.os.*;
 import android.util.Log;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
 /** UNI-V BluetoothService replays its current AVRCP record to all music
@@ -18,7 +19,7 @@ final class StockTrack {
     private final Context context;
     private final Handler worker;
     final StockPlayer player;
-    private final BooleanSupplier allowed,playing;
+    private final BooleanSupplier allowed,playing,canWake;
     private final Runnable recover=()->checkPlayer(true),verify=()->checkPlayer(false);
     private boolean started,paused,retryStart;
     private final Runnable refresh=this::request;
@@ -29,12 +30,14 @@ final class StockTrack {
     private Listener listener;
     private Object[] last;
 
-    StockTrack(Context context,Handler worker,BooleanSupplier allowed,BooleanSupplier playing) {
+    StockTrack(Context context,Handler worker,BooleanSupplier allowed,
+               BooleanSupplier playing,BooleanSupplier canWake,AtomicLong playerWake) {
         this.context=context;
         this.worker=worker;
         this.allowed=allowed;
         this.playing=playing;
-        player=new StockPlayer(context,worker,this::playerChanged);
+        this.canWake=canWake;
+        player=new StockPlayer(context,worker,this::playerChanged,playerWake);
     }
 
     // Only the session worker changes state. Keep one subscription across
@@ -43,48 +46,72 @@ final class StockTrack {
         if(closed || enabled==active)return;
         active=enabled;
         player.follow(enabled);
-        resetPlayback();
+        // Keep a reported pause through a call or temporary source change.
+        cancelChecks();
         worker.removeCallbacks(refresh);
         failures=0;
         if(!active)return;
         if(binding==null)request();
         else if(service!=null && !subscribed)request();
+        else if(subscribed && player.canWake())playerChanged();
     }
 
     void playback(boolean running) {
-        if(!active || closed || (running?started:paused))return;
+        if(closed || (running?started:paused))return;
         started=running;
         paused=!running;
+        if(paused)player.cancelWake();
         playerChanged();
     }
 
-    private void resetPlayback() {
+    void disconnected() {
         started=paused=false;
+        cancelChecks();
+    }
+
+    private void cancelChecks() {
+        player.cancelWake();
         worker.removeCallbacks(recover);
         worker.removeCallbacks(verify);
     }
 
     // One settled check per change. A late connection or start supersedes
     // the queued title check. Never broadcast a replay just to read status.
+    void projectionChanged(boolean visible) {
+        if(!visible)player.cancelWake();
+        if(player.canWake() && subscribed) {
+            worker.removeCallbacks(recover);
+            if(visible)playerChanged();
+        }
+    }
+
     private void playerChanged() {scheduleCheck(1000);}
 
     private void scheduleCheck(int delay) {
         worker.removeCallbacks(recover);
         worker.removeCallbacks(verify);
         retryStart=started;
-        if(!closed && active && !paused && player.connected() && last!=null)
-            worker.postDelayed(recover,delay);
+        if(closed || !active || paused)return;
+        if(player.connected() && last!=null)worker.postDelayed(recover,delay);
+        else if(player.canWake() && subscribed)worker.postDelayed(recover,1000);
     }
 
     private void checkPlayer(boolean repair) {
-        if(closed || !active || paused || !subscribed || !player.connected()
-                || last==null || last[0]==null || "".equals(last[0]))return;
-        if(!allowed.getAsBoolean() || !playing.getAsBoolean()) {
+        if(closed || !active || paused || !subscribed)return;
+        boolean cold=!player.connected();
+        if(cold && (!repair || !player.canWake()))return;
+        if(!cold && (last==null || last[0]==null || "".equals(last[0])))return;
+        if(cold ? !canWake.getAsBoolean() : !allowed.getAsBoolean() || !playing.getAsBoolean()) {
             // The start event can precede the HU's playing state.
             if(repair && retryStart) {
                 retryStart=false;
                 worker.postDelayed(recover,1000);
             }
+            return;
+        }
+        if(cold){
+            player.checkSource(()->active && !closed && !paused && subscribed && canWake.getAsBoolean()
+                    && listener!=null && !listener.pauseQueued && service!=null && service.isBinderAlive());
             return;
         }
         StockPlayer.Status status=player.status((String)last[0],(String)last[1],(String)last[2]);
@@ -115,7 +142,7 @@ final class StockTrack {
                 failures=0;
                 // An earlier attempt may have delivered the track but lost
                 // its reply. The repeated callback is then a duplicate.
-                if(last!=null)scheduleCheck(500);
+                if(last!=null || player.canWake())scheduleCheck(500);
                 return;
             }
         }
@@ -173,6 +200,8 @@ final class StockTrack {
     // Never call it from Binder. Position updates (type 2) need no worker task.
     private static final class Listener extends Binder {
         volatile StockTrack owner;
+        // A confirmation may be ahead of the pause on the worker queue.
+        volatile boolean pauseQueued;
         Listener(StockTrack owner){this.owner=owner;}
         @Override protected boolean onTransact(int op,Parcel data,Parcel reply,int flags) throws RemoteException {
             if(op==INTERFACE_TRANSACTION){reply.writeString(CALLBACK);return true;}
@@ -180,8 +209,10 @@ final class StockTrack {
             data.enforceInterface(CALLBACK);
             StockTrack current=owner;
             if(current!=null && (op==1 || op==2)) {
+                if(op==1)pauseQueued=true;
                 current.worker.post(()->{
                     if(current.listener==this)current.playback(op==2);
+                    if(op==1)pauseQueued=false;
                 });
             } else if(current!=null && op==AVRCP && data.readInt()==1 && data.readInt()!=0) {
                 Object[] track={data.readString(),data.readString(),data.readString(),data.readLong()};
@@ -217,7 +248,8 @@ final class StockTrack {
     }
 
     private void detach() {
-        resetPlayback();
+        // Metadata service lifetime is independent of the phone profile.
+        cancelChecks();
         worker.removeCallbacks(refresh);
         if(listener!=null)listener.owner=null;
         // The service may have accepted the token even if we lost its reply.

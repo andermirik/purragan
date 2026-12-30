@@ -17,12 +17,13 @@ final class MicGain {
                 valid(value):NONE;
     }
 
-    enum Result { CANCELLED, MATCHED, SENT }
+    enum Result { CANCELLED, RETRY_READ, MATCHED, SENT }
 
-    static Result apply(Port device,int target,java.util.function.IntConsumer remember)throws Exception {
+    static Result apply(Port device,int target,boolean waitForInitial,java.util.function.IntConsumer remember)throws Exception {
         if(valid(target)==NONE || !device.current())return Result.CANCELLED;
         int previous=valid(device.read());
         if(!device.current())return Result.CANCELLED;
+        if(previous==NONE && waitForInitial)return Result.RETRY_READ;
         remember.accept(previous);
         if(previous==target)return Result.MATCHED;
         if(!device.current())return Result.CANCELLED;

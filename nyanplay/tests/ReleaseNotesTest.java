@@ -1,6 +1,9 @@
 package dev.univ.nyanplay;
 public class ReleaseNotesTest {
     public static void main(String[] args){
+        for(int code=93;code<=96;code++)
+            assert ReleaseNotes.compareBuild("v1.15.31","1.15.31",code,"Сборка Android 96")==Integer.compare(96,code);
+        assert ReleaseNotes.compareBuild("v1.15.31","1.15.30",92,"Сборка Android 96")>0;
         assert ReleaseNotes.compareBuild("v1.15.29","1.15.29",87,"Сборка Android 91")>0;
         assert ReleaseNotes.compareBuild("v1.15.30","1.15.30",92,"notes\r\nСборка Android 92\r\n")==0;
         assert ReleaseNotes.compareBuild("v1.15.30","1.15.30",93,"Сборка Android 92")<0;

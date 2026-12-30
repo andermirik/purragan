@@ -20,7 +20,9 @@ public final class PhoneWindowService extends Service {
     private final Binder token = new Binder();
     private static final String BT_SOURCE_STATE="system.ca.btsource.state";
     private static final String BT_OWNED="bt_priority_owned", BT_PREVIOUS="bt_priority_previous";
-    private boolean projecting,bluetoothSession,legacyProjection;
+    private boolean projecting,legacyProjection;
+    private volatile boolean bluetoothSession;
+    private final Binder stockSource=new StockSourceBinder(this,()->bluetoothSession);
     private volatile boolean ownsBtPriority;
     private volatile String previousBtPriority;
     private SharedPreferences preferences;
@@ -169,7 +171,8 @@ public final class PhoneWindowService extends Service {
 
     @Override public IBinder onBind(Intent intent) {
         binding(intent,true);
-        return token;
+        return intent!=null && dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION.equals(intent.getAction())
+                ?stockSource:token;
     }
 
     @Override public boolean onUnbind(Intent intent) {

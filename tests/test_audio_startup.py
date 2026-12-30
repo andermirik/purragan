@@ -26,8 +26,18 @@ files = {
  public static void drain(){for(;;){Task next=null;synchronized(tasks){for(Task t:tasks)if(t.at<=now&&(next==null||t.at<next.at)){next=t;}if(next!=null)tasks.remove(next);}if(next==null)return;next.r.run();}}
  public static void advance(long ms){now+=ms;drain();}
 }''',
-'android/os/IBinder': '''public interface IBinder {int INTERFACE_TRANSACTION=1598968902;String getInterfaceDescriptor() throws RemoteException;boolean transact(int op,Parcel d,Parcel r,int f) throws RemoteException;}''',
-'android/os/Binder': '''public class Binder implements IBinder {public String getInterfaceDescriptor(){return "";}public boolean transact(int o,Parcel d,Parcel r,int f)throws RemoteException{return onTransact(o,d,r,f);}protected boolean onTransact(int o,Parcel d,Parcel r,int f)throws RemoteException{return false;}}''',
+'android/os/Bundle':'public class Bundle {}',
+'android/os/ResultReceiver': '''public class ResultReceiver extends Binder {
+ private final Handler worker;
+ public static final ResultReceiver CREATOR=new ResultReceiver(null);
+ public ResultReceiver createFromParcel(Parcel p){return (ResultReceiver)p.readStrongBinder();}
+ public ResultReceiver(Handler h){worker=h;}
+ protected void onReceiveResult(int code,Bundle bundle){}
+ public void writeToParcel(Parcel p,int flags){p.writeStrongBinder(this);}
+ public void send(int code,Bundle bundle){worker.post(()->onReceiveResult(code,bundle));}
+}''',
+'android/os/IBinder': '''public interface IBinder {int FIRST_CALL_TRANSACTION=1,FLAG_ONEWAY=1;default boolean isBinderAlive(){return true;}int INTERFACE_TRANSACTION=1598968902;String getInterfaceDescriptor() throws RemoteException;boolean transact(int op,Parcel d,Parcel r,int f) throws RemoteException;}''',
+'android/os/Binder': '''public class Binder implements IBinder {public static int uid=20;public static int getCallingUid(){return uid;}public String getInterfaceDescriptor(){return "";}public boolean transact(int o,Parcel d,Parcel r,int f)throws RemoteException{return onTransact(o,d,r,f);}protected boolean onTransact(int o,Parcel d,Parcel r,int f)throws RemoteException{return false;}}''',
 'android/os/RemoteException': 'public class RemoteException extends Exception {}',
 'android/os/Parcel': '''public class Parcel {java.util.List<Object> values=new java.util.ArrayList<>();int pos;
  public static Parcel obtain(){return new Parcel();}public void recycle(){}public void writeInterfaceToken(String s){}public void enforceInterface(String s){}public void readException(){}public void writeNoException(){}
@@ -54,23 +64,84 @@ files = {
 'android/content/Intent': '''public class Intent {public String action;public int state; public Intent(String s){action=s;}public Intent setClassName(String p,String c){return this;}public String getAction(){return action;}public int getIntExtra(String s,int d){return state;}public <T>T getParcelableExtra(String s){return null;}public boolean hasExtra(String s){return false;}}''',
 'android/content/IntentFilter': 'public class IntentFilter {public IntentFilter(String s){}public void addAction(String s){}}',
 'android/content/BroadcastReceiver': 'public abstract class BroadcastReceiver {public abstract void onReceive(Context c,Intent i);}',
+'android/os/Process':'public class Process {public static int myUid(){return 10;}}',
+'android/content/pm/ApplicationInfo':'''public class ApplicationInfo {
+ public int uid=20;public String dataDir="/fixture/player",sourceDir="/fixture/app.apk";
+}''',
+'android/content/pm/PackageManager':'''public class PackageManager {
+ public static final int SIGNATURE_MATCH=0;
+ public int signature;
+ public static class NameNotFoundException extends Exception {}
+ public ApplicationInfo getApplicationInfo(String pkg,int f)throws NameNotFoundException {
+  assert pkg.equals("dev.fio.livi")||pkg.equals("com.iflytek.autofly.mediagroup");return new ApplicationInfo();
+ }
+ public int checkSignatures(int a,int b){assert a==20 && b==10;return signature;}
+}''',
 'android/content/Context': '''public class Context {
+ public final android.content.pm.PackageManager pm=new android.content.pm.PackageManager();
+ public android.content.pm.PackageManager getPackageManager(){return pm;}
+ public android.content.pm.ApplicationInfo getApplicationInfo(){return new android.content.pm.ApplicationInfo();}
  public static final int BIND_AUTO_CREATE=1;public boolean available;public int binds,unbounds,receivers;public BroadcastReceiver events;public ServiceConnection connection;public android.os.IBinder binder;
  public Context getApplicationContext(){return this;}public ContentResolver getContentResolver(){return new ContentResolver();}
  public <T>T getSystemService(Class<T> cls){return cls.cast(new android.media.AudioManager());}
+ public ServiceConnection wake;public int wakes,wakeReleases;public boolean denyWake;
  public ServiceConnection player;public int playerBinds,playerUnbinds;public boolean playerAvailable;
  public ServiceConnection tracks;public int trackBinds,trackReleases;public boolean trackAvailable;
  public boolean bindService(Intent i,ServiceConnection c,int f){
   if("com.iflytek.autofly.mediarpc.IRemoteInterface".equals(i.action)) {
-   assert f==0:"metadata recovery must not cold-start MediaGroup";
+   if(f!=0){
+    assert f==BIND_AUTO_CREATE && c!=player;
+    wakes++;wake=c;if(denyWake)throw new SecurityException();return playerAvailable;
+   }
    player=c;playerBinds++;return playerAvailable;
   }
   if("com.iflytek.autofly.bluetoothservice".equals(i.action)){tracks=c;trackBinds++;return trackAvailable;}
   binds++;connection=c;return available;
  }
- public void unbindService(ServiceConnection c){if(c==player){playerUnbinds++;return;}if(c==tracks){trackReleases++;return;}unbounds++;}
+ public void unbindService(ServiceConnection c){if(c==wake){wakeReleases++;return;}if(c==player){playerUnbinds++;return;}if(c==tracks){trackReleases++;return;}unbounds++;}
  public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,String p,android.os.Handler h){events=r;receivers++;return null;}
  public void unregisterReceiver(BroadcastReceiver r){}
+}''',
+'dev/univ/nyanplay/ReceiverInstaller':'class ReceiverInstaller {static final String PACKAGE="dev.fio.livi";}',
+'dev/univ/nyanplay/DeviceShell': '''class DeviceShell {
+ static String response; static int calls;static boolean slow;
+ static String quote(String s){return s;}
+ static String query(android.content.Context c,String cmd,String header,int timeout,java.util.function.BooleanSupplier valid,
+                     java.util.function.LongSupplier remaining){
+  assert remaining.getAsLong()==5000;
+  assert header.equals("NYAN_STOCK_SOURCE") && cmd.contains("dev.univ.nyanplay.StockPreference /fixture/player");
+  assert valid.getAsBoolean();calls++;
+  if(slow)android.os.Handler.advance(6000);
+  return response;
+ }
+}''',
+'dev/univ/nyanplay/SourceTest': '''import android.os.*;
+import dev.univ.nyanui.StockSource;
+public class SourceTest {
+ static boolean active;
+ static class Answer extends ResultReceiver {
+  final java.util.concurrent.CountDownLatch returned=new java.util.concurrent.CountDownLatch(1);
+  int result=-1;
+  Answer(){super(null);}
+  public void send(int code,Bundle bundle){result=code;returned.countDown();}
+ }
+ public static void main(String[] args)throws Exception {
+  android.content.Context app=new android.content.Context();
+  StockSourceBinder b=new StockSourceBinder(app,()->active);
+  assert !StockSource.request(b,new Answer());
+  active=true;Binder.uid=21;assert !StockSource.request(b,new Answer());
+  Binder.uid=20;app.pm.signature=-1;assert !StockSource.request(b,new Answer());
+  assert DeviceShell.calls==0;
+  app.pm.signature=0;
+  for(String answer:new String[]{StockPreference.YES,"TIMEOUT","ROOT_UNAVAILABLE",null,"{}","late"}){
+   DeviceShell.slow="late".equals(answer);DeviceShell.response=DeviceShell.slow?StockPreference.YES:answer;
+   Answer cb=new Answer();assert StockSource.request(b,cb);
+   assert cb.returned.await(2,java.util.concurrent.TimeUnit.SECONDS);
+   assert cb.result==(StockPreference.YES.equals(answer)?1:0);
+  }
+  assert DeviceShell.calls==6;
+  System.out.println("OK Bluetooth source IPC: identity, signature, active session, explicit confirmation, stale and failed reads");
+ }
 }''',
 'dev/fio/livi/AudioStartupTest': '''
 import android.content.*;import android.os.*;import android.media.AudioManager;import android.provider.Settings;
@@ -101,6 +172,185 @@ public class AudioStartupTest {
    if(type==1){data.writeString(name);data.writeString(artist);data.writeString(album);data.writeLong(123);}
    data.writeLong(45);notifying=true;
    try{assert listener.transact(4,data,Parcel.obtain(),0);}finally{notifying=false;}
+  }
+ }
+ static class Reader extends Binder {
+  int reads;boolean defer,dead,legacy;ResultReceiver callback;
+  public boolean isBinderAlive(){return !dead;}
+  public boolean transact(int o,Parcel d,Parcel r,int f) {
+   assert o==1 && f==FLAG_ONEWAY && r==null;
+   reads++;
+   if(legacy)return false;
+   callback=(ResultReceiver)d.readStrongBinder();
+   assert d.dataAvail()==0;
+   if(!defer)callback.send(1,null);
+   return true;
+  }
+ }
+ static void sourceTest()throws Exception {
+  for(String scenario:new String[]{"confirm","other","unknown","timeout","legacy","dead","pause","lost","channel",
+      "return","focus","service","connected","call","stop","lateReader","silent","camera","interrupted",
+      "queuedFocus","queuedDisconnect","queuedVisibility","duringCheck","queuedPause","queuedConnected","queuedGone","queuedRoute"}) {
+   Context hu=new Context();hu.available=hu.trackAvailable=hu.playerAvailable=true;
+   Manager m=new Manager();ServiceManager.manager=m;
+   Reader reader=new Reader();reader.defer=true;reader.legacy=scenario.equals("legacy");
+   RaceAudio controls=new RaceAudio(hu,p->{});
+   controls.foreground(true);controls.windowFocus(true);controls.follow(true);Handler.drain();
+   controls.channel.projection(true,true,true,false);
+   Audio selected=new Audio();selected.channel=10;hu.connection.onServiceConnected(null,selected);waitSelected(controls.channel);
+   MusicBus bus=new MusicBus();hu.tracks.onServiceConnected(null,bus);Handler.drain();
+   if(scenario.equals("lateReader")){settleRecovery();assert hu.wakes==0;}
+   controls.sourceReader(reader);Handler.drain();Handler.advance(1100);
+   assert reader.reads==1 && hu.wakes==0:scenario;
+   int answer=1;
+   if(scenario.startsWith("queued"))reader.callback.send(1,null);
+   switch(scenario){
+    case "other":answer=0;break;
+    case "queuedPause":bus.playback(false);break;
+    case "queuedRoute":m.source.changeQueued(0);m.source.changeQueued(2);break;
+    case "queuedGone":hu.player.onServiceConnected(null,new Remote());hu.player.onServiceDisconnected(null);break;
+    case "queuedConnected":hu.player.onServiceConnected(null,new Remote());break;
+    case "queuedFocus":controls.windowFocus(false);controls.windowFocus(true);break;
+    case "queuedVisibility":controls.foreground(false);controls.foreground(true);break;
+    case "queuedDisconnect":controls.sourceReader(null);controls.sourceReader(new Reader());break;
+    case "duringCheck":m.music.onRead=()->{controls.windowFocus(false);controls.windowFocus(true);};break;
+    case "unknown":answer=2;break;
+    case "timeout":Handler.advance(5000);break;
+    case "dead":reader.dead=true;break;
+    case "pause":bus.playback(false);bus.playback(true);break;
+    case "lost":m.music.active=false;break;
+    case "channel":selected.channel=1;break;
+    case "return":m.source.change(0);m.source.change(2);break;
+    case "focus":controls.windowFocus(false);controls.windowFocus(true);break;
+    case "service":controls.sourceReader(null);controls.sourceReader(new Reader());break;
+    case "connected":hu.player.onServiceConnected(null,new Remote());break;
+    case "call":Intent hfp=new Intent("android.bluetooth.headsetclient.profile.action.AUDIO_STATE_CHANGED");
+     hfp.state=2;hu.events.onReceive(hu,hfp);break;
+    case "stop":controls.follow(false);break;
+    case "camera":controls.foreground(false);break;
+    case "interrupted":Settings.System.tts=1;break;
+   }
+   if(reader.callback!=null && !scenario.equals("silent")){
+    reader.callback.send(answer,null);reader.callback.send(1,null);
+   }
+   Handler.drain();
+   if(bus.listener!=null){
+    for(int i=0;i<10000;i++)bus.emit(2,null);
+    bus.emit(1,"changed");
+   }
+   settleRecovery();Settings.System.tts=0;
+   assert hu.wakes==(scenario.equals("confirm")||scenario.equals("lateReader")?1:0):scenario;
+   assert reader.reads==1 && m.music.ops==0 && m.source.switches==0 && selected.writes==0:scenario;
+   controls.follow(false);Handler.drain();
+  }
+ }
+ static void pauseBeforeService()throws Exception {
+  Context hu=new Context();hu.trackAvailable=hu.playerAvailable=true;
+  StockTrack tracks=new StockTrack(hu,new Handler(),()->true,()->true,()->true,new java.util.concurrent.atomic.AtomicLong());
+  tracks.player.sourceReader(new Reader());tracks.follow(true);tracks.playback(false);
+  hu.tracks.onServiceConnected(null,new MusicBus());settleRecovery();
+  assert hu.wakes==0:"late metadata service forgot AVRCP pause";
+  tracks.follow(false);tracks.disconnected();tracks.follow(true);settleRecovery();
+  assert hu.wakes==1:"previous phone pause blocked new phone";
+  tracks.close();
+ }
+ static void coldPlayerTest()throws Exception {
+  sourceTest();pauseBeforeService();
+  int focus=AudioManager.requests;
+  for(String scenario:new String[]{"started","warm","paused","pauseEvent","hidden","focus","channel","call","tts",
+      "route","profile","closed","timeout","denied","lateFocus","switch","null","death","cancel","lateChannel","reconnect",
+      "returnToBt","routeDuringRead","cancelFocus","cancelHidden","closeWhileStarting","pauseReturn","pauseAway",
+      "resumeAway","pauseServiceRestart","refused","passiveRestart"}) {
+   Context hu=new Context();hu.available=hu.trackAvailable=hu.playerAvailable=true;
+   Manager m=new Manager();ServiceManager.manager=m;
+   RaceAudio controls=new RaceAudio(hu,p->{});
+   Reader reader=new Reader();controls.sourceReader(reader);
+   controls.foreground(true);controls.windowFocus(!scenario.equals("lateFocus"));controls.follow(true);Handler.drain();
+   controls.channel.projection(true,true,true,false);
+   Audio selected=new Audio();selected.channel=10;
+   if(!scenario.equals("lateChannel")){hu.connection.onServiceConnected(null,selected);waitSelected(controls.channel);}
+   MusicBus bus=new MusicBus();bus.accepting=false;hu.tracks.onServiceConnected(null,bus);Handler.drain();
+   Remote stock=new Remote();stock.route="26";stock.music=bus;
+   Handler.advance(400);assert hu.wakes==0:"must allow passive bind first";
+   boolean eligible=false;
+   switch(scenario) {
+    case "returnToBt":m.source.change(0);m.source.change(2);eligible=true;break;
+    case "passiveRestart":
+     hu.player.onServiceConnected(null,stock);settleRecovery();
+     assert reader.reads==0;hu.player.onBindingDied(null);Handler.drain();Handler.advance(1100);
+     assert hu.playerBinds==2;eligible=true;break;
+    case "warm":hu.player.onServiceConnected(null,stock);break;
+    case "paused":m.music.active=false;break;
+    case "pauseEvent":bus.playback(false);break;
+    case "pauseServiceRestart":
+     bus.playback(false);hu.tracks.onServiceDisconnected(null);Handler.drain();
+     hu.tracks.onServiceConnected(null,new MusicBus());break;
+    case "hidden":controls.foreground(false);break;
+    case "focus":controls.windowFocus(false);break;
+    case "channel":selected.channel=1;break;
+    case "call":Intent hfp=new Intent("android.bluetooth.headsetclient.profile.action.AUDIO_STATE_CHANGED");
+     hfp.state=2;hu.events.onReceive(hu,hfp);break;
+    case "tts":Settings.System.tts=1;break;
+    case "route":m.source.current=3;break;
+    case "pauseReturn":bus.playback(false);m.source.change(0);m.source.change(2);break;
+    case "pauseAway":m.source.change(0);bus.playback(false);m.source.change(2);break;
+    case "resumeAway":bus.playback(false);m.source.change(0);bus.playback(true);m.source.change(2);eligible=true;break;
+    case "routeDuringRead":m.music.onRead=()->m.source.current=3;break;
+    case "profile":m.music.a2dp=false;break;
+    case "closed":controls.follow(false);break;
+    case "lateFocus":settleRecovery();assert hu.wakes==0;controls.windowFocus(true);eligible=true;break;
+    case "lateChannel":settleRecovery();assert hu.wakes==0;
+     hu.connection.onServiceConnected(null,selected);waitSelected(controls.channel);eligible=true;break;
+    default:eligible=true;
+   }
+   hu.denyWake=scenario.equals("denied");
+   if(scenario.equals("refused"))hu.playerAvailable=false;
+   Handler.drain();Handler.advance(1100);
+   if(eligible) {
+    assert hu.wakes==1:scenario;
+    ServiceConnection first=hu.wake;
+    switch(scenario) {
+     case "started":
+      bus.accepting=true;first.onServiceConnected(null,stock);hu.player.onServiceConnected(null,stock);break;
+     case "denied":case "refused":case "switch":m.source.change(3);break;
+     case "reconnect":m.source.change(3);m.source.change(2);break;
+     case "null":first.onNullBinding(null);break;
+     case "death":first.onBindingDied(null);break;
+     case "cancel":bus.playback(false);break;
+     case "cancelFocus":controls.windowFocus(false);break;
+     case "cancelHidden":controls.foreground(false);break;
+     case "closeWhileStarting":controls.follow(false);break;
+    }
+    Handler.drain();
+    if(scenario.startsWith("cancel") || scenario.equals("closeWhileStarting")
+        || scenario.equals("started") || scenario.equals("death") || scenario.equals("null")
+        || scenario.equals("denied") || scenario.equals("switch"))assert hu.wakeReleases==1:scenario;
+    settleRecovery();
+    assert hu.wakeReleases==1:scenario;
+    if(scenario.equals("started"))assert "first".equals(bus.display) && bus.requests==2;
+    int reads=m.music.profileReads;
+    if(bus.listener!=null)for(int n=0;n<10000;n++)bus.emit(2,"pos");
+    settleRecovery();assert m.music.profileReads==reads;
+    first.onServiceConnected(null,stock);
+    if(bus.listener!=null){bus.playback(true);bus.emit(1,"next");}
+   }
+   settleRecovery();Settings.System.tts=0;
+   assert reader.reads==(eligible?1:0) && hu.wakes==(eligible?1:0):scenario;
+   // Failed binds must not disable the existing Bluetooth priority setting.
+   int expectedSwitches=scenario.equals("denied") || scenario.equals("refused")?1:0;
+   assert m.source.switches==expectedSwitches && selected.writes==0 && m.music.ops==0 && focus==AudioManager.requests:scenario;
+   controls.follow(false);Handler.drain();assert hu.wakeReleases==hu.wakes:scenario;
+   if(scenario.equals("started")){
+    // Returning from another audio route must not count as a new projection.
+    for(int pass=0;pass<2;pass++){
+     if(pass==1)controls.newProjection();
+     controls.follow(true);Handler.drain();controls.channel.projection(true,true,true,false);
+     hu.connection.onServiceConnected(null,selected);waitSelected(controls.channel);
+     hu.tracks.onServiceConnected(null,new MusicBus());settleRecovery();
+     assert hu.wakes==1+pass && hu.wakes==hu.wakeReleases;
+     controls.follow(false);Handler.drain();
+    }
+   }
   }
  }
  static void registrationTest()throws Exception {
@@ -302,12 +552,13 @@ public class AudioStartupTest {
  public boolean transact(int op,Parcel d,Parcel r,int f){if(op==26){channel=d.readInt();writes++;}r.writeInt(channel);return true;}}
  static class Source extends Binder {
  IBinder callback; int current=2, switches;
- void change(int next)throws Exception {
+ void change(int next)throws Exception {changeQueued(next);Handler.drain();}
+ void changeQueued(int next)throws Exception {
    Parcel d=Parcel.obtain();d.writeInt(next);d.writeInt(current);current=next;
-   callback.transact(1,d,Parcel.obtain(),0);Handler.drain();
+   callback.transact(1,d,Parcel.obtain(),0);
  }
  public String getInterfaceDescriptor(){return "com.incall.serversdk.source.ISourceManager";}public boolean transact(int o,Parcel d,Parcel r,int f){if(o==3)callback=d.readStrongBinder();if(o==5)r.writeInt(current);if(o==1){assert d.readInt()==2;switches++;current=2;}return true;}}
- static class Music extends Binder {boolean active=true,a2dp=true;int ops,last,plays,remote=2,profileReads;public String getInterfaceDescriptor(){return "com.incall.serversdk.bluetooth.music.IBluetoothMusicManager";}public boolean transact(int o,Parcel d,Parcel r,int f){if(o==2){r.writeInt(a2dp?1:0);return true;}if(o==3){profileReads++;r.writeInt(remote);return true;}if(o==8||o==9||o==11||o==12){ops++;last=o;if(o==8){plays++;active=true;}if(o==9)active=false;return true;}assert o==5;r.writeInt(active?1:0);return true;}}
+ static class Music extends Binder {Runnable onRead;boolean active=true,a2dp=true;int ops,last,plays,remote=2,profileReads;public String getInterfaceDescriptor(){return "com.incall.serversdk.bluetooth.music.IBluetoothMusicManager";}public boolean transact(int o,Parcel d,Parcel r,int f){if(o==2){r.writeInt(a2dp?1:0);return true;}if(o==3){profileReads++;r.writeInt(remote);return true;}if(o==8||o==9||o==11||o==12){ops++;last=o;if(o==8){plays++;active=true;}if(o==9)active=false;return true;}assert o==5;if(onRead!=null)onRead.run();r.writeInt(active?1:0);return true;}}
  static class Manager extends Binder {Source source=new Source();Music music=new Music();public String getInterfaceDescriptor(){return "com.incall.serversdk.server.ISvrManager";}public boolean transact(int o,Parcel d,Parcel r,int f){r.writeStrongBinder(d.readString().equals("com.incall.SOURCE_SERVICE")?source:music);return true;}}
  static void waitSelected(ChanganAudio channel)throws Exception {
   for(int n=0;n<250&&!channel.bluetoothNow();n++){Thread.sleep(5);Handler.drain();}
@@ -462,7 +713,9 @@ public class AudioStartupTest {
   playManager.source.change(2);assert playManager.music.plays==1;
   playManager.music.active=false;optin.foreground(false);optin.foreground(true);Handler.drain();
   assert playManager.music.plays==1;optin.follow(false);Handler.drain();
-  recoveryTest();trackTest();registrationTest();
+  recoveryTest();trackTest();registrationTest();coldPlayerTest();
+  System.out.println("OK saved BT source: late, stale, refused, duplicate and cancelled confirmations, one read per projection");
+  System.out.println("OK MediaGroup cold bind, playback guards, cleanup, no source, focus or play requests");
   System.out.println("OK Bluetooth recovery: late start, reconnect, pause, CURRENT/IDLE/STALE, zero transport/focus commands");
   System.out.println("OK Bluetooth metadata: cold start, track changes, calls, source, service retry, 10000 positions, no transport commands");
   System.out.println("OK audio startup: transient failure recovers, success runs once, retries bounded and cancelled");
@@ -479,5 +732,7 @@ with tempfile.TemporaryDirectory() as directory:
     src = root / 'LIVI-main/android/app/src/main/java/dev/fio/livi'
     jar = root / 'toolchain/android/platforms/android-36/android.jar'
     subprocess.run([java / 'javac', '-cp', jar, '-d', temp, *temp.rglob('*.java'),
-                    src / 'RaceAudio.java', src / 'RaceResume.java', src / 'ChanganAudio.java', src / 'StockPlayer.java', src / 'StockTrack.java'], check=True)
-    subprocess.run([java / 'java', '-ea', '-cp', str(temp) + ':' + str(jar), 'dev.fio.livi.AudioStartupTest'], check=True)
+                    root / 'nyanplay/StockPreference.java',root / 'nyanplay/StockSourceBinder.java',
+                    root / 'shared/StockSource.java',src / 'RaceAudio.java', src / 'RaceResume.java', src / 'ChanganAudio.java', src / 'StockPlayer.java', src / 'StockTrack.java'], check=True)
+    for test in ('dev.univ.nyanplay.SourceTest','dev.fio.livi.AudioStartupTest'):
+        subprocess.run([java / 'java', '-ea', '-cp', str(temp) + ':' + str(jar), test], check=True)

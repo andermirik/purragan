@@ -11,14 +11,22 @@ import java.util.function.BooleanSupplier;
 // App-private commands share the OEM's su and authenticated local ADB path.
 final class DeviceShell {
     static String run(Context context, String command, String header, int timeout, BooleanSupplier valid) throws Exception {
-        return execute(context,command,header,timeout,valid,false);
+        return execute(context,command,header,timeout,valid,false,null);
     }
 
     static String readData(Context context,String command,String header,int timeout,BooleanSupplier valid) throws Exception {
-        return execute(context,command,header,timeout,valid,true);
+        return execute(context,command,header,timeout,valid,true,null);
     }
 
-    private static String execute(Context context,String command,String header,int timeout,BooleanSupplier valid,boolean data) throws Exception {
+    // Only read-only probes may retry a failed process with no response.
+    // readData also carries mutations and must never implicitly replay them.
+    static String query(Context context,String command,String header,int timeout,BooleanSupplier valid,
+                        java.util.function.LongSupplier remainingMs) throws Exception {
+        return execute(context,command,header,timeout,valid,true,remainingMs);
+    }
+
+    private static String execute(Context context,String command,String header,int timeout,BooleanSupplier valid,
+                                  boolean data,java.util.function.LongSupplier remainingMs) throws Exception {
         if (!valid.getAsBoolean()) return "CANCELLED";
         String su = new File("/system/xbin/su").exists() ? "/system/xbin/su" : "/system/bin/su";
         String result = null;
@@ -51,8 +59,7 @@ final class DeviceShell {
             if(data && overflow.get())return "OUTPUT_LIMIT";
             String text=new String(captured.toByteArray(),StandardCharsets.UTF_8);
             result = data?parseData(text,header):parse(text,header);
-            // A launched data operation may already have written. Do not retry it through ADB.
-            if(data && result==null)return "OUTPUT_UNCONFIRMED";
+            if(data && result==null && (remainingMs==null || process.exitValue()==0))return "OUTPUT_UNCONFIRMED";
             if (result == null && process.exitValue() == 0) return "UNCERTAIN";
         } catch (java.io.IOException unavailable) { result = null; }
         if (result != null && !"ROOT_REQUIRED".equals(result)) return result;
@@ -60,7 +67,13 @@ final class DeviceShell {
         String script = "# " + header + "\n" + su + " 0 /system/bin/sh -c " + quote(command) + "\nexit\n";
         String reply;
         synchronized (AdbProbe.class) {
-            reply = AdbProbe.applyRegion(script, new ShellPassword(context)::read, valid);
+            if(!valid.getAsBoolean())return "CANCELLED";
+            if(remainingMs==null)reply=AdbProbe.applyRegion(script,new ShellPassword(context)::read,valid);
+            else {
+                long left=remainingMs.getAsLong();
+                if(left<=0)return "CANCELLED";
+                reply=AdbProbe.applyRegion(script,new ShellPassword(context)::read,valid,left);
+            }
         }
         String code = data?parseData(reply,header):parse(reply, header);
         return code == null ? "ROOT_UNAVAILABLE" : code;

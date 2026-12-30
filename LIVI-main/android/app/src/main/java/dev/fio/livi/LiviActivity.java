@@ -162,9 +162,14 @@ public class LiviActivity extends NativeActivity {
     private boolean phoneWindowsBound,phoneWindowsConnected;
     private boolean bluetoothPriorityBound;
     private final android.content.ServiceConnection bluetoothPriority = new android.content.ServiceConnection() {
-        @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {}
-        @Override public void onServiceDisconnected(android.content.ComponentName name) {}
+        @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {
+            if(bluetoothPriorityBound && raceAudio!=null)raceAudio.sourceReader(service);
+        }
+        @Override public void onServiceDisconnected(android.content.ComponentName name) {
+            if(raceAudio!=null)raceAudio.sourceReader(null);
+        }
         @Override public void onBindingDied(android.content.ComponentName name) {
+            onServiceDisconnected(name);
             if(bluetoothPriorityBound){unbindService(this);bluetoothPriorityBound=false;}
             if(!isDestroyed() && !isFinishing())followPhoneWindows();
         }
@@ -185,6 +190,7 @@ public class LiviActivity extends NativeActivity {
         boolean bluetooth=projectionKind==1 && externalMusic && !original && !isDestroyed() && !isFinishing();
         if(bluetooth!=bluetoothPriorityBound) {
             if(!bluetooth) {
+                if(raceAudio!=null)raceAudio.sourceReader(null);
                 unbindService(bluetoothPriority);
                 bluetoothPriorityBound=false;
             } else try {
@@ -229,6 +235,7 @@ public class LiviActivity extends NativeActivity {
         if (!connected) phonePlaying = false;
         if (raceAudio != null) {
             raceAudio.autoplay(getIntent().getBooleanExtra("bt_on_open",false));
+            raceAudio.windowFocus(hasWindowFocus());
             raceAudio.foreground(connected && resumed && streaming);
             raceAudio.follow(connected);
         }
@@ -392,8 +399,8 @@ public class LiviActivity extends NativeActivity {
                 selectMediaOwner(bluetooth);
                 applyOptions(false, !bluetooth);
             }
-            updateBluetooth();
         }
+        updateBluetooth();
     }
 
     @Override
@@ -629,6 +636,7 @@ public class LiviActivity extends NativeActivity {
             connection.projection(kind, video, original);
             if (first) receiverSettings(original);
             if (changed) {
+                if(kind==1 && raceAudio!=null)raceAudio.newProjection();
                 LiviFytKeys.follow(this, kind);
                 stockCarplayVisibility();
             } else {followPhoneWindows();updateBluetooth();}
@@ -696,6 +704,7 @@ public class LiviActivity extends NativeActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if(raceAudio!=null)raceAudio.windowFocus(hasFocus);
         if(!hasFocus && raceAudio!=null)raceAudio.cancelWheel();
         WheelVolume.foreground(hasFocus && resumed && projectionKind == 1);
         if (hasFocus && resumed) {

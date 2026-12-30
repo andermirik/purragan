@@ -13,13 +13,17 @@ files = {
 }''',
     'dev/univ/nyanplay/AdbProbe': '''class AdbProbe {
  static int calls;
+ static String applyRegion(String script,java.util.function.Supplier<byte[]> password,java.util.function.BooleanSupplier valid,long left){
+  calls++;assert left==700 && valid.getAsBoolean();
+  return "QUERY {}";
+ }
  static String applyRegion(String script,java.util.function.Supplier<byte[]> password,java.util.function.BooleanSupplier valid){
   calls++; assert script.startsWith("# NYAN_RECEIVER\\n");
   return "NYAN_RECEIVER INSTALLED";
  }
 }''',
     'dev/univ/nyanplay/ProcessBuilder': '''class ProcessBuilder {
- static boolean finished=true,missing=false;
+ static int code; static boolean finished=true,missing=false;
  static String output="NYAN_RECEIVER INSTALLED\\n";
  static int starts;
  ProcessBuilder(String... args){} ProcessBuilder redirectErrorStream(boolean value){return this;}
@@ -32,7 +36,7 @@ files = {
    public java.io.OutputStream getOutputStream(){return new java.io.ByteArrayOutputStream();}
    public int waitFor(){return 0;}
    public boolean waitFor(long timeout,java.util.concurrent.TimeUnit unit){return finished;}
-   public int exitValue(){return 0;} public void destroy(){}
+   public int exitValue(){return code;} public void destroy(){}
   };
  }
 }''',
@@ -51,6 +55,15 @@ files = {
   int attempts=ProcessBuilder.starts;
   assert DeviceShell.run(new android.content.Context(),"true","NYAN_RECEIVER",1,()->false).equals("CANCELLED");
   assert ProcessBuilder.starts==attempts && AdbProbe.calls==2;
+  android.content.Context c=new android.content.Context();
+  ProcessBuilder.missing=false;ProcessBuilder.code=1;ProcessBuilder.output="";
+  assert DeviceShell.readData(c,"true","QUERY",1,()->true).equals("OUTPUT_UNCONFIRMED");
+  assert DeviceShell.query(c,"true","QUERY",1,()->true,()->0).equals("CANCELLED");
+  assert DeviceShell.query(c,"true","QUERY",1,()->!Thread.holdsLock(AdbProbe.class),()->700).equals("CANCELLED");
+  assert AdbProbe.calls==2;
+  assert DeviceShell.query(c,"true","QUERY",1,()->true,()->700).equals("{}") && AdbProbe.calls==3;
+  ProcessBuilder.code=0;
+  assert DeviceShell.query(c,"true","QUERY",1,()->true,()->700).equals("OUTPUT_UNCONFIRMED") && AdbProbe.calls==3;
   System.out.println("OK root command: no duplicate after timeout, confirmation, refusal fallback and cancellation");
  }
 }'''

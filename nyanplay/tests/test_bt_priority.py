@@ -22,6 +22,10 @@ public class Handler {
  public void removeCallbacks(Runnable r){if(pending==r)pending=null;}
  public static void flush(){Runnable r=pending;pending=null;if(r!=null)r.run();}
 }""",
+    'dev/univ/nyanplay/StockSourceBinder.java': '''package dev.univ.nyanplay;
+class StockSourceBinder extends android.os.Binder {
+ StockSourceBinder(android.content.Context c, java.util.function.BooleanSupplier valid){}
+}''',
     'android/os/IBinder.java': 'package android.os; public interface IBinder {}',
     'android/os/Binder.java': 'package android.os; public class Binder implements IBinder {}',
     'android/content/Intent.java': '''package android.content;
@@ -213,8 +217,8 @@ public class PriorityTest {
   android.content.Intent session=new android.content.Intent(dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION);
   android.content.Intent window=new android.content.Intent(dev.univ.nyanui.NyanHome.PHONE_WINDOWS);
   PhoneWindowService overlay=start("0",PlaySettings.BLUETOOTH_AUDIO);
-  overlay.onBind(session);value("1");assert overlay.watcher==null;
-  overlay.onBind(window);assert overlay.watcher!=null;
+  assert overlay.onBind(session) instanceof StockSourceBinder;value("1");assert overlay.watcher==null;
+  assert !(overlay.onBind(window) instanceof StockSourceBinder);assert overlay.watcher!=null;
   overlay.audio(1);broadcasts(overlay,"foreground");
   overlay.audio(2);android.os.Handler.flush();
   broadcasts(overlay,"foreground","foreground","foreground");

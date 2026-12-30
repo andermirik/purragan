@@ -124,9 +124,28 @@ final class AdbProbe {
         return run(false,AdbStartup.currentPort(),script,login,ready);
     }
 
+    static String applyRegion(String script,java.util.function.Supplier<byte[]> login,
+                              java.util.function.BooleanSupplier ready,long remainingMs) {
+        if(remainingMs<=0 || !ready.getAsBoolean())return "CANCELLED";
+        return run(false,AdbStartup.currentPort(),script,login,ready,remainingMs);
+    }
+
     private static String run(boolean enroll,int port,String script,java.util.function.Supplier<byte[]> login,java.util.function.BooleanSupplier ready) {
+        return run(enroll,port,script,login,ready,0);
+    }
+
+    private static String run(boolean enroll,int port,String script,java.util.function.Supplier<byte[]> login,
+                              java.util.function.BooleanSupplier ready,long remainingMs) {
         String result="Локальный TCP недоступен";
+        java.util.Timer deadline=null;
         try(Socket socket=new Socket()) {
+            // A single deadline covers all stages, including a stalled socket.
+            if(remainingMs>0) {
+                deadline=new java.util.Timer("nyan-query-deadline",true);
+                deadline.schedule(new java.util.TimerTask(){
+                    public void run(){try{socket.close();}catch(IOException ignored){}}
+                },remainingMs);
+            }
             try {
                 socket.connect(new InetSocketAddress("127.0.0.1",port),1500);
             } catch(ConnectException refused) {
@@ -171,6 +190,7 @@ final class AdbProbe {
             if(p.type!=CNXN) return "TCP доступен. Ключ не подтверждён";
             return shell(socket,in,out,script,login,ready,()->ShellLogin.trusted(socket));
         } catch(Exception error) { return result+" ("+error.getClass().getSimpleName()+")"; }
+        finally {if(deadline!=null)deadline.cancel();}
     }
 
     static String shell(Socket socket,DataInputStream in,OutputStream out,String script,
@@ -234,7 +254,9 @@ final class AdbProbe {
     private static String execute(Socket socket,DataInputStream in,OutputStream out,
                                   int remote,String script) throws Exception {
         byte[] bytes=ascii(script+"\n");
-        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(script.startsWith("# NYAN_BT_EQ\n")?4:45);
+        String dataHeader=script.startsWith("# NYAN_BT_EQ\n")?"NYAN_BT_EQ":
+                script.startsWith("# "+StockPreference.HEADER+"\n")?StockPreference.HEADER:null;
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(dataHeader!=null?4:45);
         int offset=0;
         boolean writable=true;
         ByteArrayOutputStream output=new ByteArrayOutputStream();
@@ -260,8 +282,8 @@ final class AdbProbe {
             int end=text.lastIndexOf('\n');
             if(end<0) continue;
             for(String line:text.substring(0,end+1).split("\r?\n")) {
-                if(script.startsWith("# NYAN_BT_EQ\n")) {
-                    if(line.startsWith("NYAN_BT_EQ {") && line.endsWith("}"))return line;
+                if(dataHeader!=null) {
+                    if(line.startsWith(dataHeader+" {") && line.endsWith("}"))return line;
                     continue;
                 }
                 if(script.startsWith("# NYAN_LAUNCH\n")) {

@@ -17,6 +17,9 @@ files={
 'dev/fio/livi/BindingTest.java': '''package dev.fio.livi;
 import android.content.*;import android.util.Log;
 class LiviActivity {
+ static class RaceAudio {android.os.IBinder reader;void sourceReader(android.os.IBinder b){reader=b;}}
+ RaceAudio raceAudio=new RaceAudio();
+ void musicConnected(){bluetoothPriority.onServiceConnected(null,new android.os.IBinder(){});}
  boolean resumed=true,streaming=true,externalMusic=true,original,dead,finishing,deny;int projectionKind=1,binds,unbinds;
  java.util.Map<ServiceConnection,String> connections=new java.util.HashMap<>();
  boolean isDestroyed(){return dead;}boolean isFinishing(){return finishing;}
@@ -31,7 +34,8 @@ public class BindingTest {
   a.resumed=false;a.refresh();assert a.unbinds==1&&a.connections.size()==1;
   assert a.connections.containsValue(dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION):"settings released music";
   a.resumed=true;a.refresh();assert a.binds==3;
-  int before=a.binds;a.musicDisconnected();a.refresh();assert a.binds==before:"ordinary disconnect duplicated binding";
+  a.musicConnected();assert a.raceAudio.reader!=null;
+  int before=a.binds;a.musicDisconnected();assert a.raceAudio.reader==null;a.refresh();assert a.binds==before:"ordinary disconnect duplicated binding";
   a.musicDied();a.windowDied();assert a.binds==before+2&&a.connections.size()==2:"APK update did not rebind";
   a.resumed=false;a.refresh();a.windowDied();assert a.connections.size()==1;
   a.externalMusic=false;a.refresh();assert a.connections.isEmpty():"route change retained music";

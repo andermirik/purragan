@@ -10,7 +10,7 @@ public class MicGainTest {
         public int read(){reads++;return level;}
         public void write(int target){writes++;level=target;}
         Result request(int target)throws Exception{
-            return apply(this,target,value->original=value);
+            return apply(this,target,false,value->original=value);
         }
     }
 
@@ -31,7 +31,7 @@ public class MicGainTest {
         assert f.request(0)==Result.MATCHED && f.original==0;
         assert f.reads==2 && f.writes==1;
         assert f.request(20)==Result.SENT && f.level==20 && f.original==0;
-        assert apply(f,6,n->f.connected=false)==Result.CANCELLED;
+        assert apply(f,6,false,n->f.connected=false)==Result.CANCELLED;
         assert f.writes==2;
         assert f.request(2)==Result.CANCELLED && f.reads==4;
         Fake denied=new Fake(){public int read(){throw new SecurityException();}};

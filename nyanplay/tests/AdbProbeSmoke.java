@@ -34,7 +34,20 @@ public final class AdbProbeSmoke {
         }
     }
 
+    private static void stalledQuery() throws Exception {
+        try(ServerSocket server=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){
+            java.lang.reflect.Method method=AdbProbe.class.getDeclaredMethod("run",boolean.class,int.class,
+                    String.class,java.util.function.Supplier.class,java.util.function.BooleanSupplier.class,long.class);
+            method.setAccessible(true);
+            long start=System.nanoTime();
+            method.invoke(null,false,server.getLocalPort(),"fixture",null,(java.util.function.BooleanSupplier)()->true,150L);
+            long duration=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
+            assert duration>=100 && duration<3000:"stalled read blocked the shared channel: "+duration;
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        stalledQuery();
         reply(0x4e584e43,false,"владельца локального ADB");
         reply(0x534c5453,false,"другой режим");
         reply(0x4e584e43,true,"IOException");
