@@ -69,7 +69,7 @@ public final class VoiceBundleTest {
 
     // Drive Silero with the same 32 ms frames, preroll and silence tail as VoiceAudio.record.
     static short[] utterance(VoiceAsr asr,File file)throws Exception{
-        int frame=512;
+        int frame=VoiceAsrEndpoint.FRAME;
         short[] pcm;
         try(AudioInputStream in=AudioSystem.getAudioInputStream(file)){
             AudioFormat f=in.getFormat();
@@ -77,19 +77,15 @@ public final class VoiceBundleTest {
                     !f.isBigEndian() && AudioFormat.Encoding.PCM_SIGNED.equals(f.getEncoding()),"Expected mono PCM16 16 kHz");
             byte[] data=new byte[Math.toIntExact(in.getFrameLength()*2)];
             new DataInputStream(in).readFully(data);
-            pcm=new short[data.length/2+2*16000];
-            ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm,0,data.length/2);
+            pcm=new short[Math.min(VoiceAsrEndpoint.LIMIT,data.length/2+8*VoiceAsrEndpoint.RATE)];
+            ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm,0,Math.min(pcm.length,data.length/2));
         }
         asr.reset();
-        int start=-1,voiced=0,silent=0;
+        VoiceAsrEndpoint endpoint=new VoiceAsrEndpoint(true);
         for(int end=frame;end<=pcm.length;end+=frame){
-            float probability=asr.vad(Arrays.copyOfRange(pcm,end-frame,end));
-            if(start<0){
-                voiced=probability>=.55?voiced+1:0;
-                if(voiced>=4)start=Math.max(0,end-14*frame);
-            }else{
-                silent=probability<.35?silent+1:0;
-                if(silent>=30)return Arrays.copyOfRange(pcm,start,end-22*frame);
+            if(endpoint.finished(asr.vad(Arrays.copyOfRange(pcm,end-frame,end)),end)){
+                check(endpoint.end>0,"No speech detected");
+                return Arrays.copyOfRange(pcm,endpoint.start,endpoint.end);
             }
         }
         throw new AssertionError("No complete speech segment");

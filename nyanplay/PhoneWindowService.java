@@ -21,6 +21,8 @@ public final class PhoneWindowService extends Service {
     private static final String BT_SOURCE_STATE="system.ca.btsource.state";
     private static final String BT_OWNED="bt_priority_owned", BT_PREVIOUS="bt_priority_previous";
     private boolean projecting,legacyProjection;
+    private static volatile boolean projectionVisible;
+    static boolean visible(){return projectionVisible;}
     private volatile boolean bluetoothSession;
     private final Binder stockSource=new StockSourceBinder(this,()->bluetoothSession);
     private volatile boolean ownsBtPriority;
@@ -143,6 +145,7 @@ public final class PhoneWindowService extends Service {
     private void projection(boolean visible) {
         if(projecting==visible)return;
         projecting=visible;
+        projectionVisible=visible;
         if(visible){
             try{
                 registerReceiver(voice,new android.content.IntentFilter(HFP_AUDIO),android.Manifest.permission.BLUETOOTH,null);

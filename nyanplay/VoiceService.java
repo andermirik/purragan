@@ -324,6 +324,8 @@ public final class VoiceService extends AccessibilityService {
         });
     }
 
+    private static final String REPEAT_COMMAND="Повторите, пожалуйста?";
+
     // Exactly one answer per question. Close the tap window before ASR so even
     // a queued click from the previous question cannot take over a later turn.
     private String listen(long ticket,VoiceEngine source,VoiceAudio audio,BooleanSupplier valid,
@@ -353,8 +355,9 @@ public final class VoiceService extends AccessibilityService {
                 while(listening.getAsBoolean() && SystemClock.elapsedRealtime()<until)SystemClock.sleep(20);
             }
             if(listening.getAsBoolean()){
-                post(ticket,island::listening);
-                try{pcm=audio.record(source.asr,value->post(ticket,()->island.level(value)),listening,stockResident && question==null);}
+                boolean command=question==null || REPEAT_COMMAND.equals(question);
+                try{pcm=audio.record(source.asr,()->post(ticket,island::listening),
+                        value->post(ticket,()->island.level(value)),listening,command,stockResident && question==null);}
                 catch(IOException | IllegalStateException unavailable){
                     if(listening.getAsBoolean()){
                         warn("capture",unavailable);
@@ -431,7 +434,7 @@ public final class VoiceService extends AccessibilityService {
                     return;
                 }
                 if(packet.startsWith("?") || (packet.isEmpty() && question==null)){
-                    String next=packet.isEmpty()?"Повторите, пожалуйста?":packet.substring(1);
+                    String next=packet.isEmpty()?REPEAT_COMMAND:packet.substring(1);
                     repeatAnswer=next.equals(question);
                     question=next;
                     continue;

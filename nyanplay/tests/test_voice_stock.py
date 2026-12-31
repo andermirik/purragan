@@ -15,11 +15,15 @@ public class Settings {
 public class ServiceInfo {
  public String packageName="com.iflytek.cutefly.speechclient.hmi",name=packageName+".MyAccessibilityService";
 }""",
+'dev/univ/nyanui/NyanHome.java': '''package dev.univ.nyanui;
+public class NyanHome {public static int backgrounds;public static void notifyHint(android.content.Context c,boolean v){assert !v;backgrounds++;}public static boolean page,held;public static void holdHints(boolean h){held=h;} public static boolean visible(){return page;}}''',
 'android/content/Intent.java': '''package android.content;
 public class Intent {
  public static final int FLAG_RECEIVER_REGISTERED_ONLY=1;
  String event;
- public Intent(String action){assert action.equals("com.njda.carplay.broadcast");}
+ String action;
+ public String getAction(){return action;}
+ public Intent(String action){this.action=action;assert action.equals("com.njda.carplay.broadcast") || action.endsWith("HINT_BACKGROUND");}
  public Intent setPackage(String p){assert p.equals("com.iflytek.cutefly.speechclient.hmi");return this;}
  public Intent addFlags(int f){assert f==1;return this;}
  public Intent putExtra(String k,String v){assert k.equals("notification");event=v;return this;}
@@ -29,11 +33,31 @@ public abstract class BroadcastReceiver { public abstract void onReceive(Context
 'android/content/Context.java': '''package android.content;
 public class Context {
  public int requests,releases;
- public boolean failRelease,external;
+ public boolean pending,delayed,lateReceiver;
+ public void dispatchWindow(){
+  if(pending && (pm.state==0 || pm.state==1))hint=!foreground;
+  pending=false;
+ }
+ public boolean failRelease,external,registered,paused,foreground,hint=true;
  public void sendOrderedBroadcast(Intent i,String perm,BroadcastReceiver end,Object h,int code,String data,Object extras){
+  dispatchWindow();
+  if(i.event.equals("foreground") || i.event.equals("background")){
+   assert prefs.contains("voice_stock_hint");
+   if(registered){
+    boolean entering=i.event.equals("foreground");
+    assert entering==dev.univ.nyanui.NyanHome.held;
+    if(pm.state==0 || pm.state==1){if(delayed)pending=true;else hint=!(entering && foreground);}
+    foreground=entering;
+   }
+   if(lateReceiver)registered=true;
+   end.onReceive(this,i);return;
+  }
   assert prefs.contains("voice_stock_mic");
+  if(registered && i.event.equals("mic_request") && (pm.state==0 || pm.state==1)){if(delayed)pending=true;else hint=!foreground;}
   if(i.event.equals("mic_request"))requests++;
   else {assert i.event.equals("mic_release");if(failRelease)throw new SecurityException();releases++;}
+  // The final receiver also runs when SDKLoader has not registered yet.
+  if(registered)paused=i.event.equals("mic_request");
   if(external)pm.state=2;
   end.onReceive(this,i);
  }
@@ -99,6 +123,7 @@ public class SystemClock {
 'dev/univ/nyanplay/StockTest.java': '''package dev.univ.nyanplay;
 import android.content.Context;
 import java.io.IOException;
+class PhoneWindowService {static boolean projecting;static boolean visible(){return projecting;}}
 class PlaySettings {static final String PREFERENCES="test";}
 class DeviceShell {
  static int writes,serviceWrites;
@@ -182,14 +207,51 @@ public class StockTest {
   try{s.take(()->true);throw new AssertionError();}
   catch(IOException expected){assert DeviceShell.writes==0 && !c.prefs.contains(VoiceStock.ORIGINAL);}
   s.restore();assert c.pm.state==2 && c.prefs.isEmpty();c.external=false;c.pm.state=0;
+  // Upgrade from 38 with our own package journal and a resident PGS window.
+  Context old=new Context();old.pm.state=3;old.registered=true;
+  old.prefs.putInt(VoiceStock.ORIGINAL,0).putBoolean("voice_stock_mic",true);
+  VoiceStock upgrade=new VoiceStock(old);
+  upgrade.take(()->true);
+  assert old.pm.state==3 && !old.hint && old.paused && DeviceShell.writes==2;
+  upgrade.take(()->true);assert DeviceShell.writes==2;
+  upgrade.restore();assert !dev.univ.nyanui.NyanHome.held && old.pm.state==0 && old.hint && !old.paused && old.prefs.isEmpty();
+  for(boolean page:new boolean[]{true,false}){
+   dev.univ.nyanui.NyanHome.page=page;PhoneWindowService.projecting=!page;
+   upgrade.take(()->true);upgrade.restore();assert !old.hint && old.prefs.isEmpty();
+  }
+  PhoneWindowService.projecting=false;
+  old.pm.state=3;old.foreground=false;old.prefs.putBoolean("voice_stock_mic",true);
+  DeviceShell.writes=0;upgrade.take(()->true);upgrade.restore();
+  assert old.pm.state==3 && !old.foreground && DeviceShell.writes==0;
+  Context delayed=new Context();delayed.registered=true;delayed.delayed=true;
+  VoiceStock handoff=new VoiceStock(delayed);
+  handoff.take(()->true);assert !delayed.hint;
+  VoiceHintReceiver relay=new VoiceHintReceiver();
+  android.content.Intent left=new android.content.Intent("dev.univ.nyanplay.HINT_BACKGROUND");
+  dev.univ.nyanui.NyanHome.held=false; // cold shell, state comes from the journal
+  relay.onReceive(delayed,left);assert dev.univ.nyanui.NyanHome.backgrounds==0;
+  handoff.restore();delayed.dispatchWindow();assert delayed.hint;
+  dev.univ.nyanui.NyanHome.page=true;
+  relay.onReceive(delayed,left);assert dev.univ.nyanui.NyanHome.backgrounds==0;
+  dev.univ.nyanui.NyanHome.page=false;
+  relay.onReceive(delayed,left);assert dev.univ.nyanui.NyanHome.backgrounds==1;
+  Context late=new Context();late.delayed=true;late.lateReceiver=true;
+  new VoiceStock(late).take(()->true);late.dispatchWindow();assert late.paused && late.foreground && !late.hint;
+  new VoiceStock(late).restore();
+  Context interrupted=new Context();interrupted.pm.state=3;
+  interrupted.prefs.putInt(VoiceStock.ORIGINAL,0).putBoolean("voice_stock_mic",true);
+  VoiceStock migration=new VoiceStock(interrupted);
+  int[] calls={0};migration.take(()->++calls[0]==1);
+  new VoiceStock(interrupted).restore();assert interrupted.pm.state==0 && interrupted.prefs.isEmpty();
+  DeviceShell.writes=0;
   int[] checks={0};
-  s.take(()->++checks[0]<=5); // Cancel after the journal commit, before any pm request.
+  s.take(()->++checks[0]<=7); // Cancel after the journal commit, before any pm request.
   assert DeviceShell.writes==0 && c.prefs.contains(VoiceStock.ORIGINAL);
   new VoiceStock(c).restore();
   assert c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==before;
   checks[0]=0;
   // The transport can observe cancellation while waiting to dispatch the first write.
-  try{s.take(()->++checks[0]<=6);throw new AssertionError();}
+  try{s.take(()->++checks[0]<=8);throw new AssertionError();}
   catch(IOException expected){assert DeviceShell.writes==0 && c.prefs.contains(VoiceStock.ORIGINAL);}
   new VoiceStock(c).restore();
   assert c.pm.state==0 && c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==before;
@@ -226,8 +288,13 @@ public class StockTest {
   DeviceShell.lost=true;assert s.take(()->true) && c.pm.state==3;
   DeviceShell.lost=false;s.restore();assert c.pm.state==0 && c.prefs.isEmpty();
   DeviceShell.resident=true;assert s.take(()->true);
+  assert !c.paused;
+  c.registered=true;new VoiceStock(c).refreshMic();assert c.paused;
+  c.paused=false; // persistent process restarted after activation
+  s.refreshMic();assert c.paused;
   DeviceShell.resident=false;DeviceShell.deny=true;
   try{s.restore();throw new AssertionError();}catch(IOException expected){assert c.prefs.contains(VoiceStock.ORIGINAL);}
+  assert !c.paused;
   DeviceShell.deny=false;s.restore();assert c.pm.state==0;
   assert DeviceShell.serviceWrites==0;
   String base=c.list+":"+VoiceStock.PACKAGE+"/.OtherService";
@@ -278,5 +345,5 @@ with TemporaryDirectory() as work:
         path = Path(work, name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
-    subprocess.run(['javac', '-d', work, 'VoiceStock.java', *Path(work).rglob('*.java')], check=True)
+    subprocess.run(['javac', '-d', work, 'VoiceStock.java', 'VoiceHintReceiver.java', *Path(work).rglob('*.java')], check=True)
     subprocess.run(['java', '-ea', '-cp', work, 'dev.univ.nyanplay.StockTest'], check=True)

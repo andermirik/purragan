@@ -325,7 +325,7 @@ public final class MainActivity extends Activity {
         if(!receiverStarted) {
             BootReceiver.splash(this,getIntent(),false);
             dev.univ.nyanui.NyanHome.foreground(this,false);
-        }
+        }else dev.univ.nyanui.NyanHome.handoff();
         super.onPause();
     }
     @Override protected void onDestroy() {

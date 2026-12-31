@@ -38,7 +38,69 @@ final class StockTrack {
     private final Runnable publish=this::publishCluster;
     private Object[] clusterTrack;
     private int attempts;
-    private boolean submitted;
+    private boolean submitted,hidden;
+    private static final String DOUBLE_SERVICE="com.incall.double.INTERACTIVE_SERVICE";
+    private IBinder lastTarget;
+    // Keep this window across track changes and pause. At expiry only the
+    // current song can be replayed. A pending initial send already covers it.
+    private final Runnable warmup=()->{
+        if(!submitted || clusterTrack==null || closed)return;
+        submitted=false;
+        attempts=0;
+        if(eligible() && projectionReady.getAsBoolean())publishCluster();
+    };
+    private ClusterListener connection;
+    private long sourceId;
+
+    // Service availability is observable. Readiness of the CAN/socket behind
+    // that service is not. An accepted send must not suppress a later reconnect.
+    private static final class ClusterListener extends Binder {
+        static final String API="com.incall.serversdk.server.ISvrConnListener";
+        volatile StockTrack owner;
+        boolean connected;
+        ClusterListener(StockTrack owner){this.owner=owner;}
+        @Override protected boolean onTransact(int op,Parcel data,Parcel reply,int flags)throws RemoteException{
+            if(op==INTERFACE_TRANSACTION){reply.writeString(API);return true;}
+            if(op!=1)return super.onTransact(op,data,reply,flags);
+            data.enforceInterface(API);
+            boolean up=data.readInt()!=0;
+            StockTrack current=owner;
+            if(current!=null)current.worker.post(()->{
+                if(current.connection!=this || current.closed || connected==up)return;
+                connected=up;
+                current.worker.removeCallbacks(current.warmup);
+                current.lastTarget=null;
+                current.submitted=false;
+                current.worker.removeCallbacks(current.publish);
+                if(up)current.resumeCluster();
+            });
+            if(reply!=null)reply.writeNoException();
+            return true;
+        }
+    }
+
+    private void watchCluster(boolean register){
+        if(register){
+            if(connection!=null)return;
+            connection=new ClusterListener(this);
+        }else{
+            if(connection==null)return;
+            connection.owner=null;
+        }
+        Parcel data=Parcel.obtain(),reply=Parcel.obtain();
+        try{
+            data.writeInterfaceToken("com.incall.serversdk.server.ISvrManager");
+            data.writeString(DOUBLE_SERVICE);
+            data.writeStrongBinder(connection);
+            if(!clusterManager.transact(register?4:5,data,reply,0))throw new RemoteException();
+            reply.readException();
+        }catch(RemoteException | RuntimeException unavailable){
+            Log.w("NyanAudio","Cluster connection listener unavailable");
+        }finally{
+            if(!register)connection=null;
+            data.recycle();reply.recycle();
+        }
+    }
 
     private void queueCluster(Object[] track){
         if(!active || closed || clusterManager==null)return;
@@ -47,6 +109,7 @@ final class StockTrack {
         worker.removeCallbacks(publish);
         clusterTrack=track[0]==null || ((String)track[0]).trim().isEmpty()?null:track;
         submitted=false;
+        sourceId=10000000+System.currentTimeMillis()%10000000;
         resumeCluster();
     }
 
@@ -70,11 +133,12 @@ final class StockTrack {
         if(clusterTrack==null || !eligible() || !projectionReady.getAsBoolean())return;
         attempts++;
         try{
-            IBinder target=RaceAudio.server(clusterManager,"com.incall.double.INTERACTIVE_SERVICE");
+            watchCluster(true);
+            IBinder target=RaceAudio.server(clusterManager,DOUBLE_SERVICE);
             if(target!=null && DOUBLE_API.equals(target.getInterfaceDescriptor())){
                 String title=(String)clusterTrack[0];
                 String message=new org.json.JSONObject()
-                        .put("sourceID",10000000+System.currentTimeMillis()%10000000)
+                        .put("sourceID",sourceId)
                         .put("sourceType",20).put("playStatus",2)
                         .put("songName",title).put("programName",title)
                         .put("singerName",clusterTrack[1]==null?"":clusterTrack[1]).toString();
@@ -86,7 +150,13 @@ final class StockTrack {
                         data.writeString(message);
                         if(target.transact(37,data,reply,0)){
                             reply.readException();
+                            connection.connected=true;
                             submitted=true;
+                            if(lastTarget!=target){
+                                lastTarget=target;
+                                worker.removeCallbacks(warmup);
+                                worker.postDelayed(warmup,5000);
+                            }
                             Log.i("NyanAudio","Cluster metadata submitted");
                             return;
                         }
@@ -151,8 +221,15 @@ final class StockTrack {
     // One settled check per change. A late connection or start supersedes
     // the queued title check. Never broadcast a replay just to read status.
     void projectionChanged(boolean visible) {
-        if(!visible){player.cancelWake();worker.removeCallbacks(publish);}
-        else resumeCluster();
+        if(!visible){
+            hidden=true;
+            player.cancelWake();
+            worker.removeCallbacks(publish);
+        }else{
+            if(hidden)submitted=false;
+            hidden=false;
+            resumeCluster();
+        }
         if(!subscribed)return;
         if(!visible && !player.connected())worker.removeCallbacks(recover);
         if(visible && (player.canWake() || player.connected()))playerChanged();
@@ -353,6 +430,8 @@ final class StockTrack {
 
     void close() {
         closed=true;
+        worker.removeCallbacks(warmup);
+        watchCluster(false);
         player.follow(false);
         detach();
         unbind();

@@ -13,6 +13,7 @@ import android.content.pm.PackageManager;
 import android.util.Log;
 import android.os.SystemClock;
 import java.io.IOException;
+import dev.univ.nyanui.NyanHome;
 import java.util.function.BooleanSupplier;
 import static android.content.pm.PackageManager.*;
 
@@ -20,6 +21,7 @@ import static android.content.pm.PackageManager.*;
 final class VoiceStock {
     static final String PACKAGE="com.iflytek.cutefly.speechclient.hmi";
     static final String ORIGINAL="voice_stock_original";
+    private static final String HINT="voice_stock_hint";
     private static final String MIC="voice_stock_mic";
     private static final String PENDING="voice_stock_pending";
     private static final String SERVICE="voice_stock_service";
@@ -50,12 +52,16 @@ final class VoiceStock {
         if(!prefs.edit().remove(PENDING).commit())throw new IOException("Recovery journal unavailable");
     }
 
+    static boolean hintsHeld(Context app){
+        return app.getSharedPreferences(PlaySettings.PREFERENCES,0).contains(HINT);
+    }
+
     static boolean interrupted(SharedPreferences prefs){
         return prefs.getBoolean(DETACHING,false) || prefs.getBoolean(PENDING,false);
     }
 
     static boolean hasRecovery(SharedPreferences prefs){
-        return prefs.contains(ORIGINAL) || prefs.contains(SERVICE) || prefs.contains(MIC);
+        return prefs.contains(ORIGINAL) || prefs.contains(SERVICE) || prefs.contains(MIC) || prefs.contains(HINT);
     }
 
     private int registration(){
@@ -122,19 +128,19 @@ final class VoiceStock {
 
     // 281RU SDKLoader registers this receiver in the persistent process.
     // Wait on the voice worker for dispatch, not an acknowledgement of PCM release.
-    private void signal(boolean take)throws Exception{
+    private void signal(String notification)throws Exception{
         Intent intent=new Intent("com.njda.carplay.broadcast").setPackage(PACKAGE)
                 .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-                .putExtra("notification",take?"mic_request":"mic_release");
+                .putExtra("notification",notification);
         CountDownLatch dispatched=new CountDownLatch(1);
         app.sendOrderedBroadcast(intent,null,new BroadcastReceiver(){
             @Override public void onReceive(Context context,Intent result){dispatched.countDown();}
         },null,0,null,null);
-        if(!dispatched.await(1500,TimeUnit.MILLISECONDS))throw new IOException("Stock microphone dispatch timed out");
+        if(!dispatched.await(1500,TimeUnit.MILLISECONDS))throw new IOException("Stock notification timed out");
     }
 
     void refreshMic()throws Exception{
-        if(prefs.contains(MIC))signal(true);
+        if(prefs.contains(MIC))signal("mic_request");
     }
 
     boolean take(BooleanSupplier valid)throws Exception{
@@ -142,15 +148,43 @@ final class VoiceStock {
         if(prefs.getBoolean(DETACHING,false))throw new IOException("Service operation unresolved");
         int previous=state();
         if(previous<0)return false;
+        if(prefs.contains(HINT))NyanHome.holdHints(true);
+        // 1.15.38 disabled our stock package before hiding the PGS hint.
+        // PixieService cannot resolve while disabled. Only undo our own
+        // completed change once, never enable a user-disabled package.
+        if(previous==COMPONENT_ENABLED_STATE_DISABLED_USER && prefs.contains(ORIGINAL)
+                && prefs.contains(MIC) && !prefs.contains(HINT) && !interrupted(prefs)){
+            restorePackage();
+            if(!valid.getAsBoolean())return false;
+            previous=state();
+            if(previous<0)return false;
+        }
         detach(valid);
         if(!valid.getAsBoolean())return false;
         boolean disabled=previous==COMPONENT_ENABLED_STATE_DISABLED_USER ||
                 previous==COMPONENT_ENABLED_STATE_DISABLED || previous==COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED;
+        if(!disabled){
+            if(!prefs.edit().putBoolean(HINT,true).commit())throw new IOException("Hint journal unavailable");
+            // GONE actually shows the text window unless SDKLoader has
+            // already seen foreground. mic_request sends GONE a second time.
+            NyanHome.holdHints(true);
+            signal("foreground");
+            // SDKLoader registers late during startup. A completed broadcast
+            // can have had no listener. Reassert once before the microphone.
+            if(!valid.getAsBoolean())return false;
+            signal("foreground");
+        }
         if(!prefs.contains(MIC) && !prefs.edit().putBoolean(MIC,true).commit())
             throw new IOException("Microphone journal unavailable");
         if(!valid.getAsBoolean())return false;
         refreshMic();
         if(!valid.getAsBoolean())return false;
+        // A final foreground goes through SDKLoader's main thread after
+        // mic_request queued PixieService. This is not a window visibility ACK.
+        if(!disabled){
+            signal("foreground");
+            if(!valid.getAsBoolean())return false;
+        }
         if(state()!=previous)throw new IOException("Stock state changed");
         String reply;
         if(!disabled){
@@ -180,9 +214,19 @@ final class VoiceStock {
             restorePackage();
             restoreService();
         }finally{
-            if(prefs.contains(MIC)){
-                signal(false);
-                if(!prefs.edit().remove(MIC).commit())throw new IOException("Microphone journal retained");
+            try{
+                if(prefs.contains(MIC)){
+                    signal("mic_release");
+                    if(!prefs.edit().remove(MIC).commit())throw new IOException("Microphone journal retained");
+                }
+            }finally{
+                if(prefs.contains(HINT) && !prefs.contains(ORIGINAL)){
+                    // Visible pages already send background on departure.
+                    NyanHome.holdHints(false);
+                    if(!NyanHome.visible() && !PhoneWindowService.visible())
+                        signal("background");
+                    if(!prefs.edit().remove(HINT).commit())throw new IOException("Hint journal retained");
+                }
             }
         }
     }

@@ -20,8 +20,25 @@ public final class NyanHome extends FrameLayout {
     public static final int AMBER=0xffffb078, WHITE=0xfffaf7f5, DIM=0xffc4bdba;
     public static final int WIFI_SIGNAL=0xff59d982;
 
+    private static volatile boolean pageVisible,holdHints;
+    public static void holdHints(boolean held){holdHints=held;}
+    public static void handoff(){pageVisible=false;}
+    public static boolean visible(){return pageVisible;}
+
     // Only the stock hint overlay follows our foreground state. No microphone request.
     public static void foreground(Activity activity,boolean visible) {
+        pageVisible=visible;
+        if(!visible && "dev.fio.livi".equals(activity.getPackageName())){
+            // The receiver APK has a separate process and no voice ownership journal.
+            activity.sendBroadcast(new Intent("dev.univ.nyanplay.HINT_BACKGROUND")
+                    .setClassName("dev.univ.nyanplay","dev.univ.nyanplay.VoiceHintReceiver"));
+            return;
+        }
+        notifyHint(activity,visible);
+    }
+
+    public static void notifyHint(android.content.Context activity,boolean visible){
+        if(!visible && holdHints)return;
         activity.sendBroadcast(new Intent("com.njda.carplay.broadcast")
                 .setPackage("com.iflytek.cutefly.speechclient.hmi")
                 .putExtra("notification",visible?"foreground":"background"));

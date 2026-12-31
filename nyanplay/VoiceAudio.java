@@ -11,7 +11,7 @@ import java.util.function.Consumer;
 
 /** One push-to-talk session. Audio stays in RAM. Capture never overlaps a spoken question. */
 final class VoiceAudio {
-    private static final int RATE=16000, FRAME=512;
+    private static final int RATE=VoiceAsrEndpoint.RATE, FRAME=VoiceAsrEndpoint.FRAME;
     private final AudioManager audio;
     private final AudioFocusRequest focus;
     private final AudioAttributes speech=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -53,7 +53,8 @@ final class VoiceAudio {
         }finally{if(!started)mic.release();}
     }
 
-    short[] record(VoiceAsr asr,Consumer<Float> meter,BooleanSupplier valid,boolean retryStart)throws Exception{
+    short[] record(VoiceAsr asr,Runnable ready,Consumer<Float> meter,BooleanSupplier valid,
+                   boolean command,boolean retryStart)throws Exception{
         if(!valid.getAsBoolean())return null;
         int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
         if(min<=0)throw new IOException("Audio unavailable");
@@ -71,9 +72,12 @@ final class VoiceAudio {
         }
         if(mic==null)return null;
         try{
-            short[] frame=new short[FRAME], pcm=new short[FRAME*375];
-            int samples=0,voiced=0,silence=0,start=-1;
-            long deadline=SystemClock.elapsedRealtime()+13000;
+            if(!valid.getAsBoolean())return null;
+            ready.run();
+            short[] frame=new short[FRAME], pcm=new short[VoiceAsrEndpoint.LIMIT];
+            VoiceAsrEndpoint endpoint=new VoiceAsrEndpoint(command);
+            int samples=0;
+            long deadline=SystemClock.elapsedRealtime()+30000;
             while(valid.getAsBoolean() && samples<pcm.length && SystemClock.elapsedRealtime()<deadline){
                 int filled=0;
                 while(filled<FRAME){
@@ -91,15 +95,8 @@ final class VoiceAudio {
                 long energy=0;
                 for(short sample:frame)energy+=sample*sample;
                 meter.accept(Math.min(1f,(float)Math.sqrt(energy/(double)FRAME)/3800));
-                float probability=asr.vad(frame);
-                if(start<0){
-                    voiced=probability>=.55?voiced+1:0;
-                    if(voiced>=4)start=Math.max(0,samples-14*FRAME);
-                    else if(samples>=RATE*5)return null;
-                }else{
-                    silence=probability<.35?silence+1:0;
-                    if(silence>=30)return Arrays.copyOfRange(pcm,start,samples-22*FRAME);
-                }
+                if(endpoint.finished(asr.vad(frame),samples))
+                    return endpoint.end==0?null:Arrays.copyOfRange(pcm,endpoint.start,endpoint.end);
             }
             // Never dispatch a prefix just because a time or buffer limit was reached.
             return null;

@@ -260,7 +260,7 @@ public class AudioStartupTest {
   tracks.close();
  }
  static void coldPlayerTest()throws Exception {
-  sourceTest();pauseBeforeService();clusterTest();lateClusterTest();
+  sourceTest();pauseBeforeService();clusterTest();lateClusterTest();warmupTest();
   int focus=AudioManager.requests;
   for(String scenario:new String[]{"lateMusic","started","warm","paused","pauseEvent","hidden","focus","channel","call","tts",
       "route","profile","closed","timeout","denied","lateFocus","switch","null","death","cancel","lateChannel","reconnect",
@@ -407,6 +407,38 @@ public class AudioStartupTest {
   close.follow(false);Handler.drain();Handler.advance(3000);
   assert gone.trackBinds==1:"bind after close";
  }
+ static void warmupTest()throws Exception{
+  for(String scenario:new String[]{"pause","change","close","focus"}){
+   Context hu=new Context();hu.available=hu.trackAvailable=true;
+   Manager m=new Manager();ServiceManager.manager=m;
+   Cluster cluster=m.cluster=new Cluster();cluster.transportReady=false;
+   RaceAudio controls=new RaceAudio(hu,p->{});
+   controls.foreground(true);controls.windowFocus(true);controls.follow(true);Handler.drain();
+   controls.channel.projection(true,true,true,false);
+   Audio selected=new Audio();selected.channel=10;
+   hu.connection.onServiceConnected(null,selected);waitSelected(controls.channel);
+   MusicBus bus=new MusicBus();hu.tracks.onServiceConnected(null,bus);Handler.drain();Handler.advance(1000);
+   assert cluster.calls==1 && cluster.delivered==0;
+   if(scenario.equals("close")){
+    IBinder old=m.watch;
+    controls.follow(false);Handler.drain();assert m.watch==null;
+    Parcel d=Parcel.obtain();d.writeInt(1);old.transact(1,d,Parcel.obtain(),0);
+    settleRecovery();assert cluster.calls==1;continue;
+   }
+   if(scenario.equals("pause"))bus.playback(false);
+   if(scenario.equals("change"))bus.emit(1,"next");
+   if(scenario.equals("focus"))controls.windowFocus(false);
+   Handler.drain();Handler.advance(1000);
+   if(scenario.equals("focus")){controls.windowFocus(true);Handler.drain();Handler.advance(1000);}
+   cluster.transportReady=true;settleRecovery();
+   if(scenario.equals("pause")){
+    assert cluster.delivered==0;bus.playback(true);settleRecovery();
+   }
+   assert cluster.delivered==1:scenario;
+   assert cluster.payload.contains(scenario.equals("change")?"songName=next":"songName=first");
+   controls.follow(false);Handler.drain();
+  }
+ }
  static void lateClusterTest()throws Exception{
   Context hu=new Context();hu.available=hu.trackAvailable=true;
   Manager m=new Manager();ServiceManager.manager=m;
@@ -419,10 +451,15 @@ public class AudioStartupTest {
   assert bus.requests==2 && cluster.calls==0;
   Audio selected=new Audio();selected.channel=10;
   hu.connection.onServiceConnected(null,selected);waitSelected(controls.channel);settleRecovery();
-  assert cluster.calls==1 && cluster.payload.contains("songName=Мой «трек»");
+  assert cluster.calls==2 && cluster.payload.contains("songName=Мой «трек»");
+  m.connection(false);m.cluster=null;settleRecovery();
+  cluster=m.cluster=new Cluster();m.connection(true);m.connection(true);settleRecovery();
+  assert cluster.calls==2 && cluster.payload.contains("Мой «трек»");
+  controls.windowFocus(false);bus.emit(1,bus.cache);settleRecovery();
+  controls.windowFocus(true);settleRecovery();assert cluster.calls==3;
   Settings.System.tts=1;bus.emit(1,"navigation");settleRecovery();
-  assert cluster.calls==1;
-  Settings.System.tts=0;bus.emit(1,"");settleRecovery();assert cluster.calls==1;
+  assert cluster.calls==3;
+  Settings.System.tts=0;bus.emit(1,"");settleRecovery();assert cluster.calls==3;
   controls.follow(false);Handler.drain();
   System.out.println("OK cluster late BT, lost registration reply, no player, first title, TTS, deduplication and pause");
  }
@@ -439,18 +476,21 @@ public class AudioStartupTest {
   controls.windowFocus(false);
   hu.player.onServiceConnected(null,stock);settleRecovery();
   controls.windowFocus(true);Handler.drain();Handler.advance(1000);
-  Cluster cluster=m.cluster=new Cluster();settleRecovery();
-  assert cluster.calls==1 && cluster.payload.contains("songName=first") && cluster.payload.contains("singerName=artist");
+  Cluster cluster=m.cluster=new Cluster();cluster.transportReady=false;
+  Handler.advance(1000);assert cluster.calls==1 && cluster.delivered==0;
+  String first=cluster.payload;cluster.transportReady=true;settleRecovery();
+  assert first.equals(cluster.payload) && cluster.delivered==1;
+  assert cluster.calls==2 && cluster.payload.contains("songName=first") && cluster.payload.contains("singerName=artist");
   for(int n=0;n<100;n++){bus.emit(2,"");bus.emit(1,"first");}
-  settleRecovery();assert cluster.calls==1;
+  settleRecovery();assert cluster.calls==2;
   bus.emit(1,"second");bus.emit(1,"third");settleRecovery();
-  assert cluster.calls==2 && cluster.payload.contains("songName=third");
+  assert cluster.calls==3 && cluster.payload.contains("songName=third");
   assert cluster.payload.contains("sourceID=") && cluster.payload.contains("programName=third");
-  bus.emit(1,"paused");bus.playback(false);settleRecovery();assert cluster.calls==2;
-  bus.playback(true);settleRecovery();assert cluster.calls==3;
-  bus.emit(1,"other");m.source.change(3);settleRecovery();assert cluster.calls==3;
+  bus.emit(1,"paused");bus.playback(false);settleRecovery();assert cluster.calls==3;
+  bus.playback(true);settleRecovery();assert cluster.calls==4;
+  bus.emit(1,"other");m.source.change(3);settleRecovery();assert cluster.calls==4;
   assert hu.wakes==0 && m.music.plays==0;
-  controls.follow(false);Handler.drain();
+  controls.follow(false);Handler.drain();assert m.watch==null;
  }
  static void settleRecovery(){
   Handler.drain();for(int i=0;i<12;i++)Handler.advance(500);
@@ -647,16 +687,32 @@ public class AudioStartupTest {
  public String getInterfaceDescriptor(){return "com.incall.serversdk.source.ISourceManager";}public boolean transact(int o,Parcel d,Parcel r,int f){if(o==3)callback=d.readStrongBinder();if(o==5)r.writeInt(current);if(o==1){assert d.readInt()==2;switches++;current=2;}return true;}}
  static class Music extends Binder {Runnable onRead;boolean active=true,a2dp=true;int ops,last,plays,remote=2,profileReads;public String getInterfaceDescriptor(){return "com.incall.serversdk.bluetooth.music.IBluetoothMusicManager";}public boolean transact(int o,Parcel d,Parcel r,int f){if(o==2){r.writeInt(a2dp?1:0);return true;}if(o==3){profileReads++;r.writeInt(remote);return true;}if(o==8||o==9||o==11||o==12){ops++;last=o;if(o==8){plays++;active=true;}if(o==9)active=false;return true;}assert o==5;if(onRead!=null)onRead.run();r.writeInt(active?1:0);return true;}}
  static class Cluster extends Binder {
-  int calls;String payload;
+  int calls,delivered;boolean transportReady=true;String payload;
   public String getInterfaceDescriptor(){return "com.incall.serversdk.interactive.IDouInteractiveManager";}
   public boolean transact(int o,Parcel d,Parcel r,int f){
    assert o==37 && f==0;
-   calls++;payload=d.readString();
+   calls++;payload=d.readString();if(transportReady)delivered++;
    assert payload.contains("sourceType=20") && payload.contains("playStatus=2");
    return true;
   }
  }
- static class Manager extends Binder {Cluster cluster;Source source=new Source();Music music=new Music();public String getInterfaceDescriptor(){return "com.incall.serversdk.server.ISvrManager";}public boolean transact(int o,Parcel d,Parcel r,int f){String name=d.readString();r.writeStrongBinder(name.equals("com.incall.SOURCE_SERVICE")?source:name.equals("com.incall.double.INTERACTIVE_SERVICE")?cluster:music);return true;}}
+ static class Manager extends Binder {
+ IBinder watch;
+ void connection(boolean up)throws Exception{
+  Parcel d=Parcel.obtain();d.writeInt(up?1:0);
+  assert watch.transact(1,d,Parcel.obtain(),0);
+  Handler.drain();
+ }
+ Cluster cluster;Source source=new Source();Music music=new Music();public String getInterfaceDescriptor(){return "com.incall.serversdk.server.ISvrManager";}public boolean transact(int o,Parcel d,Parcel r,int f){String name=d.readString();
+ if(o==4 || o==5){
+  assert name.equals("com.incall.double.INTERACTIVE_SERVICE");
+  IBinder callback=d.readStrongBinder();
+  if(o==4){assert watch==null;watch=callback;}
+  else{assert watch==callback;watch=null;}
+  return true;
+ }
+ assert o==6;
+ r.writeStrongBinder(name.equals("com.incall.SOURCE_SERVICE")?source:name.equals("com.incall.double.INTERACTIVE_SERVICE")?cluster:music);return true;}}
  static void waitSelected(ChanganAudio channel)throws Exception {
   for(int n=0;n<250&&!channel.bluetoothNow();n++){Thread.sleep(5);Handler.drain();}
   assert channel.bluetoothNow();

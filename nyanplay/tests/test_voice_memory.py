@@ -113,7 +113,8 @@ stubs = {
     'android.os.Build': 'public class Build {public static final String FINGERPRINT="test-hu";}',
     'android.os.SystemClock': '''public class SystemClock {
  public static long elapsedRealtime(){return Handler.now;}
- public static void sleep(long t){Handler.now+=t;}
+ public static Runnable onRetry;
+ public static void sleep(long t){Handler.now+=t;if(t==200 && onRetry!=null)onRetry.run();}
 }''',
     'android.os.Looper': 'public class Looper {public static Looper getMainLooper(){return new Looper();}}',
     'android.os.Handler': '''public class Handler {
@@ -170,7 +171,8 @@ class PlaySettings extends Context {
 }
 class VoiceStock {
  static int refreshes;
- void refreshMic(){refreshes++;}
+ static Runnable duringRefresh;
+ void refreshMic(){refreshes++;if(duringRefresh!=null)duringRefresh.run();}
  static final String ORIGINAL="original";
  static boolean hasRecovery(android.content.SharedPreferences prefs){return prefs.contains(ORIGINAL)||prefs.contains("service");}
  static boolean interrupted(android.content.SharedPreferences prefs){return prefs.contains("service");}
@@ -240,8 +242,8 @@ class VoiceAudio {
  VoiceAudio(Context app,Runnable lost){this.lost=lost;}
  static final String DENIED="denied";
  String request(){requests++;if(failFocus)throw new IllegalStateException();if(denials>0){denials--;return DENIED;}return null;}
- short[] record(VoiceEngine asr,Consumer<Float> meter,BooleanSupplier waiting,boolean retryStart)throws Exception{
-  records++;
+ short[] record(VoiceEngine asr,Runnable ready,Consumer<Float> meter,BooleanSupplier waiting,boolean command,boolean retryStart)throws Exception{
+  ready.run();records++;
   if(tapWhen==3)lost.run(); // UI cancellation is queued behind this worker.
   if(tapWhen==2 && VoiceIsland.choice!=null){
    VoiceIsland.choice.accept(0);VoiceIsland.choice.accept(1);
@@ -585,6 +587,13 @@ public class MemoryTest {
   key(live);advance(0);
   assert VoiceService.enabled(live) && VoiceAudio.records==records && VoiceEngine.opens==VoiceEngine.closes;
   VoiceAudio.failFocus=false;
+  int attempts=VoiceAudio.requests;
+  VoiceStock.duringRefresh=live::onInterrupt;
+  key(live);advance(0);VoiceStock.duringRefresh=null;
+  assert VoiceAudio.records==records && VoiceAudio.requests==attempts;
+  android.os.SystemClock.onRetry=live::onInterrupt;
+  VoiceAudio.denials=1;key(live);advance(0);android.os.SystemClock.onRetry=null;
+  assert VoiceAudio.records==records && VoiceAudio.requests==attempts+1;
   int requested=VoiceAudio.requests,refreshes=VoiceStock.refreshes;
   VoiceAudio.denials=2;key(live);advance(0);
   assert VoiceAudio.records==records && VoiceAudio.requests==requested+2;
