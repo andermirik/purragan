@@ -122,7 +122,9 @@ public final class VoiceService extends AccessibilityService {
                 if(epoch==revision)status=reason;
             }catch(Exception e){
                 warn("restore",e);
-                status="Не удалось вернуть iFlytek. Проверьте доступ к ГУ и повторите.";
+                if(epoch==revision)status="Package operation unresolved".equals(e.getMessage())?
+                        "Результат переключения iFlytek не подтверждён. Повторите восстановление.":
+                        "Не удалось вернуть iFlytek. Проверьте доступ к ГУ и повторите.";
             }finally{if(epoch==revision)restoring=false;}
         });
     }
@@ -230,7 +232,10 @@ public final class VoiceService extends AccessibilityService {
                 });
             }catch(Exception e){
                 warn("switch",e);
-                ui.post(()->{if(current(epoch))off(this,"Не удалось отключить iFlytek. Проверьте локальный доступ к ГУ.");});
+                String reason="Stock key still bound".equals(e.getMessage())?"Кнопка руля всё ещё занята iFlytek.":
+                        "Stock access denied".equals(e.getMessage())?"ГУ отказало в доступе к управлению iFlytek.":
+                        "Отключение iFlytek не подтверждено. Проверьте локальный доступ к ГУ.";
+                ui.post(()->{if(current(epoch))off(this,reason);});
             }
         });
     }

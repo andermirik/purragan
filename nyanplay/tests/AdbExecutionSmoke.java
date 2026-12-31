@@ -19,12 +19,19 @@ public final class AdbExecutionSmoke {
                     socket.setSoTimeout(2000);
                     DataInputStream in=new DataInputStream(socket.getInputStream());
                     byte[] hello=new byte[24];
-                    in.readFully(hello);
-                    ByteBuffer h=ByteBuffer.wrap(hello).order(ByteOrder.LITTLE_ENDIAN);
-                    if(h.getInt()!=0x45545257) throw new AssertionError("Expected shell input");
-                    byte[] data=new byte[h.getInt(12)];
-                    in.readFully(data);
-                    if(!(script+"\n").equals(new String(data,"US-ASCII")))
+                    ByteArrayOutputStream scriptBytes=new ByteArrayOutputStream();
+                    while(scriptBytes.size()<script.length()+1){
+                        in.readFully(hello);
+                        ByteBuffer h=ByteBuffer.wrap(hello).order(ByteOrder.LITTLE_ENDIAN);
+                        if(h.getInt()!=0x45545257)throw new AssertionError("Expected shell input");
+                        byte[] data=new byte[h.getInt(12)];
+                        in.readFully(data);
+                        scriptBytes.write(data);
+                        if(scriptBytes.size()<=script.length())
+                            socket.getOutputStream().write(ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+                                .putInt(0x59414b4f).putInt(2).putInt(1).putInt(0).putInt(0).putInt(~0x59414b4f).array());
+                    }
+                    if(!(script+"\n").equals(scriptBytes.toString("US-ASCII")))
                         throw new AssertionError("Unexpected input");
                     byte[] out=(fixture+"\r\n").getBytes("US-ASCII");
                     int sum=0;
@@ -62,6 +69,10 @@ public final class AdbExecutionSmoke {
         reply("# NYAN_HOOK\nfixture", "NYAN_WIFI_RU_OK\r\nNYAN_HOOK READY_ENABLED", "NYAN_HOOK READY_ENABLED");
         reply("# NYAN_HOOK\nfixture", "NYAN_HOOK ROOT_REQUIRED", "NYAN_HOOK ROOT_REQUIRED");
         reply("# NYAN_INTERNET\nfixture", "NYAN_WIFI_RU_OK\r\nNYAN_INTERNET OK", "NYAN_INTERNET OK");
+        for(String result:new String[]{"ROOT_REQUIRED","{\"ok\":true}","{\"ok\":false}","{\"resident\":true}"}){
+            String expected="VOICE "+result;
+            reply("# VOICE\nfixture"+new String(new char[520]).replace((char)0,'x'),"NYAN_WIFI_RU_OK\r\nVOICE {}\r\n"+expected,expected);
+        }
         String clock="NYAN_TIME {\"zone\":\"Europe/Moscow\"}";
         reply("# NYAN_TIME\nfixture","NYAN_WIFI_RU_OK\r\n"+clock,clock);
         String eq="NYAN_BT_EQ {\"bt\":\"142|H T:49:00000001:00000003:44100:3 |142\"}";

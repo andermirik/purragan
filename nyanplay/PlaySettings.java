@@ -24,6 +24,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     private static final int GOLD=0xffffc476;
     private static final int MIC=4, INTERNET=6, VEHICLE=7, VOICE=8;
     private VoiceSettings assistant;
+    private VoiceSettings.Updates voiceUpdates;
     private SeatPanel seats;
     private static final int RAIL_WIDTH=318;
     // IDs are saved in instance state. The display order is independent of them.
@@ -252,6 +253,7 @@ public final class PlaySettings extends PhoneWindowActivity {
                 if(settingsActive)seats.resume();
             }
             if(page==VOICE)assistant.refresh();
+            if(page==5)voiceUpdates.refresh();
             if(page==INTERNET)refreshInternet();
             if(page==MIC)enterMic();
             if(page==0) { startCheck(); updateNetworkUi(); }
@@ -561,7 +563,13 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     boolean updatesVisible(){return page==5 && settingsActive;}
 
+    void openVoiceUpdates(){
+        tabs[5].performClick();
+        if(page==5)pages[5].scroll.scrollTo(0,0);
+    }
+
     private void updates(TextView sync){
+        voiceUpdates=new VoiceSettings.Updates(this);
         LinearLayout catalog=box(true);
         add(list,catalog,-1,8);
         releases=new UpdatePanel(this,screen,catalog,sync);
@@ -1401,7 +1409,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         if(page==VOICE)assistant.resume();
         if(page==VEHICLE)seats.resume();
         if(page==1)showEq();
-        if(page==5)releases.resume();
+        if(page==5){voiceUpdates.refresh();releases.resume();}
         if(page==MIC)enterMic();
         observed=false;
         checkNeeded=true;
@@ -1442,6 +1450,7 @@ public final class PlaySettings extends PhoneWindowActivity {
                 refreshSony();
             }
             if(page==VOICE)assistant.refresh();
+            if(page==5)voiceUpdates.refresh();
             if(page==INTERNET)refreshInternet();
             if(page!=0) {
                 screen.postDelayed(this,500);

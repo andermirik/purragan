@@ -150,12 +150,14 @@ import java.util.function.*;
 
 class PlaySettings extends Context {
  static final String PREFERENCES="test";
+ int visits;
+ void openVoiceUpdates(){visits++;}
  final LinearLayout toggle=new LinearLayout();
  final java.util.List<TextView> rows=new java.util.ArrayList<>();
  TextView state;
  LinearLayout switchRow(String title,boolean on,Switch control){return toggle;}
  TextView note(String text){
-  TextView v=new TextView();v.setText(text);if(state==null)state=v;return v;
+  TextView v=new TextView();v.setText(text);if(!rows.isEmpty() && rows.size()==2)state=v;return v;
  }
  TextView row(String name,String value,Runnable tap){
   TextView v=new TextView();v.setText(value);v.parent=new LinearLayout();
@@ -430,11 +432,14 @@ public class MemoryTest {
  static void settings()throws Exception{
   PlaySettings host=new PlaySettings();
   VoicePack.files.bytes=286400000;
+  VoiceSettings.Updates updates=new VoiceSettings.Updates(host);
   VoiceSettings page=new VoiceSettings(host);
-  TextView recover=host.rows.get(0),download=host.rows.get(1),discard=host.rows.get(2);
+  TextView recover=host.rows.get(2),download=host.rows.get(0),discard=host.rows.get(1);
+  host.rows.get(3).parent.tap();host.toggle.tap();
+  assert host.visits==2 && VoicePack.downloads==0;
   assert download.text.startsWith("Скачать") && !VoiceService.enabled(host);
   VoicePack.files.installed=true;VoicePack.files.bytes=153120;
-  page.refresh();
+  page.refresh();updates.refresh();
   assert download.text.equals("Докачать · 0,15 МБ"):download.text;
   download.parent.tap();
   assert NyanDialog.action.equals("Докачать") && NyanDialog.message.contains("0,15 МБ");
@@ -454,15 +459,15 @@ public class MemoryTest {
   VoiceStock.failRestore=true;
   CountDownLatch resume=new CountDownLatch(1);
   Future<Boolean> blocked=worker.submit(()->resume.await(5,TimeUnit.SECONDS));
-  VoiceService.sync(host);page.refresh();
+  VoiceService.sync(host);page.refresh();updates.refresh();
   assert VoiceService.restoring() && !host.toggle.enabled && !download.parent.enabled;
   assert discard.parent.visibility==View.GONE || !discard.parent.enabled;
-  resume.countDown();assert blocked.get();advance(0);page.refresh();
+  resume.countDown();assert blocked.get();advance(0);page.refresh();updates.refresh();
   assert !VoiceService.restoring() && host.state.text.contains("Не удалось вернуть iFlytek");
   assert !host.toggle.enabled && recover.parent.visibility==View.VISIBLE;
-  VoiceStock.failRestore=false;recover.parent.tap();advance(0);page.refresh();
+  VoiceStock.failRestore=false;recover.parent.tap();advance(0);page.refresh();updates.refresh();
   assert recover.parent.visibility==View.GONE && download.parent.enabled;
-  VoicePack.files.bytes=0;page.refresh();
+  VoicePack.files.bytes=0;page.refresh();updates.refresh();
   assert !VoiceService.enabled(host) && host.toggle.enabled && download.text.startsWith("Удалить");
   assert !host.state.text.contains("Докачайте") && !host.state.text.contains("микрофон");
  }

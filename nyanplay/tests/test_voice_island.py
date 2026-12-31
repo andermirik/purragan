@@ -221,6 +221,8 @@ public class IslandTest {
   assert labels.containsAll(Arrays.asList("Лобовое стекло","Обдув лобового","Заднее стекло","Выкл."));
   island.result("status:range wheel:on","Запас хода · 240 км");inspect(wm);
   assert labels.contains("Обогрев руля") && labels.contains("Запас хода · 240 км");
+  island.result("seated:2 seat:driver:1","hidden");inspect(wm);
+  assert labels.containsAll(Arrays.asList("Профиль кресла 2","Уже установлен","Подогрев 1"));
   island.result("recall:2 seat:driver:1","hidden");inspect(wm);
   assert labels.containsAll(Arrays.asList("Профиль кресла 2","Команда принята","Подогрев 1"));
   row.children.get(0).draw();

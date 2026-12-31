@@ -59,9 +59,10 @@ final class VoiceStock {
                 return false;
             }
             reply=change("disable-user",true,valid);
-            if(!"UNCERTAIN".equals(reply))clearPending();
-            if(state()!=COMPONENT_ENABLED_STATE_DISABLED_USER || "FAILED".equals(reply) || "UNCERTAIN".equals(reply))
-                throw new IOException("Stock disable not confirmed");
+            boolean applied=state()==COMPONENT_ENABLED_STATE_DISABLED_USER;
+            if(applied || !"UNCERTAIN".equals(reply))clearPending();
+            if(!applied || "FAILED".equals(reply) || "ROOT_REQUIRED".equals(reply))
+                throw new IOException("ROOT_REQUIRED".equals(reply)?"Stock access denied":"Stock disable not confirmed");
         }else reply=change(null,true,valid);
         // Persistent firmware can keep the process alive even after the package is
         // disabled. A competing accessibility binding, however, cannot be shared.
@@ -120,6 +121,7 @@ final class VoiceStock {
         String result=DeviceShell.readData(app,script+"echo 'VOICE {\"ok\":true}'\n","VOICE",12,valid);
         if("{\"ok\":true}".equals(result))return "OK";
         if("{\"resident\":true}".equals(result))return "RESIDENT";
+        if("ROOT_REQUIRED".equals(result))return result;
         if("CANCELLED".equals(result))return "FAILED"; // DeviceShell cancelled before dispatch.
         Log.w("Purragan","Voice package change unconfirmed");
         return "{\"ok\":false}".equals(result)?"FAILED":"UNCERTAIN";

@@ -55,6 +55,7 @@ final class VoiceActions {
         private volatile boolean reached;
         SeatMove(int target){this.target=target;}
         void observed(int position){if(position==target)reached=true;}
+        boolean reached(){return reached;}
         boolean pending(){
             return !reached && SystemClock.elapsedRealtime()-startedAt<SEAT_RECHECK_MS[SEAT_RECHECK_MS.length-1];
         }
@@ -100,7 +101,12 @@ final class VoiceActions {
         VoiceActions plan=new VoiceActions(context,car,valid);
         try {
             String[] display=plan.prepare(packet);
-            return new Result(plan.execute(),String.join(" ",display));
+            String outcome=plan.execute();
+            if(plan.ownsSeat && !plan.seatAccepted){
+                for(int i=0;i<display.length;i++)if(display[i].startsWith("recall:"))
+                    display[i]="seated:"+display[i].substring(7);
+            }
+            return new Result(outcome,String.join(" ",display));
         } catch(Refusal refused){
             return new Result(plan.failure(refused.getMessage()),"");
         } catch(Exception | LinkageError failure){
@@ -420,10 +426,20 @@ final class VoiceActions {
         // Preflight every target before registering. Stop the rest of the
         // packet if the driving state or the DSM response disallows recall.
         writes.add(0,()->{
+            SeatMove prior=lastSeatMove;
+            boolean crossing=prior!=null && prior.pending() && prior.target!=position;
+            if(!crossing && readSeat()==position){
+                // Even reapplying the same coordinates can lift the lowest seat.
+                SeatMove confirmed=new SeatMove(position);
+                confirmed.observed(position);
+                lastSeatMove=confirmed;
+                labels.add("Профиль "+slot+" · Уже установлен");
+                return;
+            }
             exchangeSeat(position);
             seatAccepted=true;
+            labels.add("Профиль "+slot+" · Команда принята");
         });
-        labels.add("Профиль "+slot+" · Команда принята");
     }
 
     private void parked()throws Exception{

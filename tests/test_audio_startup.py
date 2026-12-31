@@ -149,7 +149,7 @@ public class AudioStartupTest {
  // UNI-V platformservice.a.b registers type 2 once but posts its cached
  // AvrcpMediaInfo to all listeners on each register, even the same binder.
  static class MusicBus extends Binder {
-  IBinder listener;String cache="first",display,artist="artist",album="record",shownArtist,shownAlbum;int requests,releases,rejections;boolean accepting=true,notifying,loseReply;
+  IBinder listener;String cache="first",display,artist="artist",album="record",shownArtist,shownAlbum;int requests,releases,rejections;boolean accepting=true,notifying,loseReply,silent;
   public String getInterfaceDescriptor(){return "com.iflytek.autofly.bluetoothservice.aidl.IBluetoothServiceAIDL";}
   public boolean transact(int op,Parcel d,Parcel r,int f)throws RemoteException {
    assert !notifying:"reentrant call during synchronous listener callback";
@@ -157,7 +157,7 @@ public class AudioStartupTest {
    if(op==1){
     assert listener==null || listener==token;
     if(rejections>0){rejections--;r.writeInt(-1);return true;}
-    listener=token;requests++;emit(1,cache);
+    listener=token;requests++;if(!silent)emit(1,cache);
     if(loseReply){loseReply=false;throw new RemoteException();}
    } else {assert op==2 && listener==token;listener=null;releases++;}
    r.writeInt(0);return true;
@@ -482,6 +482,25 @@ public class AudioStartupTest {
   assert hu.playerUnbinds==4;int end=stock.queries;
   stale.onServiceConnected(null,stock);settleRecovery();assert stock.queries==end;
  }
+ static void missingTitle()throws Exception {
+  for(String source:new String[]{"26","01","other"}){
+   Context hu=new Context();hu.trackAvailable=hu.playerAvailable=true;
+   StockTrack tracks=new StockTrack(hu,new Handler(),()->true,()->true,()->false,new java.util.concurrent.atomic.AtomicLong());
+   tracks.follow(true);
+   MusicBus bus=new MusicBus();bus.silent=true;
+   hu.tracks.onServiceConnected(null,bus);Handler.drain();
+   assert bus.requests==1;
+   Remote stock=new Remote();stock.route=source;stock.music=bus;
+   hu.player.onServiceConnected(null,stock);Handler.drain();
+   tracks.projectionChanged(false);
+   bus.silent=false;bus.accepting=false;settleRecovery();
+   assert bus.requests==(source.equals("26")?2:1):bus.requests;
+   bus.accepting=true;tracks.projectionChanged(true);settleRecovery();
+   if(source.equals("26"))assert "first".equals(bus.display) && bus.requests==3;
+   else assert bus.requests==1;
+   tracks.close();Handler.drain();
+  }
+ }
  static void trackTest()throws Exception {
   Context hu=new Context();hu.trackAvailable=hu.playerAvailable=true;
   Manager m=new Manager();ServiceManager.manager=m;m.music.active=true;
@@ -713,7 +732,7 @@ public class AudioStartupTest {
   playManager.source.change(2);assert playManager.music.plays==1;
   playManager.music.active=false;optin.foreground(false);optin.foreground(true);Handler.drain();
   assert playManager.music.plays==1;optin.follow(false);Handler.drain();
-  recoveryTest();trackTest();registrationTest();coldPlayerTest();
+  recoveryTest();missingTitle();trackTest();registrationTest();coldPlayerTest();
   System.out.println("OK saved BT source: late, stale, refused, duplicate and cancelled confirmations, one read per projection");
   System.out.println("OK MediaGroup cold bind, playback guards, cleanup, no source, focus or play requests");
   System.out.println("OK Bluetooth recovery: late start, reconnect, pause, CURRENT/IDLE/STALE, zero transport/focus commands");

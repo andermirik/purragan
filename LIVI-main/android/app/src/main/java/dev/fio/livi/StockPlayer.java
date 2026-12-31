@@ -195,6 +195,10 @@ final class StockPlayer {
             if(!"26".equals(source))return Status.OTHER;
             String[] now=(String[])query(b,AUDIO);
             if(now==null)return Status.UNKNOWN;
+            // The first AVRCP notification can be missing. Replay only if
+            // the confirmed Bluetooth player has no title of its own.
+            if(title==null || title.isEmpty())
+                return now[0]==null || now[0].isEmpty()?Status.STALE:Status.CURRENT;
             return title.equals(now[0]) && (artist==null || artist.isEmpty() || artist.equals(now[1]))
                     && (album==null || album.isEmpty() || album.equals(now[2]))
                     ?Status.CURRENT:Status.STALE;

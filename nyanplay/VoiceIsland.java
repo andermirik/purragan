@@ -327,6 +327,7 @@ final class VoiceIsland {
             detail=off?"Выкл.":"Включён";
             switch(kind){
                 case "wheel":caption="Обогрев руля";break;
+                case "seated":caption="Профиль кресла "+value;detail="Уже установлен";break;
                 case "recall":caption="Профиль кресла "+value;detail="Команда принята";break;
                 case "seat":
                     caption=VoiceNluQuestion.seatLabel(places);
@@ -386,7 +387,7 @@ final class VoiceIsland {
                 case "seat":case "ventilation":
                     chair(c);
                     break;
-                case "recall":
+                case "seated":case "recall":
                     chair(c);
                     p.setStyle(Paint.Style.STROKE);
                     arrow(c,23,15,42,15);

@@ -69,11 +69,12 @@ import java.io.IOException;
 class PlaySettings {static final String PREFERENCES="test";}
 class DeviceShell {
  static int writes;
- static boolean late,deny,resident;
+ static boolean late,deny,resident,lost,noRoot;
  static String readData(Context c,String script,String header,int time,java.util.function.BooleanSupplier valid){
   assert !script.contains("force-stop") && !script.contains("--user current") && !script.contains("kill ");
   assert header.equals("VOICE");
   if(!valid.getAsBoolean())return "CANCELLED";
+  if(noRoot)return "ROOT_REQUIRED";
   if(script.contains("pm ")){
    assert script.contains("--user 10 "+VoiceStock.PACKAGE+" ");
    assert c.prefs.contains(VoiceStock.ORIGINAL);
@@ -81,7 +82,7 @@ class DeviceShell {
    if(deny)return "{\\"ok\\":false}";
    if(script.contains("disable-user")){
     if(late){android.os.SystemClock.delayed=()->c.pm.state=3;return "TIMEOUT";}
-    c.pm.state=3;
+    c.pm.state=3;if(lost)return "OUTPUT_UNCONFIRMED";
    }else if(script.contains("default-state"))c.pm.state=0;
    else if(script.contains("pm enable "))c.pm.state=1;
    else throw new AssertionError();
@@ -139,6 +140,14 @@ public class StockTest {
   try{s.restore();throw new AssertionError();}catch(IOException expected){assert c.prefs.contains(VoiceStock.ORIGINAL);}
   afterDeadline.run();DeviceShell.late=false;
   new VoiceStock(c).restore();assert c.pm.state==0 && c.prefs.isEmpty();
+  DeviceShell.noRoot=true;
+  long deniedAt=android.os.SystemClock.elapsedRealtime();
+  try{s.take(()->true);throw new AssertionError();}
+  catch(IOException expected){assert expected.getMessage().equals("Stock access denied");}
+  s.restore();assert c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==deniedAt;
+  DeviceShell.noRoot=false;
+  DeviceShell.lost=true;assert s.take(()->true) && c.pm.state==3;
+  DeviceShell.lost=false;s.restore();assert c.pm.state==0 && c.prefs.isEmpty();
   DeviceShell.resident=true;assert s.take(()->true);
   DeviceShell.resident=false;DeviceShell.deny=true;
   try{s.restore();throw new AssertionError();}catch(IOException expected){assert c.prefs.contains(VoiceStock.ORIGINAL);}

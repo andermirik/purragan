@@ -66,6 +66,7 @@ final class StockTrack {
 
     void disconnected() {
         started=paused=false;
+        last=null;
         cancelChecks();
     }
 
@@ -79,10 +80,9 @@ final class StockTrack {
     // the queued title check. Never broadcast a replay just to read status.
     void projectionChanged(boolean visible) {
         if(!visible)player.cancelWake();
-        if(player.canWake() && subscribed) {
-            worker.removeCallbacks(recover);
-            if(visible)playerChanged();
-        }
+        if(!subscribed)return;
+        if(!visible && !player.connected())worker.removeCallbacks(recover);
+        if(visible && (player.canWake() || player.connected()))playerChanged();
     }
 
     private void playerChanged() {scheduleCheck(1000);}
@@ -92,7 +92,7 @@ final class StockTrack {
         worker.removeCallbacks(verify);
         retryStart=started;
         if(closed || !active || paused)return;
-        if(player.connected() && last!=null)worker.postDelayed(recover,delay);
+        if(player.connected())worker.postDelayed(recover,delay);
         else if(player.canWake() && subscribed)worker.postDelayed(recover,1000);
     }
 
@@ -100,7 +100,7 @@ final class StockTrack {
         if(closed || !active || paused || !subscribed)return;
         boolean cold=!player.connected();
         if(cold && (!repair || !player.canWake()))return;
-        if(!cold && (last==null || last[0]==null || "".equals(last[0])))return;
+        if(listener==null || listener.pauseQueued)return;
         if(cold ? !canWake.getAsBoolean() : !allowed.getAsBoolean() || !playing.getAsBoolean()) {
             // The start event can precede the HU's playing state.
             if(repair && retryStart) {
@@ -114,11 +114,16 @@ final class StockTrack {
                     && listener!=null && !listener.pauseQueued && service!=null && service.isBinderAlive());
             return;
         }
-        StockPlayer.Status status=player.status((String)last[0],(String)last[1],(String)last[2]);
+        StockPlayer.Status status=last==null?player.status(null,null,null):
+                player.status((String)last[0],(String)last[1],(String)last[2]);
         Log.i("NyanAudio","Stock metadata "+(repair?"check ":"result ")+status);
-        if(repair && (status==StockPlayer.Status.STALE || status==StockPlayer.Status.IDLE)
-                && allowed.getAsBoolean() && playing.getAsBoolean() && transact(REGISTER))
-            worker.postDelayed(verify,500);
+        boolean missing=last==null || last[0]==null || "".equals(last[0]);
+        if(repair && (status==StockPlayer.Status.STALE || (!missing && status==StockPlayer.Status.IDLE))
+                && allowed.getAsBoolean() && playing.getAsBoolean() && !listener.pauseQueued){
+            listener.replaying=missing;
+            try{if(transact(REGISTER))worker.postDelayed(verify,500);}
+            finally{listener.replaying=false;}
+        }
     }
 
     private void request() {
@@ -142,7 +147,7 @@ final class StockTrack {
                 failures=0;
                 // An earlier attempt may have delivered the track but lost
                 // its reply. The repeated callback is then a duplicate.
-                if(last!=null || player.canWake())scheduleCheck(500);
+                if(player.connected() || player.canWake())scheduleCheck(500);
                 return;
             }
         }
@@ -201,7 +206,7 @@ final class StockTrack {
     private static final class Listener extends Binder {
         volatile StockTrack owner;
         // A confirmation may be ahead of the pause on the worker queue.
-        volatile boolean pauseQueued;
+        volatile boolean pauseQueued,replaying;
         Listener(StockTrack owner){this.owner=owner;}
         @Override protected boolean onTransact(int op,Parcel data,Parcel reply,int flags) throws RemoteException {
             if(op==INTERFACE_TRANSACTION){reply.writeString(CALLBACK);return true;}
@@ -216,8 +221,11 @@ final class StockTrack {
                 });
             } else if(current!=null && op==AVRCP && data.readInt()==1 && data.readInt()!=0) {
                 Object[] track={data.readString(),data.readString(),data.readString(),data.readLong()};
+                boolean replay=replaying;
                 current.worker.post(()->{
-                    if(current.listener==this)current.changed(track);
+                    if(current.listener!=this)return;
+                    if(replay)current.last=track; // already followed by verify, never request another replay
+                    else current.changed(track);
                 });
             }
             if(reply!=null)reply.writeNoException();

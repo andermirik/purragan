@@ -147,8 +147,15 @@ final class SeatPanel {
             update();
         }
         if(VoiceActions.seatInUse())return;
+        boolean fresh=!needsCheck && move!=null && move!=checkedMove && move.reached();
         checkedMove=move;
         needsCheck=false;
+        if(fresh){
+            ++request;
+            activeSlot=SeatProfiles.match(positions,move.target);
+            update();
+            return;
+        }
         if(move!=null && move.pending()){
             if(SeatProfiles.match(positions,move.target)==0)return;
         }else if(!SeatProfiles.canMatch(positions))return;

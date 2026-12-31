@@ -271,6 +271,7 @@ final class AdbProbe {
     private static String execute(Socket socket,DataInputStream in,OutputStream out,
                                   int remote,String script) throws Exception {
         byte[] bytes=ascii(script+"\n");
+        boolean voice=script.startsWith("# VOICE\n");
         String dataHeader=script.startsWith("# NYAN_TIME\n")?"NYAN_TIME":
                 script.startsWith("# NYAN_BT_EQ\n")?"NYAN_BT_EQ":
                 script.startsWith("# "+StockPreference.HEADER+"\n")?StockPreference.HEADER:null;
@@ -300,6 +301,11 @@ final class AdbProbe {
             int end=text.lastIndexOf('\n');
             if(end<0) continue;
             for(String line:text.substring(0,end+1).split("\r?\n")) {
+                if(voice){
+                    if(line.equals("VOICE ROOT_REQUIRED") || line.equals("VOICE {\"ok\":true}") ||
+                            line.equals("VOICE {\"ok\":false}") || line.equals("VOICE {\"resident\":true}"))return line;
+                    continue;
+                }
                 if(dataHeader!=null) {
                     if(line.startsWith(dataHeader+" {") && line.endsWith("}"))return line;
                     continue;
