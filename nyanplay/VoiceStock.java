@@ -1,6 +1,10 @@
 package dev.univ.nyanplay;
 
 import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.Intent;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.view.accessibility.AccessibilityManager;
 import android.provider.Settings;
@@ -16,6 +20,7 @@ import static android.content.pm.PackageManager.*;
 final class VoiceStock {
     static final String PACKAGE="com.iflytek.cutefly.speechclient.hmi";
     static final String ORIGINAL="voice_stock_original";
+    private static final String MIC="voice_stock_mic";
     private static final String PENDING="voice_stock_pending";
     private static final String SERVICE="voice_stock_service";
     private static final String DETACHING="voice_stock_detaching";
@@ -50,7 +55,7 @@ final class VoiceStock {
     }
 
     static boolean hasRecovery(SharedPreferences prefs){
-        return prefs.contains(ORIGINAL) || prefs.contains(SERVICE);
+        return prefs.contains(ORIGINAL) || prefs.contains(SERVICE) || prefs.contains(MIC);
     }
 
     private int registration(){
@@ -115,6 +120,23 @@ final class VoiceStock {
         if(registration()!=0)throw new IOException("Stock service not detached");
     }
 
+    // 281RU SDKLoader registers this receiver in the persistent process.
+    // Wait on the voice worker for dispatch, not an acknowledgement of PCM release.
+    private void signal(boolean take)throws Exception{
+        Intent intent=new Intent("com.njda.carplay.broadcast").setPackage(PACKAGE)
+                .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
+                .putExtra("notification",take?"mic_request":"mic_release");
+        CountDownLatch dispatched=new CountDownLatch(1);
+        app.sendOrderedBroadcast(intent,null,new BroadcastReceiver(){
+            @Override public void onReceive(Context context,Intent result){dispatched.countDown();}
+        },null,0,null,null);
+        if(!dispatched.await(1500,TimeUnit.MILLISECONDS))throw new IOException("Stock microphone dispatch timed out");
+    }
+
+    void refreshMic()throws Exception{
+        if(prefs.contains(MIC))signal(true);
+    }
+
     boolean take(BooleanSupplier valid)throws Exception{
         if(!valid.getAsBoolean())return false;
         if(prefs.getBoolean(DETACHING,false))throw new IOException("Service operation unresolved");
@@ -122,9 +144,14 @@ final class VoiceStock {
         if(previous<0)return false;
         detach(valid);
         if(!valid.getAsBoolean())return false;
-        if(state()!=previous)throw new IOException("Stock state changed");
         boolean disabled=previous==COMPONENT_ENABLED_STATE_DISABLED_USER ||
                 previous==COMPONENT_ENABLED_STATE_DISABLED || previous==COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED;
+        if(!prefs.contains(MIC) && !prefs.edit().putBoolean(MIC,true).commit())
+            throw new IOException("Microphone journal unavailable");
+        if(!valid.getAsBoolean())return false;
+        refreshMic();
+        if(!valid.getAsBoolean())return false;
+        if(state()!=previous)throw new IOException("Stock state changed");
         String reply;
         if(!disabled){
             if(previous!=COMPONENT_ENABLED_STATE_ENABLED && previous!=COMPONENT_ENABLED_STATE_DEFAULT)
@@ -149,8 +176,15 @@ final class VoiceStock {
     }
 
     void restore()throws Exception {
-        restorePackage();
-        restoreService();
+        try{
+            restorePackage();
+            restoreService();
+        }finally{
+            if(prefs.contains(MIC)){
+                signal(false);
+                if(!prefs.edit().remove(MIC).commit())throw new IOException("Microphone journal retained");
+            }
+        }
     }
 
     private void restoreService()throws Exception{

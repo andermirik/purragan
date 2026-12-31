@@ -377,6 +377,8 @@ final class RaceAudio {
                 try {
                     IBinder manager=(IBinder)Class.forName("android.os.ServiceManager")
                             .getMethod("getService",String.class).invoke(null,"com.incall.SVR_MNG_SERVICE");
+                    tracks.clusterManager=manager;
+                    tracks.projectionReady=()->!done && foreground && focused;
                     source=server(manager,"com.incall.SOURCE_SERVICE");
                     music=server(manager,"com.incall.bluetooth.music");
                     if(source==null || music==null)throw new RemoteException();
@@ -516,7 +518,7 @@ final class RaceAudio {
         return new Handler(thread.getLooper());
     }
 
-    private static IBinder server(IBinder manager,String name) throws RemoteException {
+    static IBinder server(IBinder manager,String name) throws RemoteException {
         if(manager==null)return null;
         Parcel data=Parcel.obtain(),reply=Parcel.obtain();
         try {

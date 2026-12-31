@@ -109,7 +109,7 @@ stubs = {
  public int getAction(){return action;}
  public int getRepeatCount(){return 0;}
 }''',
-    'android.util.Log': 'public class Log {public static int w(String k,String s){return 0;}}',
+    'android.util.Log': 'public class Log {public static int i(String k,String s){return 0;}public static int w(String k,String s){return 0;}}',
     'android.os.Build': 'public class Build {public static final String FINGERPRINT="test-hu";}',
     'android.os.SystemClock': '''public class SystemClock {
  public static long elapsedRealtime(){return Handler.now;}
@@ -169,6 +169,8 @@ class PlaySettings extends Context {
  void startActivity(android.content.Intent intent){throw new AssertionError();}
 }
 class VoiceStock {
+ static int refreshes;
+ void refreshMic(){refreshes++;}
  static final String ORIGINAL="original";
  static boolean hasRecovery(android.content.SharedPreferences prefs){return prefs.contains(ORIGINAL)||prefs.contains("service");}
  static boolean interrupted(android.content.SharedPreferences prefs){return prefs.contains("service");}
@@ -180,7 +182,7 @@ class VoiceStock {
  boolean take(BooleanSupplier valid){
   assert valid.getAsBoolean();takes++;
   if(afterTake!=null)afterTake.run();
-  return false;
+  return true;
  }
  void restore()throws IOException{
   restores++;
@@ -228,14 +230,17 @@ class VoiceEngine {
  File prompt(String text){return new File("prompt");}
 }
 class VoiceAudio {
+ boolean available(){return true;}
  static int requests,records;
  static CountDownLatch recording,resume;
  static int tapWhen,signals,prompts;
  static boolean failFocus;
+ static int denials;
  final Runnable lost;
  VoiceAudio(Context app,Runnable lost){this.lost=lost;}
- boolean request(){requests++;if(failFocus)throw new IllegalStateException();return true;}
- short[] record(VoiceEngine asr,Consumer<Float> meter,BooleanSupplier waiting)throws Exception{
+ static final String DENIED="denied";
+ String request(){requests++;if(failFocus)throw new IllegalStateException();if(denials>0){denials--;return DENIED;}return null;}
+ short[] record(VoiceEngine asr,Consumer<Float> meter,BooleanSupplier waiting,boolean retryStart)throws Exception{
   records++;
   if(tapWhen==3)lost.run(); // UI cancellation is queued behind this worker.
   if(tapWhen==2 && VoiceIsland.choice!=null){
@@ -580,7 +585,12 @@ public class MemoryTest {
   key(live);advance(0);
   assert VoiceService.enabled(live) && VoiceAudio.records==records && VoiceEngine.opens==VoiceEngine.closes;
   VoiceAudio.failFocus=false;
+  int requested=VoiceAudio.requests,refreshes=VoiceStock.refreshes;
+  VoiceAudio.denials=2;key(live);advance(0);
+  assert VoiceAudio.records==records && VoiceAudio.requests==requested+2;
+  VoiceAudio.denials=1;
   dialog(live,0,"wheel:on");
+  assert VoiceAudio.requests==requested+4 && VoiceStock.refreshes==refreshes+2;
   assert VoiceActions.calls==before+3;
   signals=VoiceAudio.signals;
   dialog(live,0,"recall:2");

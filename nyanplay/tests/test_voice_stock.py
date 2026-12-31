@@ -15,8 +15,28 @@ public class Settings {
 public class ServiceInfo {
  public String packageName="com.iflytek.cutefly.speechclient.hmi",name=packageName+".MyAccessibilityService";
 }""",
+'android/content/Intent.java': '''package android.content;
+public class Intent {
+ public static final int FLAG_RECEIVER_REGISTERED_ONLY=1;
+ String event;
+ public Intent(String action){assert action.equals("com.njda.carplay.broadcast");}
+ public Intent setPackage(String p){assert p.equals("com.iflytek.cutefly.speechclient.hmi");return this;}
+ public Intent addFlags(int f){assert f==1;return this;}
+ public Intent putExtra(String k,String v){assert k.equals("notification");event=v;return this;}
+}''',
+'android/content/BroadcastReceiver.java': '''package android.content;
+public abstract class BroadcastReceiver { public abstract void onReceive(Context c,Intent i); }''',
 'android/content/Context.java': '''package android.content;
 public class Context {
+ public int requests,releases;
+ public boolean failRelease,external;
+ public void sendOrderedBroadcast(Intent i,String perm,BroadcastReceiver end,Object h,int code,String data,Object extras){
+  assert prefs.contains("voice_stock_mic");
+  if(i.event.equals("mic_request"))requests++;
+  else {assert i.event.equals("mic_release");if(failRelease)throw new SecurityException();releases++;}
+  if(external)pm.state=2;
+  end.onReceive(this,i);
+ }
  public String list="other/.First:dev.univ.nyanplay/.VoiceService";
  public Context getContentResolver(){return this;}
  public SharedPreferences prefs=new SharedPreferences();
@@ -124,6 +144,7 @@ class DeviceShell {
    writes++;
    if(deny)return "{\\"ok\\":false}";
    if(script.contains("disable-user")){
+    assert c.requests>0;
     assert !c.am.competing && !c.list.contains("MyAccessibilityService");
     if(late){android.os.SystemClock.delayed=()->c.pm.state=3;return "TIMEOUT";}
     c.pm.state=3;if(lost)return "OUTPUT_UNCONFIRMED";
@@ -143,20 +164,32 @@ public class StockTest {
    s.take(()->true);s.take(()->true);
    boolean ours=initial==0||initial==1;
    assert c.pm.state==(ours?3:initial) && DeviceShell.writes==(ours?1:0);
+   if(initial>=0){
+    assert c.requests==2;
+    c.failRelease=true;
+    try{new VoiceStock(c).restore();throw new AssertionError();}
+    catch(SecurityException expected){assert VoiceStock.hasRecovery(c.prefs);}
+    c.failRelease=false;
+   }
    new VoiceStock(c).restore();s.restore();
+   assert c.releases==(initial>=0?1:0);
    assert c.pm.state==initial && DeviceShell.writes==(ours?2:0) && c.prefs.isEmpty();
   }
   Context c=new Context();VoiceStock s=new VoiceStock(c);
   DeviceShell.writes=0;
   long before=android.os.SystemClock.elapsedRealtime();
+  c.external=true;
+  try{s.take(()->true);throw new AssertionError();}
+  catch(IOException expected){assert DeviceShell.writes==0 && !c.prefs.contains(VoiceStock.ORIGINAL);}
+  s.restore();assert c.pm.state==2 && c.prefs.isEmpty();c.external=false;c.pm.state=0;
   int[] checks={0};
-  s.take(()->++checks[0]<=3); // Cancel after the journal commit, before any pm request.
+  s.take(()->++checks[0]<=5); // Cancel after the journal commit, before any pm request.
   assert DeviceShell.writes==0 && c.prefs.contains(VoiceStock.ORIGINAL);
   new VoiceStock(c).restore();
   assert c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==before;
   checks[0]=0;
   // The transport can observe cancellation while waiting to dispatch the first write.
-  try{s.take(()->++checks[0]<=4);throw new AssertionError();}
+  try{s.take(()->++checks[0]<=6);throw new AssertionError();}
   catch(IOException expected){assert DeviceShell.writes==0 && c.prefs.contains(VoiceStock.ORIGINAL);}
   new VoiceStock(c).restore();
   assert c.pm.state==0 && c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==before;

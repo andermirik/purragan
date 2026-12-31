@@ -229,13 +229,13 @@ public final class VoiceService extends AccessibilityService {
         worker.execute(()->{
             try{
                 if(!currentWithMic(epoch))return;
-                boolean resident=new VoiceStock(this).take(()->current(epoch));
+                stockResident=new VoiceStock(this).take(()->current(epoch));
                 ui.post(()->{
                     if(!currentWithMic(epoch))return;
                     prefs(this).edit().putString(VERIFIED,Build.FINGERPRINT).apply();
                     armed=true;
                     control.prepare(false);
-                    status=resident?"Готов. Пакет iFlytek отключён, выгрузка процесса не подтверждена.":
+                    status=stockResident?"Проверьте микрофон. Нажмите кнопку на руле и скажите команду.":
                             "Готов. Нажмите кнопку микрофона на руле.";
                     idle();
                 });
@@ -354,11 +354,11 @@ public final class VoiceService extends AccessibilityService {
             }
             if(listening.getAsBoolean()){
                 post(ticket,island::listening);
-                try{pcm=audio.record(source.asr,value->post(ticket,()->island.level(value)),listening);}
+                try{pcm=audio.record(source.asr,value->post(ticket,()->island.level(value)),listening,stockResident && question==null);}
                 catch(IOException | IllegalStateException unavailable){
                     if(listening.getAsBoolean()){
                         warn("capture",unavailable);
-                        finish(ticket,"Микрофон занят");
+                        finish(ticket,audio.available()?"Микрофон занят":"Микрофон занят связью");
                         return null;
                     }
                 }
@@ -367,9 +367,13 @@ public final class VoiceService extends AccessibilityService {
         if(!valid.getAsBoolean())return null;
         post(ticket,island::processing);
         if(selected>=0)return source.nlu.select(selected);
+        if(stockResident && pcm!=null && question==null)
+            post(ticket,()->status="Готов. Нажмите кнопку микрофона на руле.");
         String text=pcm==null?"":source.asr.recognize(pcm);
         return valid.getAsBoolean()?source.nlu.accept(text):null;
     }
+
+    private volatile boolean stockResident;
 
     private void session(long ticket){
         AtomicBoolean focusLost=new AtomicBoolean();
@@ -380,8 +384,24 @@ public final class VoiceService extends AccessibilityService {
             post(ticket,this::cancel);
         });
         try{
-            if(!audio.request()){
-                finish(ticket,"Звуковой канал занят");
+            if(audio.available()){
+                try{new VoiceStock(this).refreshMic();}
+                catch(Exception failure){
+                    warn("stock microphone",failure);
+                    finish(ticket,"Не удалось освободить микрофон iFlytek");
+                    return;
+                }
+            }
+            if(!valid.getAsBoolean())return;
+            String refusal=audio.request();
+            if(VoiceAudio.DENIED.equals(refusal) && stockResident && valid.getAsBoolean() && audio.available()){
+                SystemClock.sleep(200);
+                if(!valid.getAsBoolean())return;
+                refusal=audio.request();
+            }
+            if(refusal!=null){
+                android.util.Log.i("Purragan","Voice request refused "+refusal);
+                finish(ticket,refusal);
                 return;
             }
             VoiceEngine source;

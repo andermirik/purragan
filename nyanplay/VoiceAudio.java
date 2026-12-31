@@ -13,32 +13,64 @@ import java.util.function.Consumer;
 final class VoiceAudio {
     private static final int RATE=16000, FRAME=512;
     private final AudioManager audio;
-    private final AudioManager.OnAudioFocusChangeListener focus;
+    private final AudioFocusRequest focus;
+    private final AudioAttributes speech=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
     VoiceAudio(Context app,Runnable lost){
         audio=app.getSystemService(AudioManager.class);
-        focus=change->{if(change<0)lost.run();};
+        focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(speech)
+                .setOnAudioFocusChangeListener(change->{if(change<0)lost.run();}).build();
     }
 
     boolean available(){
         return audio.getMode()==AudioManager.MODE_NORMAL && !audio.isBluetoothScoOn();
     }
-    boolean request(){
-        return available() && audio.requestAudioFocus(focus,AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    static final String DENIED="ГУ не предоставило звуковой фокус";
+    String request(){
+        int mode=audio.getMode();
+        if(mode!=AudioManager.MODE_NORMAL){
+            android.util.Log.i("Purragan","Voice audio mode="+mode);
+            return "На ГУ активен режим связи";
+        }
+        if(audio.isBluetoothScoOn())return "Микрофон занят Bluetooth SCO";
+        return audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED?null:DENIED;
     }
-    void release(){audio.abandonAudioFocus(focus);}
+    void release(){audio.abandonAudioFocusRequest(focus);}
 
-    short[] record(VoiceAsr asr,Consumer<Float> meter,BooleanSupplier valid)throws Exception{
+    private AudioRecord open(int size,BooleanSupplier valid)throws IOException{
         if(!valid.getAsBoolean())return null;
-        int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
-        if(min<=0 || !available())throw new IOException("Audio unavailable");
-        asr.reset();
         AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,RATE,
-                AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min*2,8192));
+                AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,size);
+        boolean started=false;
         try{
             if(!valid.getAsBoolean())return null;
+            if(!available())throw new IOException("Communication active");
             mic.startRecording();
-            if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Microphone busy");
+            started=mic.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING;
+            if(!started)throw new IOException("Microphone busy");
+            return mic;
+        }finally{if(!started)mic.release();}
+    }
+
+    short[] record(VoiceAsr asr,Consumer<Float> meter,BooleanSupplier valid,boolean retryStart)throws Exception{
+        if(!valid.getAsBoolean())return null;
+        int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+        if(min<=0)throw new IOException("Audio unavailable");
+        asr.reset();
+        int size=Math.max(min*2,8192);
+        AudioRecord mic;
+        try{mic=open(size,valid);}
+        catch(IOException | IllegalStateException busy){
+            // The stock recorder stops on its own thread. Never restart after a read.
+            if(!retryStart || !valid.getAsBoolean() || !available())throw busy;
+            SystemClock.sleep(200);
+            if(!valid.getAsBoolean())return null;
+            if(!available())throw busy;
+            mic=open(size,valid);
+        }
+        if(mic==null)return null;
+        try{
             short[] frame=new short[FRAME], pcm=new short[FRAME*375];
             int samples=0,voiced=0,silence=0,start=-1;
             long deadline=SystemClock.elapsedRealtime()+13000;
@@ -89,8 +121,7 @@ final class VoiceAudio {
         if(!valid.getAsBoolean())return;
         MediaPlayer player=new MediaPlayer();
         try{
-            player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            player.setAudioAttributes(speech);
             player.setDataSource(file.getAbsolutePath());
             player.prepare();
             if(!valid.getAsBoolean())return;

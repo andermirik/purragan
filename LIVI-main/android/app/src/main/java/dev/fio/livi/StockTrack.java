@@ -30,6 +30,75 @@ final class StockTrack {
     private Listener listener;
     private Object[] last;
 
+    // MediaGroup CURRENT describes its cache only. The 281RU cluster service
+    // receives a separate, one-way-in-effect notification with no display ACK.
+    IBinder clusterManager;
+    BooleanSupplier projectionReady;
+    private static final String DOUBLE_API="com.incall.serversdk.interactive.IDouInteractiveManager";
+    private final Runnable publish=this::publishCluster;
+    private Object[] clusterTrack;
+    private int attempts;
+    private boolean submitted;
+
+    private void queueCluster(Object[] track){
+        if(!active || closed || clusterManager==null)return;
+        if(clusterTrack!=null && java.util.Objects.equals(clusterTrack[0],track[0])
+                && java.util.Objects.equals(clusterTrack[1],track[1]))return;
+        worker.removeCallbacks(publish);
+        clusterTrack=track[0]==null || ((String)track[0]).trim().isEmpty()?null:track;
+        submitted=false;
+        resumeCluster();
+    }
+
+    private void resumeCluster(){
+        if(submitted || clusterTrack==null)return;
+        attempts=0;
+        scheduleCluster();
+    }
+
+    private void scheduleCluster(){
+        worker.removeCallbacks(publish);
+        if(clusterTrack!=null && !paused && !submitted && attempts<3 && projectionReady.getAsBoolean())worker.postDelayed(publish,1000);
+    }
+
+    private boolean eligible(){
+        return active && !closed && !paused && subscribed && listener!=null && !listener.pauseQueued
+                && service!=null && service.isBinderAlive();
+    }
+
+    private void publishCluster(){
+        if(clusterTrack==null || !eligible() || !projectionReady.getAsBoolean())return;
+        attempts++;
+        try{
+            IBinder target=RaceAudio.server(clusterManager,"com.incall.double.INTERACTIVE_SERVICE");
+            if(target!=null && DOUBLE_API.equals(target.getInterfaceDescriptor())){
+                String title=(String)clusterTrack[0];
+                String message=new org.json.JSONObject()
+                        .put("sourceID",10000000+System.currentTimeMillis()%10000000)
+                        .put("sourceType",20).put("playStatus",2)
+                        .put("songName",title).put("programName",title)
+                        .put("singerName",clusterTrack[1]==null?"":clusterTrack[1]).toString();
+                // Recheck the live BT route and projection after the service lookup.
+                if(canWake.getAsBoolean() && eligible() && listener.pendingTracks.get()==0){
+                    Parcel data=Parcel.obtain(),reply=Parcel.obtain();
+                    try{
+                        data.writeInterfaceToken(DOUBLE_API);
+                        data.writeString(message);
+                        if(target.transact(37,data,reply,0)){
+                            reply.readException();
+                            submitted=true;
+                            Log.i("NyanAudio","Cluster metadata submitted");
+                            return;
+                        }
+                    }finally{data.recycle();reply.recycle();}
+                }
+            }
+        }catch(RemoteException | RuntimeException | org.json.JSONException unavailable){
+            Log.w("NyanAudio","Cluster metadata unavailable");
+        }
+        scheduleCluster();
+    }
+
     StockTrack(Context context,Handler worker,BooleanSupplier allowed,
                BooleanSupplier playing,BooleanSupplier canWake,AtomicLong playerWake) {
         this.context=context;
@@ -60,7 +129,8 @@ final class StockTrack {
         if(closed || (running?started:paused))return;
         started=running;
         paused=!running;
-        if(paused)player.cancelWake();
+        if(paused){player.cancelWake();worker.removeCallbacks(publish);}
+        else resumeCluster();
         playerChanged();
     }
 
@@ -71,6 +141,8 @@ final class StockTrack {
     }
 
     private void cancelChecks() {
+        worker.removeCallbacks(publish);
+        clusterTrack=null;
         player.cancelWake();
         worker.removeCallbacks(recover);
         worker.removeCallbacks(verify);
@@ -79,7 +151,8 @@ final class StockTrack {
     // One settled check per change. A late connection or start supersedes
     // the queued title check. Never broadcast a replay just to read status.
     void projectionChanged(boolean visible) {
-        if(!visible)player.cancelWake();
+        if(!visible){player.cancelWake();worker.removeCallbacks(publish);}
+        else resumeCluster();
         if(!subscribed)return;
         if(!visible && !player.connected())worker.removeCallbacks(recover);
         if(visible && (player.canWake() || player.connected()))playerChanged();
@@ -149,6 +222,7 @@ final class StockTrack {
             if(listener==null)listener=new Listener(this);
             if(transact(REGISTER)){
                 subscribed=true;
+                resumeCluster();
                 failures=0;
                 // An earlier attempt may have delivered the track but lost
                 // its reply. The repeated callback is then a duplicate.
@@ -212,6 +286,7 @@ final class StockTrack {
         volatile StockTrack owner;
         // A confirmation may be ahead of the pause on the worker queue.
         volatile boolean pauseQueued,replaying;
+        final AtomicLong pendingTracks=new AtomicLong();
         Listener(StockTrack owner){this.owner=owner;}
         @Override protected boolean onTransact(int op,Parcel data,Parcel reply,int flags) throws RemoteException {
             if(op==INTERFACE_TRANSACTION){reply.writeString(CALLBACK);return true;}
@@ -227,8 +302,11 @@ final class StockTrack {
             } else if(current!=null && op==AVRCP && data.readInt()==1 && data.readInt()!=0) {
                 Object[] track={data.readString(),data.readString(),data.readString(),data.readLong()};
                 boolean replay=replaying;
+                pendingTracks.incrementAndGet();
                 current.worker.post(()->{
+                    pendingTracks.decrementAndGet();
                     if(current.listener!=this)return;
+                    current.queueCluster(track);
                     if(replay)current.last=track; // already followed by verify, never request another replay
                     else current.changed(track);
                 });

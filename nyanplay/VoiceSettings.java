@@ -61,7 +61,7 @@ final class VoiceSettings {
         if(VoiceService.enabled(host))returnStock();
         else if(files==null || files.missing()!=0)host.openVoiceUpdates();
         else confirm(host,"Включить Purragan?",
-                "После проверки кнопки попробуем отключить весь голосовой пакет iFlytek, включая штатные подсказки. "+
+                "После проверки кнопки запросим микрофон и отключим iFlytek, включая штатные подсказки. "+
                 "Перед удалением приложения выключите помощника здесь, чтобы вернуть iFlytek.",
                 "Продолжить",()->{
                     if(!VoiceService.mic(host))host.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},PERMISSION);
