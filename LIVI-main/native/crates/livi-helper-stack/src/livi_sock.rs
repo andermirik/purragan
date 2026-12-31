@@ -357,10 +357,24 @@ pub async fn pump_events_for(
     usb_udid: Option<String>,
     ident: SharedTag,
 ) {
+    #[cfg(not(target_os = "android"))]
     let mut time_synced = false;
     while let Some(event) = rx.recv().await {
         match event {
             BringupEvent::Incoming { frame, .. } => {
+                let phone = events::phone_event(&frame);
+                #[cfg(target_os = "android")]
+                if let Some(secs) = events::device_time(&frame)
+                    && let Some(callback) = crate::clock::PHONE_TIME.get()
+                {
+                    use livi_core_proto::helper_events::HelperKind;
+                    let offset = match &phone {
+                        Some(HelperKind::DeviceTime { utc_offset_minutes }) => *utc_offset_minutes,
+                        _ => i32::MIN,
+                    };
+                    callback(secs, offset);
+                }
+                #[cfg(not(target_os = "android"))]
                 if !time_synced && let Some(secs) = events::device_time(&frame) {
                     time_synced = true;
                     tokio::task::spawn_blocking(move || crate::clock::step_to(secs));
@@ -370,7 +384,7 @@ pub async fn pump_events_for(
                     t.learn(&frame);
                     (
                         events::device_event(&frame, usb_udid.as_deref()).map(|k| t.tagged(k)),
-                        events::phone_event(&frame)
+                        phone
                             .or_else(|| t.navigation_event(&frame))
                             .map(|k| t.tagged(k)),
                     )

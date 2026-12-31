@@ -625,6 +625,22 @@ public class LiviActivity extends NativeActivity {
         });
     }
 
+    private final PhoneClock phoneClock = new PhoneClock();
+
+    private void phoneTime(long seconds, int offset) {
+        long received = android.os.SystemClock.elapsedRealtime();
+        runOnUiThread(() -> {
+            if (!isDestroyed()) phoneClock.sample(seconds, offset, received,
+                    android.os.SystemClock.elapsedRealtime(), this::publishClock);
+        });
+    }
+
+    private void publishClock(long seconds, int offset, long received) {
+        Intent event = new Intent().setClassName("dev.univ.nyanplay", "dev.univ.nyanplay.CarClock")
+                .putExtra("seconds", seconds).putExtra("offset", offset).putExtra("received", received);
+        sendBroadcast(event, "dev.fio.livi.NYAN_CONTROL");
+    }
+
     private void projection(int kind, boolean video, boolean camera) {
         runOnUiThread(() -> {
             boolean first = !nativeReady;
@@ -636,6 +652,7 @@ public class LiviActivity extends NativeActivity {
             connection.projection(kind, video, original);
             if (first) receiverSettings(original);
             if (changed) {
+                phoneClock.projection(kind == 1, android.os.SystemClock.elapsedRealtime(), this::publishClock);
                 if(kind==1 && raceAudio!=null)raceAudio.newProjection();
                 LiviFytKeys.follow(this, kind);
                 stockCarplayVisibility();

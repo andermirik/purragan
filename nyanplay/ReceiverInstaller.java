@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 
 final class ReceiverInstaller {
     static final String PACKAGE = "dev.fio.livi";
-    static final int VERSION = 110083;
+    static final int VERSION = 110085;
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static volatile boolean verifiedArchive;

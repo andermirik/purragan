@@ -77,6 +77,18 @@ extern "system" fn Java_dev_fio_livi_LiviActivity_receiverSettings<'caller>(
 
 fn start(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     activity::set(&app);
+    let _ = livi_helper_stack::clock::PHONE_TIME.set(|seconds, offset| {
+        if let Err(e) = activity::with(|env, activity| {
+            env.call_method(
+                activity,
+                jni_str!("phoneTime"),
+                jni_sig!("(JI)V"),
+                &[JValue::Long(seconds), JValue::Int(offset)],
+            ).map(drop)
+        }) {
+            eprintln!("[android] phone time unavailable: {e}");
+        }
+    });
     livi_core::set_carplay_settings(|| {
         activity::with(|env, activity| {
             env.call_method(activity, jni_str!("openCarPlaySettings"), jni_sig!("()V"), &[])?;

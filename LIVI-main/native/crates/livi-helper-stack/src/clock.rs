@@ -4,6 +4,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_os = "android")]
+pub static PHONE_TIME: std::sync::OnceLock<fn(i64, i32)> = std::sync::OnceLock::new();
+
 const CLAIM_MAX_AGE_S: u64 = 120;
 const STEP_THRESHOLD_S: i64 = 2;
 

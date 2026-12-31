@@ -21,6 +21,7 @@ public final class BootReceiver extends BroadcastReceiver {
         long now=android.os.SystemClock.elapsedRealtime();
         boolean power=!updated && !intent.getBooleanExtra("internet_return",false);
         if(power && lastPower>=0 && now-lastPower<WAIT)return;
+        if(power)CarClock.restore(app);
         SuperRaceService.sync(app);
         HfpGainService.sync(app,!updated);
         // An already running EQ service has its own protected HU wake receiver.

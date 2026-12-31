@@ -94,6 +94,7 @@ import android.content.*;
 class InternetSession {static boolean held;static boolean active(Context c){return held;}static void request(Context c,boolean enter,boolean open){assert !enter;assert !open;c.services++;}}
 class BluetoothEqService {static String BOOT="boot",WAKE="wake";static void sync(Context c,boolean wake,String reason){}}
 class HfpGainService {static boolean refresh;static void sync(Context c,boolean wake){refresh=wake;}}
+class CarClock {static void restore(Context c){}}
 class VoiceService {static int calls;static void sync(Context c){calls++;}}
 class IsgMemory {static int calls;static void sync(Context c){calls++;}}
 class SuperRaceService {static int calls;static void sync(Context c){calls++;}}

@@ -1293,7 +1293,54 @@ public final class PlaySettings extends PhoneWindowActivity {
         row("Диагностика звука","Проверить без изменений",()->AudioCheck.show(this));
     }
 
+    private TextView clockStatus,zoneChoice;
+
+    private void chooseZone(){
+        background.post(()->{
+            java.util.TreeMap<Integer,java.util.List<String>> groups=zoneGroups();
+            screen.post(()->{
+                if(settingsActive && page==3 && !isFinishing() && !isDestroyed())showZones(groups);
+            });
+        });
+    }
+
+    private static java.util.TreeMap<Integer,java.util.List<String>> zoneGroups(){
+        java.util.TreeMap<Integer,java.util.List<String>> groups=new java.util.TreeMap<>();
+        long now=System.currentTimeMillis();
+        for(String id:java.util.TimeZone.getAvailableIDs()){
+            int minutes=java.util.TimeZone.getTimeZone(id).getOffset(now)/60000;
+            groups.computeIfAbsent(minutes,k->new java.util.ArrayList<>()).add(id);
+        }
+        return groups;
+    }
+
+    private void showZones(java.util.TreeMap<Integer,java.util.List<String>> groups){
+        java.util.List<String> labels=new java.util.ArrayList<>();
+        labels.add("Системный · не восстанавливать");
+        for(int minutes:groups.keySet())labels.add(ClockPolicy.offset(minutes));
+        java.util.List<java.util.List<String>> regions=new java.util.ArrayList<>(groups.values());
+        new android.app.AlertDialog.Builder(this).setTitle("Часовой пояс ГУ")
+                .setItems(labels.toArray(new String[0]),(dialog,index)->{
+                    if(index==0){setZone("");return;}
+                    java.util.List<String> ids=regions.get(index-1);
+                    java.util.Collections.sort(ids);
+                    new android.app.AlertDialog.Builder(this).setTitle("Регион · "+labels.get(index))
+                            .setItems(ids.toArray(new String[0]),(d,i)->setZone(ids.get(i))).show();
+                }).show();
+    }
+
+    private void setZone(String id){
+        CarClock.select(this,id);
+        zoneChoice.setText(id.isEmpty()?"Системный  ›":id+"  ›");
+        clockStatus.setText(CarClock.report(this));
+    }
+
     private void diagnostics() {
+        section("Время CarPlay");
+        String zone=CarClock.selected(this);
+        zoneChoice=row("Часовой пояс ГУ",zone.isEmpty()?"Системный  ›":zone+"  ›",this::chooseZone);
+        clockStatus=note(CarClock.report(this));
+        note("При подключении сверяем часы с iPhone. Выбранный регион восстанавливаем при сбросе.");
         audioCheck();
         row("Микрофон","Проверить  ›",this::checkMic);
         wifiStatus=note("При запуске ГУ · "+LocalWifiService.bootStatus(this));
@@ -1379,6 +1426,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             }
             if(page==3) {
                 if(hadPassword!=new ShellPassword(PlaySettings.this).saved()) resetDiagnostics();
+                putText(clockStatus,CarClock.report(PlaySettings.this));
                 putText(wifiStatus,"При запуске ГУ · "+LocalWifiService.bootStatus(PlaySettings.this));
             }
             if(page==VEHICLE){

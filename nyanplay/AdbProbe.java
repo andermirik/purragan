@@ -136,6 +136,17 @@ final class AdbProbe {
 
     private static String run(boolean enroll,int port,String script,java.util.function.Supplier<byte[]> login,
                               java.util.function.BooleanSupplier ready,long remainingMs) {
+        return runLazy(enroll,port,script==null?null:()->script,login,ready,remainingMs);
+    }
+
+    static String clock(java.util.function.Supplier<String> script,java.util.function.Supplier<byte[]> login,
+                        java.util.function.BooleanSupplier ready,long remainingMs) {
+        if(remainingMs<=0 || !ready.getAsBoolean())return "CANCELLED";
+        return runLazy(false,AdbStartup.currentPort(),script,login,ready,remainingMs);
+    }
+
+    private static String runLazy(boolean enroll,int port,java.util.function.Supplier<String> script,
+                                  java.util.function.Supplier<byte[]> login,java.util.function.BooleanSupplier ready,long remainingMs) {
         String result="Локальный TCP недоступен";
         java.util.Timer deadline=null;
         try(Socket socket=new Socket()) {
@@ -164,7 +175,7 @@ final class AdbProbe {
             if(p.type==STLS) return "TCP доступен. Служба требует другой режим сопряжения";
             if(p.type==CNXN) {
                 if(!ShellLogin.trusted(socket)) return "Не удалось проверить владельца локального ADB";
-                return shell(socket,in,out,script,login,ready,()->ShellLogin.trusted(socket))
+                return shellLazy(socket,in,out,script,login,ready,()->ShellLogin.trusted(socket))
                         .replace("Ключ принят", "ADB без запроса ключа");
             }
             if(!challenge(p)) return "TCP доступен. Служба не ответила штатным запросом ADB";
@@ -188,12 +199,18 @@ final class AdbProbe {
                 } catch(SocketTimeoutException timeout) { return result; }
             }
             if(p.type!=CNXN) return "TCP доступен. Ключ не подтверждён";
-            return shell(socket,in,out,script,login,ready,()->ShellLogin.trusted(socket));
+            return shellLazy(socket,in,out,script,login,ready,()->ShellLogin.trusted(socket));
         } catch(Exception error) { return result+" ("+error.getClass().getSimpleName()+")"; }
         finally {if(deadline!=null)deadline.cancel();}
     }
 
     static String shell(Socket socket,DataInputStream in,OutputStream out,String script,
+                        java.util.function.Supplier<byte[]> login,java.util.function.BooleanSupplier ready,
+                        java.util.function.BooleanSupplier trusted) {
+        return shellLazy(socket,in,out,script==null?null:()->script,login,ready,trusted);
+    }
+
+    private static String shellLazy(Socket socket,DataInputStream in,OutputStream out,java.util.function.Supplier<String> script,
                         java.util.function.Supplier<byte[]> login,java.util.function.BooleanSupplier ready,
                         java.util.function.BooleanSupplier trusted) {
         String result="TCP доступен. Ключ принят. Приглашение shell не получено";
@@ -242,7 +259,7 @@ final class AdbProbe {
                     if(script!=null) {
                         if(!ready.getAsBoolean()) return "Подготовка отменена";
                         result="Shell не вернула результат операции";
-                        return execute(socket,in,out,remote,script);
+                        return execute(socket,in,out,remote,script.get());
                     }
                     send(out,CLSE,1,remote,EMPTY);
                     return "TCP доступен. Ключ принят. Приглашение shell появилось без ввода";
@@ -254,7 +271,8 @@ final class AdbProbe {
     private static String execute(Socket socket,DataInputStream in,OutputStream out,
                                   int remote,String script) throws Exception {
         byte[] bytes=ascii(script+"\n");
-        String dataHeader=script.startsWith("# NYAN_BT_EQ\n")?"NYAN_BT_EQ":
+        String dataHeader=script.startsWith("# NYAN_TIME\n")?"NYAN_TIME":
+                script.startsWith("# NYAN_BT_EQ\n")?"NYAN_BT_EQ":
                 script.startsWith("# "+StockPreference.HEADER+"\n")?StockPreference.HEADER:null;
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(dataHeader!=null?4:45);
         int offset=0;
