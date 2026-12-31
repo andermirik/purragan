@@ -16,17 +16,36 @@ import static dev.univ.nyanplay.VoiceNluWords.one;
 // A single microphone session owns the pending slot. A new key press, timeout or
 // audio failure must reset it before the microphone is reused by a different turn.
 final class VoiceNlu implements AutoCloseable {
+    private static final String DRIVER_ONLY="!Вентиляция кресла есть только у водителя";
     private final VoiceNluData d;
     private final VoiceNluModel model;
     private VoiceNluQuestion pending;
     private boolean repeated,closed;
 
     VoiceNlu(File dir) throws IOException,OrtException {
-        d=new VoiceNluData(dir);
-        model=new VoiceNluModel(dir,d);
+        this(dir,dir,new File(dir,"shared.onnx"));
+    }
+
+    VoiceNlu(File base,File graphs,File shared) throws IOException,OrtException {
+        d=new VoiceNluData(base);
+        model=new VoiceNluModel(base,graphs,shared,d);
     }
 
     void reset(){pending=null;repeated=false;}
+
+    String[] choices(){return pending==null?new String[0]:pending.choices();}
+    String pendingTarget(){
+        if(pending==null)return "";
+        if(pending.kind.equals("profile"))return "recall";
+        return pending.kind.equals("confirm")?pending.value:pending.kind;
+    }
+
+    // Called only by the session worker, after it has closed the current input turn.
+    String select(int index){
+        List<String> codes=pending==null?null:pending.select(index);
+        reset();
+        return codes!=null && valid(codes)?String.join(" ",codes):"cancel";
+    }
 
     @Override public void close(){
         if(closed)return;
@@ -47,10 +66,15 @@ final class VoiceNlu implements AutoCloseable {
         if(previous!=null){
             List<String> codes=null;
             if(!words.text.isEmpty() && !words.unfinished()){
-                VoiceNluModel.Prediction p=model.infer(words.words);
+                if(previous.kind.equals("rear_heat") && !words.question &&
+                        (words.text.equals("кресла") || words.text.equals("кресло") || words.text.equals("сиденья") ||
+                                words.text.equals("сиденье")))return ask("rear",previous.value,REAR);
+                if(previous.kind.equals("confirm") && previous.value.startsWith("ventilation:") &&
+                        words.otherVentilation(true))return DRIVER_ONLY;
+                VoiceNluModel.Prediction p=model.infer(words.words,false);
                 if(p!=null){
                     if(p.cancelled() || p.answer.key.equals("cancel"))return "cancel";
-                    codes=previous.resolve(words,d,p.answer(previous.kind));
+                    codes=previous.resolve(words,d,p.answer(previous.kind.equals("wheel_seat")?"seat":previous.kind));
                 }
             }
             if(codes!=null && valid(codes))return String.join(" ",codes);
@@ -59,55 +83,119 @@ final class VoiceNlu implements AutoCloseable {
             pending=previous;
             return "?"+previous.prompt();
         }
-        if(words.text.isEmpty() || words.conversation() || words.unfinished() || words.fragment())return "";
-        return request(words);
+        if(words.text.isEmpty() || words.conversation() || words.unfinished() || words.closingDisplay())return "";
+        if(words.otherVentilation(false))return DRIVER_ONLY;
+        if(!words.question){
+            // The ASR can turn a statement ending in «уже включён» into an imperative.
+            if(words.words.length==4 && words.phrase("руля уже включи") &&
+                    d.get("tag",words.words[0]).equals("heat"))return ask("confirm","wheel:on",ALL);
+            String joint=words.wheelSeat();
+            if(!joint.isEmpty())return ask("wheel_seat",joint,ALL);
+            // ASR may lose the plural ending of «сидений». One seat on a
+            // named side still needs a row, a damaged noun is not a zone.
+            if(words.words.length==4 && d.get("tag",words.words[1]).equals("heat") &&
+                    one(words.words[3],"слева справа")){
+                String mode=d.get("tag",words.words[0]);
+                String noun=words.words[2];
+                if(one(mode,"on off") && d.get("tag",noun).equals("seat"))
+                    return ask("seat",mode,region(d.get("tag",words.words[3])));
+                if(noun.startsWith("сиден") && !d.get("tag",noun).equals("seats"))return "";
+            }
+            words=words.comfort();
+            if(words==null)return "";
+        }
+        // Ambiguous requests from the cabin review. Never select a device
+        // implicitly or ask about just one part of a longer command.
+        if(words.words.length==3 && !words.question){
+            String mode=d.get("tag",words.words[0]);
+            if(one(mode,"on off")){
+                if(words.phrase("автоматический режим"))return ask("confirm","auto:"+mode,ALL);
+                if(d.get("tag",words.words[1]).equals("heat") && one(words.words[2],"заднего сзади"))
+                    return ask("rear_heat",mode,REAR);
+            }
+        }
+        if(words.fragment())return "";
+        VoiceNluDecoder turn=new VoiceNluDecoder(model,this::valid);
+        String packet=request(words,turn,text.indexOf('?')>=0 || text.indexOf('…')>=0);
+        if(packet.isEmpty() || packet.startsWith("?") || packet.equals("cancel"))return packet;
+        List<String> codes=Arrays.asList(packet.split(" "));
+        VoiceNluWords source=words;
+        VoiceNluModel.Prediction prior=turn.original;
+        return turn.accept(codes,()->prior.direct() && prior.actions.size()==codes.size() && prior.actions.containsAll(codes) &&
+                prior.complete(source,codes) && covers(source,codes))?packet:"";
     }
 
-    private String request(VoiceNluWords w) throws OrtException {
+    private String request(VoiceNluWords original,VoiceNluDecoder turn,boolean punctuated) throws OrtException {
+        VoiceNluWords.Wing wing=original.spoiler();
+        if(wing==null)return "";
+        boolean spoiler=wing!=VoiceNluWords.Wing.NONE;
+        VoiceNluWords w=spoiler?new VoiceNluWords(d,wing.phrase):original;
+        VoiceNluWords seats=w.seatSide();
+        int side=seats==w?0:w.has("справа правых")?RIGHT:LEFT;
+        VoiceNluWords air=side==0?w.switches():seats;
+        if(air==null)return "";
+        if(air!=w && air.closingDisplay())return "";
+        String intake=air==w || !air.has("рециркуляцию")?"":air.phrase("выключи рециркуляцию")?"recirc:off":"recirc:on";
+        w=air.cabin();
+        if(w==null)return "";
+        boolean paired=air!=w && (air.phrase("и за ним") || air.phrase("и за ней"));
+        boolean setpoint=air!=w && w.phrase("включи климат и поставь");
+        if(w.invalidComfortRequest())return "";
+        w=w.seatLevel();
         String display=w.display(),trend=w.trend();
         String normalized=w.text;
         if(!display.isEmpty())normalized=display.equals("camera")?"включи круговой обзор":"включи кар плей";
         else if(!trend.isEmpty())normalized="сделай на один градус "+(trend.equals("warmer")?"теплее":"прохладнее");
-        VoiceNluModel.Prediction p=model.infer(normalized.split(" "));
+        VoiceNluModel.Prediction p=turn.open(w,normalized,punctuated);
         if(p==null)return "";
         if(p.cancelled())return "cancel";
+        List<String> codes=turn.actions();
+        if((paired || side!=0) && !pairedPlaces(w,codes,side))return "";
+        if(setpoint && !setpointMatches(air,codes))return "";
+        if(spoiler){
+            if(!codes.contains(wing.command) || wing.single!=(codes.size()==1) ||
+                    !turn.direct() || !p.window.key.equals("previous"))return "";
+        }else if(containsTarget(codes,"spoiler"))return "";
         if(p.intent.key.equals("write") && p.intent.probability>=d.cut("act_threshold") || w.has("или"))return "";
-        if(w.question && !w.term("start") && !w.term("stop") && !w.term("open") && !w.term("close") &&
-                !w.has("можно можешь") && !p.actions.contains("status:engine") && !p.actions.contains("status:range"))return "";
+        if(original.question && !original.term("start") && !original.term("stop") && !original.term("open") &&
+                !original.term("close") && !original.has("можно можешь") &&
+                !codes.contains("status:engine") && !codes.contains("status:range"))return "";
 
         String boot=trunkSuggestion(w);
         if(boot!=null)return w.question?"":ask("confirm",boot,ALL);
         if(w.has("багажник") && (w.question || w.has("открою закрою открыл закрыл едет ходу")))return "";
-        if(w.has("вентиляцию") && !w.tag("seat seats driver passenger front rear") &&
-                !w.has("и затем а") && w.term("request")){
-            List<String> core=new ArrayList<>();
-            for(String word:w.words)if(!d.in("polite",word))core.add(word);
-            if(core.size()==2 && one(d.get("tag",core.get(0)),"on off"))
-                return ask("confirm","ventilation:"+d.get("tag",core.get(0)),ALL);
-        }
-        String scoped=scopedWindow(w,p);
+        String ventilation=w.ventilationQuestion();
+        if(!ventilation.isEmpty())return ask("confirm","ventilation:"+ventilation,ALL);
+        String scoped=spoiler?null:scopedWindow(w,p);
         if(scoped!=null)return scoped;
         if(p.window.probability<d.cut("direct") || p.window.key.equals("reject"))return "";
         String kind="",value="";
-        List<String> codes=p.actions;
         boolean portion=!p.window.key.equals("previous");
         if(portion){
             if(p.percent.probability<d.cut("operation") || codes.size()>1 ||
                     one(p.intent.key,"mention unsupported recall") && p.intent.probability>=d.cut("act_threshold") ||
-                    p.direct() && !codes.get(0).startsWith("window:"))return "";
+                    turn.direct() && !codes.get(0).startsWith("window:"))return "";
             value=p.percent.key;
             if(p.window.key.equals("ask"))kind="window";
             else codes=Collections.singletonList("window:"+p.window.key+":"+value);
         }else if(p.asks()){
             kind=p.route.key;
             value=p.value.key;
-        }else if(!p.direct()){
-            if(!display.isEmpty() && p.actions.equals(Collections.singletonList(display)) && w.term("start")
+        }else if(!turn.direct()){
+            if(!display.isEmpty() && codes.equals(Collections.singletonList(display)) && w.term("start")
                     && p.route.key.equals("direct") && p.intent.key.equals("execute")
                     && p.route.probability>=.5 && p.intent.probability>=.5)return ask("confirm",display,ALL);
             return "";
         }
 
+        // Decimal temperatures must survive inference exactly, including the
+        // magnitude in a follow-up question about warmer vs cooler.
+        if(w.text.indexOf('.')>=0)for(String n:w.words){
+            if(n.indexOf('.')<0)continue;
+            if(kind.equals("temp") && value.equals(n))continue;
+            if(!kind.isEmpty() || !codes.contains("climate:"+n) &&
+                    !codes.contains("delta:"+n) && !codes.contains("delta:-"+n))return "";
+        }
         int scope=kind.equals("front")?FRONT:kind.equals("rear")?REAR:ALL;
         boolean window=kind.equals("window") || codes.size()==1 && codes.get(0).startsWith("window:");
         if(window && w.term("window") && !w.has("и потом затем")){
@@ -124,10 +212,14 @@ final class VoiceNlu implements AutoCloseable {
                 }else{scope=axis;kind="window";}
             }
         }
+        if((kind.isEmpty()?codes!=null && codes.size()==1 && codes.get(0).endsWith(":off"):value.equals("off")) &&
+                w.has("запускай запусти") && w.tag("heat") && !w.tag("off"))return "";
         if(!kind.isEmpty()){
             if(w.has("и затем потом плюс") || !compatibleQuestion(w,kind,value))return "";
             String direction=one(kind,"seat front rear")?"seat":kind;
+            if(direction.equals("seat") && !value.equals("off") && offOnly(w))return "";
             if(!model.consistent(w,Collections.singletonList(direction+":"+value)))return "";
+            if(direction.equals("seat") && value.equals("on") && !w.lightSetting().isEmpty())value="1";
             if(kind.equals("seat") && !w.term("fan") && !w.term("climate") && w.has("мне") && !w.tag("rear front passenger left right") &&
                     !w.has("одно один одного какое")){
                 List<String> driver=packet(false,region("driver"),value,d);
@@ -137,42 +229,125 @@ final class VoiceNlu implements AutoCloseable {
         }
         if(codes==null || !valid(codes) || !p.complete(w,codes) || !covers(w,codes))return "";
         if(!display.isEmpty() && !codes.equals(Collections.singletonList(display)))return "";
-        if(!model.consistent(w,codes))return "";
+        if(!intake.isEmpty() && (!codes.contains(intake) || codes.size()==1 && air.has("и")))return "";
+        if(!turn.consistent(w,codes))return "";
+        if(containsTarget(codes,"seat") || containsTarget(codes,"ventilation")){
+            if(!w.has("до") && w.has("уменьши снизь прибавь убавь повысь увеличь понизь") &&
+                    !containsTarget(codes,"fan_delta") && !containsTarget(codes,"delta"))return "";
+            String setting=w.lightSetting();
+            if(!setting.isEmpty()){
+                if(containsTarget(codes,"seat") && containsTarget(codes,"ventilation"))return "";
+                // Only repair a missing low level. If the model already bound
+                // it to a seat, preserve the other occupants' validated slots.
+                if(setting.equals("1")){
+                    for(String code:codes)
+                        if(code.startsWith("seat:") && code.endsWith(":1"))return String.join(" ",codes);
+                    if(w.tag("max"))return "";
+                }
+                List<String> low=new ArrayList<>();
+                for(String code:codes){
+                    if(code.startsWith("wheel:") && setting.equals("1")){low.add(code);continue;}
+                    if(!code.startsWith("seat:") && !code.startsWith("ventilation:"))continue;
+                    if(code.endsWith(":on"))low.add(code.substring(0,code.length()-2)+"1");
+                    else if(code.endsWith(":1"))low.add(code);
+                }
+                if(!low.isEmpty()){
+                    if(low.size()!=codes.size() || !valid(low))return "";
+                    if(setting.equals("confirm"))return ask("confirm",String.join(" ",low),ALL);
+                    codes=low;
+                }
+            }
+        }
         return String.join(" ",codes);
+    }
+
+    private boolean pairedPlaces(VoiceNluWords w,List<String> codes,int side){
+        int seats=0,windows=0;
+        String level=null;
+        for(String code:codes){
+            if(code.startsWith("seat:")){
+                String[] parts=code.split(":");
+                seats|=region(parts[1]);
+                if(side!=0 && level!=null && !level.equals(parts[2]))return false;
+                level=parts[2];
+            }
+            if(code.startsWith("window:"))windows|=region(code.split(":")[1]);
+        }
+        if(side!=0)return seats==side;
+        int expected=w.phrase("за пассажиром")?RIGHT:LEFT;
+        return seats==expected || windows==expected;
+    }
+
+    private boolean setpointMatches(VoiceNluWords w,List<String> codes){
+        int start=w.list.indexOf("климат")+2;
+        String requested=w.temperature(start);
+        if(!codes.contains("hvac:on") || !codes.contains("climate:"+requested))return false;
+        // A second temperature must not silently replace the first one.
+        // Levels of a named fan, seat or window are independent parameters.
+        for(int i=start+1;i<w.words.length;i++){
+            if(!w.join(w.words[i]))continue;
+            boolean number=false,control=false;
+            for(int j=i+1;j<w.words.length && !w.join(w.words[j]);j++){
+                String word=w.words[j];
+                control|=d.in("fan",word) || d.in("window",word) || !d.get("object",word).isEmpty() ||
+                        one(d.get("tag",word),"heat seat seats");
+                number|=!w.temperature(j).isEmpty();
+            }
+            if(number && !control)return false;
+        }
+        return true;
     }
 
     // A row or side in the singular never authorises choosing one window.
     // Narrow the question even when the network picked an arbitrary point
     // inside that row. Require the complete, scoped window vocabulary.
     private String scopedWindow(VoiceNluWords w,VoiceNluModel.Prediction p) throws OrtException {
-        if(!w.term("window") || w.term("plural") && !w.has("одно") || w.term("open")==w.term("close") ||
+        if(!w.term("window") || w.term("open")==w.term("close") ||
                 w.tag("driver passenger") || w.has("и а потом затем или") || p.intent.key.equals("write"))return null;
         int area=0;
+        boolean numeric=false;
         for(String word:w.words){
+            numeric|=!word.equals("одно") && !d.get("amount",word).isEmpty() || word.startsWith("процент") ||
+                    word.equals("%") || Character.isDigit(word.charAt(0));
             int axis=region(d.get("axis",word));
             if(axis!=0)area|=axis;
             else if(!d.in("window",word) && !d.in("polite",word) && !d.in("open",word) && !d.in("close",word) &&
-                    !one(word,"можно можешь одно только на до самого конца целиком упора полностью половину наполовину четверть середины процентов процент процента %") &&
+                    !one(word,"можно можешь одно оба обе только на до самого конца целиком упора полностью половину наполовину четверть четверти середины процентов процент процента %") &&
                     d.get("amount",word).isEmpty() && !Character.isDigit(word.charAt(0)))return null;
         }
         if(Integer.bitCount(area)!=2)return null;
+        boolean both=w.term("plural") && !w.has("одно");
+        if(both && area!=LEFT && area!=RIGHT)return null;
         String value=w.term("open")?"100":"0";
         List<String> amounts=percentages(w);
+        if(numeric && amounts.isEmpty())return "";
         if(!amounts.isEmpty()){
-            if(w.term("close") || amounts.size()!=1)return "";
+            if(w.term("close") || amounts.size()!=1 || amounts.get(0).equals("0"))return "";
             value=amounts.get(0);
         }
         if(!compatibleQuestion(w,"window",value) || !model.consistent(w,Collections.singletonList("window:"+value)))return "";
+        if(both){
+            List<String> pair=packet(true,area,value,d);
+            return pair!=null && valid(pair)?String.join(" ",pair):"";
+        }
         return ask("window",value,area);
     }
 
     private List<String> percentages(VoiceNluWords w){
         List<String> values=new ArrayList<>();
+        // "Климат на 22 и окно на 50 процентов" contains one percentage.
+        // A trailing unit may be shared by windows, never by a different control.
+        boolean otherControl=false;
         for(int i=0;i<w.words.length;i++){
             String word=w.words[i], next=i+1<w.words.length?w.words[i+1]:"";
+            if(w.join(word) || d.in("window",word))otherControl=false;
+            else if(d.in("climate",word) || d.in("fan",word) || one(d.get("tag",word),"heat warm seat seats"))
+                otherControl=true;
             if(one(word,"четверть четвертинку"))values.add("25");
             else if(one(word,"половину наполовину середины половины"))values.add("50");
-            else if(word.equals("три") && next.startsWith("четверт")){values.add("75");i++;}
+            else if(one(word,"две три 2 3") && next.equals("четверти")){
+                values.add(one(word,"две 2")?"50":"75");i++;
+            }
             else if(word.endsWith("%") && word.length()>1)values.add(word.substring(0,word.length()-1));
             else{
                 String pair=d.get("amount",word+" "+next);
@@ -182,7 +357,7 @@ final class VoiceNlu implements AutoCloseable {
                 if(n.isEmpty() && !Character.isDigit(word.charAt(0)))continue;
                 if(mixed){i++;next=i+1<w.words.length?w.words[i+1]:"";}
                 if(!next.startsWith("процент") && !next.equals("%") &&
-                        !(afterOn && (w.has("процентов") || w.term("window") && !w.term("climate") &&
+                        !(afterOn && (!otherControl && w.has("процентов") || w.term("window") && !w.term("climate") &&
                                 !w.term("fan") && !w.tag("heat warm") && !next.equals("четверть"))))continue;
                 values.add(n.isEmpty()?word:n);
             }
@@ -201,8 +376,7 @@ final class VoiceNlu implements AutoCloseable {
                 if(!numbers.isEmpty() && !numbers.equals(Collections.singletonList(value)))return false;
                 return w.term("window") && !w.has("фары фар фарами фарах") &&
                     d.allowed("window:driver:"+value) && !w.tag("heat warm");
-            case "profile":return value.equals("-") && w.starts("профил","памят","положени","позици","настройк") &&
-                    !w.has("четвертый четвертого четыре 4");
+            case "profile":return value.equals("-") && w.profileSlot(false,false)!=null;
             case "temp":return d.allowed("delta:"+value) && !value.startsWith("-") && w.term("climate");
             case "glass":return one(value,"on off") && w.starts("стекл");
             case "rear":case "front":case "seat":
@@ -213,7 +387,7 @@ final class VoiceNlu implements AutoCloseable {
     }
 
     private String ask(String kind,String value,int scope){
-        pending=new VoiceNluQuestion(kind,value,scope);
+        pending=new VoiceNluQuestion(kind,value,scope,d);
         return "?"+pending.prompt();
     }
 
@@ -271,16 +445,61 @@ final class VoiceNlu implements AutoCloseable {
                 codes.contains("ac:on") || codes.contains("defog:on"));
     }
 
-    private static boolean containsWindow(List<String> codes,String value){
-        for(String code:codes)if(code.startsWith("window:") && code.endsWith(":"+value))return true;
-        return false;
-    }
     private static boolean containsTarget(List<String> codes,String target){
         for(String code:codes)if(code.startsWith(target+":"))return true;
         return false;
     }
 
-    private boolean seatCoverage(VoiceNluWords w,List<String> codes){
+    // When the whole packet addresses just one family, each named row or
+    // side must be represented. "Сзади ... правое, а левое ..." keeps the row.
+    private boolean coversAxes(VoiceNluWords w,int selected){
+        if(w.has("кроме без"))return true;
+        int rows=0,sides=0,previous=0;
+        for(String word:w.words){
+            int axis=region(d.get("axis",word));
+            if(axis==0){previous=0;continue;}
+            if((axis&selected)==0)return false;
+            if(Integer.bitCount(axis&previous)==1 && (axis&previous&selected)==0)return false;
+            previous=axis;
+            if(axis==REAR || axis==FRONT)rows|=axis;
+            else sides|=axis;
+        }
+        if(w.phrase("стороны водителя") && (selected&LEFT)==0 ||
+                w.phrase("стороны пассажира") && (selected&RIGHT)==0)return false;
+        return rows==0 || sides!=ALL || (selected&~rows)==0 || w.tag("driver passenger me") || w.has("за");
+    }
+
+    private int occupant(VoiceNluWords w,int end){
+        String tag=d.get("tag",w.words[end]);
+        if(end>0 && w.words[end-1].equals("за"))tag=d.get("pair","за "+w.words[end]);
+        int mask=region(tag);
+        return Integer.bitCount(mask)==1?mask:0;
+    }
+
+    // Both occupants share the heating request in "мне и пассажиру обогрев"
+    // and the level in "водителю и за пассажиром на два".
+    private boolean sharedSeatLevel(VoiceNluWords w,List<String> codes,int actual,boolean onlySeats){
+        for(int i=1;i+2<w.words.length;i++){
+            if(!w.words[i].equals("и"))continue;
+            int end=i+(w.words[i+1].equals("за")?2:1);
+            if(end+1>=w.words.length)continue;
+            int left=occupant(w,i-1),right=occupant(w,end);
+            if(left==0 || right==0)continue;
+            int missing=left|right;
+            if(one(d.get("tag",w.words[end+1]),"heat warm") && (actual&missing)!=missing)return false;
+            if(!onlySeats || end+2>=w.words.length || !w.words[end+1].equals("на"))continue;
+            String level=d.get("tag",w.words[end+2]);
+            if(!one(level,"1 2 3"))continue;
+            for(String code:codes){
+                String[] parts=code.split(":");
+                if(parts[2].equals(level))missing&=~region(parts[1]);
+            }
+            if(missing!=0)return false;
+        }
+        return true;
+    }
+
+    private boolean seatCoverage(VoiceNluWords w,List<String> codes,boolean onlySeats){
         int actual=0;
         String level="";
         boolean same=true;
@@ -289,6 +508,16 @@ final class VoiceNlu implements AutoCloseable {
             actual|=region(parts[1]);
             if(!level.isEmpty() && !level.equals(parts[2]))same=false;
             level=parts[2];
+        }
+        if(!sharedSeatLevel(w,codes,actual,onlySeats))return false;
+        if(onlySeats){
+            if(!coversAxes(w,actual))return false;
+            if((w.has("оба обе обоих обоим") || w.phrase("два кресла") || w.phrase("два сиденья") ||
+                    w.phrase("нам с пассажиром")) && Integer.bitCount(actual)<2)return false;
+            if(w.tag("seats") && !w.tag("front_pair rear_pair front rear") && !w.has("кроме без")){
+                if(w.has("слева левые левых") && (actual&LEFT)!=LEFT ||
+                        w.has("справа правые правых") && (actual&RIGHT)!=RIGHT)return false;
+            }
         }
         if(!w.has("одно один кроме без")){
             if(w.tag("rear_pair") && !w.tag("left right") && (actual&REAR)!=REAR)return false;
@@ -307,10 +536,25 @@ final class VoiceNlu implements AutoCloseable {
         return true;
     }
 
+    private boolean offOnly(VoiceNluWords w){
+        return (w.tag("off") && !w.tag("warm") || w.phrase("закончи греть")) && !w.tag("on set") && !w.has("но а");
+    }
+
     private boolean heatCoverage(VoiceNluWords w,List<String> codes){
-        boolean offOnly=(w.tag("off") || w.phrase("закончи греть")) && !w.tag("on set") && !w.has("но а");
-        if(offOnly && (!w.tag("warm") || w.phrase("закончи греть"))){
+        if(offOnly(w)){
             for(String code:codes)if(code.endsWith(":on") && one(code.split(":")[0],"wheel seat windshield rear_glass ventilation"))return false;
+        }
+        if(w.tag("off")){
+            boolean seatOff=false;
+            for(String code:codes)if(code.startsWith("seat:") && code.endsWith(":off"))seatOff=true;
+            for(String code:codes){
+                if(code.endsWith(":off") || code.endsWith(":on"))continue;
+                String key=code.split(":")[0];
+                // "выключи у пассажира, а мне на 2" has independent levels.
+                // "выключи подогрев водителя и пассажира на 2" shares one verb.
+                if(key.equals("seat") && seatOff && (!w.has("и") || !offOnly(w)))continue;
+                if(one(key,"seat ventilation climate fan") && w.switchedOff(key,codes.size()==1 && offOnly(w)))return false;
+            }
         }
         if(!w.tag("heat warm") || !w.starts("лобов","ветров") || !w.starts("задн") ||
                 w.has("окно окна кресло сиденье обдув") || w.starts("обдув"))return true;
@@ -320,22 +564,114 @@ final class VoiceNlu implements AutoCloseable {
         return true;
     }
 
+    // A row or side cannot identify one pane. In a compound the owner of a
+    // different action (e.g. "моё кресло") must not resolve this ambiguity.
+    private boolean windowCoverage(VoiceNluWords w,List<String> codes,boolean onlyWindows){
+        int selected=0,seats=0,full=0;
+        for(String code:codes){
+            if(code.startsWith("window:")){
+                int mask=region(code.split(":")[1]);
+                selected|=mask;
+                if(code.endsWith(":0") || code.endsWith(":100"))full|=mask;
+            }
+            if(code.startsWith("seat:"))seats|=region(code.split(":")[1]);
+        }
+        if(onlyWindows){
+            if(!coversAxes(w,selected))return false;
+            int owner=0;
+            for(int i=0;i<w.words.length;i++){
+                if(w.join(w.words[i]))owner=0;
+                int current=occupant(w,i);
+                if(current!=0)owner=current;
+                if(i>0){
+                    int named=region(d.get("axis",w.words[i]))&region(d.get("axis",w.words[i-1]));
+                    if(Integer.bitCount(named)==1)owner=named;
+                }
+                if(!w.words[i].equals("полностью"))continue;
+                for(int j=i+1;owner==0 && j<w.words.length && !w.join(w.words[j]);j++){
+                    owner=occupant(w,j);
+                    if(owner==0 && !d.in("window",w.words[j]))break;
+                }
+                if(owner!=0 && (owner&full)==0)return false;
+            }
+        }
+        // "Пассажиру подогрей сиденье и закрой ему окно" binds both to one seat.
+        boolean samePassenger=selected==seats && Integer.bitCount(seats)==1 && seats!=region("driver");
+        for(int start=0;start<w.words.length;){
+            int axis=0,i=start;
+            boolean pane=false,glass=false,motion=false,plural=false,single=false,owner=false,self=false,them=false;
+            for(;i<w.words.length && !w.join(w.words[i]);i++){
+                String word=w.words[i];
+                axis|=region(d.get("axis",word));
+                pane|=d.get("object",word).equals("window");
+                glass|=d.in("window",word);
+                motion|=d.in("open",word) || d.in("close",word);
+                plural|=d.in("plural",word);
+                single|=word.equals("одно");
+                owner|=one(d.get("tag",word),"driver passenger") || samePassenger && one(word,"ему ей");
+                self|=one(word,"мне моей");
+                them|=word.equals("им");
+                if(glass && owner && word.equals("мне") && seats!=0 && (seats&region("driver"))==0){
+                    int next=i+1;
+                    if(next<w.words.length && one(d.get("tag",w.words[next]),"set on off"))next++;
+                    if(next<w.words.length && one(d.get("tag",w.words[next]),"heat warm"))return false;
+                }
+                if(i>start && w.words[i-1].equals("за")){
+                    String pair=d.get("pair","за "+word);
+                    if(one(pair,"rear_left rear_right") && (selected&region(pair))!=0)owner=true;
+                }
+            }
+            start=i+1;
+            if(them && plural && seats!=0 && selected!=seats)return false;
+            // "Нагрев на заднее стекло" is a different control.
+            if(owner || !(pane || glass && motion))continue;
+            if(axis==0 && !self && (single || !plural))return false;
+            if(Integer.bitCount(axis)==2 && (single || !plural || (selected&axis)!=axis))return false;
+        }
+        return true;
+    }
+
     private boolean covers(VoiceNluWords w,List<String> codes){
         Set<String> names=new HashSet<>();
         for(String code:codes)names.add(code.split(":")[0]);
         if(codes.size()==1 && ((w.term("open") && w.term("close")) || (w.term("start") && w.term("stop"))))return false;
         if(names.contains("ventilation") && w.has("на") && w.has("максимуме минимуме единице единичке двойке тройке уровне делении режиме") &&
                 !w.tag("on off set want"))return false;
-        if(names.contains("ventilation") && w.tag("passenger passengers rear rear_pair right") && !names.contains("seat"))return false;
-        if(names.contains("shade") && !w.term("shade"))return false;
+        if((names.contains("fan") || names.contains("fan_delta")) && w.has("двоих обоим обоих") &&
+                !names.contains("seat") && !names.contains("window"))return false;
+        // The shade verb list includes generic open/close. Require the actual
+        // roof shade as well: noisy "спойлер" was transcribed as "шторы".
+        if(names.contains("shade") && (!w.term("shade") ||
+                !(w.starts("шторк") || w.has("штора штору шторой зашторь"))))return false;
+        if(w.has("крыло") && !names.contains("spoiler"))return false;
+        if(w.has("зашторь") && !names.contains("shade") || w.has("авторежим") && !names.contains("auto"))return false;
+        // The schema has one status slot. A climate setpoint is independent of it.
+        if(w.starts("двигател","мотор","охлаждающ") && !codes.contains("status:engine"))return false;
+        if(codes.contains("status:engine") && w.starts("климат") &&
+                !w.starts("двигател","мотор","охлаждающ","антифриз"))return false;
+        if(names.contains("wheel") && w.starts("приподним","передвин","придвин","опуст","подним") &&
+                !w.tag("heat warm") && !w.starts("гре","согре"))return false;
+        if(w.starts("запас","бензин","топлив","километр") && !codes.contains("status:range"))return false;
+        if(names.contains("rear_glass") && w.has("заднего") &&
+                !w.starts("стекл","лобов","ветров"))return false;
         if(names.contains("window")){
+            if(codes.size()>1 && !windowCoverage(w,codes,names.size()==1))return false;
             List<String> numbers=percentages(w);
             for(String code:codes)if(code.startsWith("window:"))numbers.remove(code.substring(code.lastIndexOf(':')+1));
             if(!numbers.isEmpty())return false;
-            int windows=0;
-            for(String code:codes)if(code.startsWith("window:"))windows++;
-            if(windows==1 && w.term("open") && w.term("close") && !names.contains("shade"))return false;
-            if(windows>1 && w.term("close") && !containsWindow(codes,"0") && !names.contains("shade"))return false;
+            int windows=0,closed=0;
+            for(String code:codes)if(code.startsWith("window:")){
+                windows++;
+                if(code.endsWith(":0"))closed++;
+            }
+            if(!names.contains("shade") && !names.contains("spoiler") && w.term("close")){
+                boolean opening=w.term("open") || w.starts("приоткр");
+                if(opening && (closed==0 || closed==windows) || windows>1 && closed==0)return false;
+            }
+            if(names.size()==1 && (w.term("open") || w.starts("приоткр")) &&
+                    !w.term("close") && closed!=0)return false;
+            if(names.size()==1 && w.has("оба обе обоих") && windows==1 &&
+                    Integer.bitCount(region(codes.get(0).split(":")[1]))<2)return false;
             if(windows>1){
                 for(int i=0;i+1<w.words.length;i++){
                     String owner=d.get("tag",w.words[i]);
@@ -352,14 +688,40 @@ final class VoiceNlu implements AutoCloseable {
         }
         if(names.contains("seat") && !names.contains("window") && w.has("подними опусти сдвинь отодвинь придвинь") &&
                 !w.has("градус температуру шторку спойлер"))return false;
-        if(names.contains("seat") && !seatCoverage(w,codes))return false;
+        if(names.contains("seat") && !seatCoverage(w,codes,names.size()==1))return false;
         if(!heatCoverage(w,codes))return false;
-        if(w.starts("обдувай","обдуй") && w.starts("стекл","лобов") &&
+        if(codes.contains("windshield:on") && codes.contains("direction:feet_glass") && !w.tag("heat warm") &&
+                !w.starts("электрообогрев"))return false;
+        if(codes.contains("ac:off") && w.tag("on") && !w.tag("off") && w.phrase("без кондиционера"))return false;
+        if((w.starts("обдувай","обдуй") && w.starts("стекл","лобов") ||
+                w.has("направь перенаправь") && w.term("fan")) &&
                 !names.contains("direction") && !names.contains("defog"))return false;
+        if(names.contains("climate") && !names.contains("hvac") && !names.contains("auto"))
+            for(int i=1;i<w.words.length;i++)
+                if(w.climateSwitch(i))return false;
+        // A garbled object and lost conjunction can otherwise turn a joint
+        // start request into heating plus a setpoint without HVAC power.
+        if(names.contains("wheel") && names.contains("climate") && w.starts("рул") &&
+                !w.phrase("рулевого колеса")){
+            boolean wheel=false;
+            for(String word:w.words)wheel|=d.get("object",word).equals("wheel");
+            if(!wheel)return false;
+        }
         if(!names.contains("fan") && !names.contains("fan_delta") &&
                 (w.phrase("сбавь обдув") || w.phrase("прибавь обдув") || w.phrase("усиль обдув") ||
                         w.has("скорость") && w.tag("1 2 3") && w.tag("set")))return false;
-        if(codes.contains("recirc:off") && w.phrase("на рециркуляцию") && w.has("переключи переключись"))return false;
+        if(names.contains("direction") && !names.contains("fan") && !names.contains("fan_delta") &&
+                !names.contains("seat") && !names.contains("ventilation") &&
+                w.has("единицу единице единичку единичке двойку двойке тройку тройке четверку четверке пятерку пятерке"))return false;
+        if(names.contains("fan_delta") && w.term("fan")){
+            int after=w.list.indexOf("до")+1;
+            if(after>0 && after<w.words.length && one(d.get("tag",w.words[after]),"1 2 3"))return false;
+        }
+        if(codes.contains("recirc:off") && (w.phrase("на рециркуляцию") && w.has("переключи переключись") ||
+                w.wrongIntake(false)) || codes.contains("recirc:on") && (w.wrongIntake(true) ||
+                offOnly(w) && w.has("рециркуляцию")))return false;
+        if(codes.contains("hvac:on") && w.has("полградуса") && !w.tag("on") && !w.term("start"))return false;
+        if(w.phrase("на градус") && !names.contains("delta"))return false;
         if(w.has("стекло стекла стекол") && w.tag("warm heat") &&
                 Collections.disjoint(names,Arrays.asList("windshield","rear_glass","defog","window","direction")))return false;
         if(codes.contains("hvac:on") && names.contains("climate") && !w.term("start") &&
@@ -374,19 +736,11 @@ final class VoiceNlu implements AutoCloseable {
         if(w.has("люк") && !names.contains("roof") && !names.contains("shade"))return false;
         if(names.contains("carplay") && !w.term("carplay") && !w.phrase("кар плей") &&
                 !w.phrase("кар плэй") && !w.phrase("car play") && !w.has("карплея"))return false;
-        if(names.contains("camera") && (!w.starts("камер","обзор") || w.term("cameraOther")))return false;
+        if(names.contains("camera") && (!w.starts("камер","обзор") || w.term("cameraOther") ||
+                w.has("колесо") || w.has("триста") && !w.has("шестьдесят")))return false;
         if(names.contains("recall")){
-            if(!w.starts("профил","памят","положени","позици","настройк","ячейк") ||
-                    w.has("имя имени название четвертый четвертого четыре 4"))return false;
-            String index="";
-            for(String word:w.words){
-                String v=d.get("profile",word);
-                if(!v.isEmpty()){
-                    if(!index.isEmpty())return false;
-                    index=v;
-                }
-            }
-            if(!codes.contains("recall:"+index))return false;
+            String slot=w.profileSlot(false,codes.size()>1);
+            if(slot==null || slot.isEmpty() || !codes.contains("recall:"+slot))return false;
         }
         if(w.tag("seat seats") && !names.contains("seat") && !names.contains("ventilation") && !names.contains("recall"))return false;
         if(w.tag("heat") && Collections.disjoint(names,Arrays.asList("seat","wheel","rear_glass","windshield")))return false;

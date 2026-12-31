@@ -8,7 +8,8 @@ a=source.index('    private boolean current(')
 b=source.index('    private static String connectionStatus(',a)
 flow=source[a:b]
 a=source.index('    private static final class Client {')
-client=source[a:source.rindex('\n}')]
+ignition=next(line for line in source.splitlines() if 'static final int IGNITION=' in line)
+client=ignition+'\n'+source[a:source.rindex('\n}')]
 sync=source[source.index('    static void sync('):source.index('    static TextView controls(')]
 fixture=r'''package dev.univ.nyanplay;
 class SystemClock {static long time;static int calls,hookAt;static Runnable hook;static long elapsedRealtime(){if(++calls==hookAt&&hook!=null){hook.run();hook=null;}return time;}}

@@ -8,15 +8,58 @@ import static dev.univ.nyanplay.VoiceNluWords.one;
 // A pending turn keeps only the missing slot, confirmed operation and eligible positions.
 final class VoiceNluQuestion {
     private static final String[] ZONES={"driver","passenger","rear_left","rear_right"};
+    private static final String[] PLACES={"Водитель","Пассажир","Сзади слева","Сзади справа"};
     static final int FRONT=3, REAR=12, LEFT=5, RIGHT=10, ALL=15;
     final String kind, value;
     private final int scope;
+    private final List<String> labels=new ArrayList<>();
+    private final List<List<String>> answers=new ArrayList<>();
 
-    VoiceNluQuestion(String kind,String value,int scope){
+    VoiceNluQuestion(String kind,String value,int scope,VoiceNluData d){
         this.kind=kind;
         this.value=value;
         this.scope=scope;
+        // Only single locations get buttons. Spoken groups use the same packet builder.
+        switch(kind){
+            case "wheel_seat":case "rear_heat":case "seat":case "rear":case "front":case "window":
+                if(kind.equals("rear_heat"))offer("Стекло",Arrays.asList("rear_glass:"+value));
+                for(int i=0;i<ZONES.length;i++){
+                    if((scope&(1<<i))==0)continue;
+                    List<String> codes=packet(kind.equals("window"),1<<i,value,d);
+                    if(codes!=null)offer(PLACES[i],withWheel(codes));
+                }
+                break;
+            case "glass":
+                offer("Лобовое",Arrays.asList("windshield:"+value));
+                offer("Заднее",Arrays.asList("rear_glass:"+value));
+                offer("Оба",Arrays.asList("windshield:"+value,"rear_glass:"+value));
+                break;
+            case "temp":
+                offer("Теплее",Arrays.asList("delta:"+value));
+                offer("Прохладнее",Arrays.asList("delta:-"+value));
+                break;
+            case "profile":
+                for(String slot:d.values.get(d.targets.indexOf("recall")))
+                    offer("Профиль "+slot,Arrays.asList("recall:"+slot));
+                break;
+            case "confirm":
+                offer("Да",confirmed());
+                offer("Нет",null);
+                break;
+        }
     }
+
+    private List<String> confirmed(){return Arrays.asList(value.split(" "));}
+    private List<String> withWheel(List<String> codes){
+        if(codes==null || !kind.equals("wheel_seat"))return codes;
+        List<String> packet=new ArrayList<>(codes.size()+1);
+        packet.add("wheel:"+value);
+        packet.addAll(codes);
+        return packet;
+    }
+    private void offer(String label,List<String> codes){labels.add(label);answers.add(codes);}
+    String[] choices(){return labels.toArray(new String[0]);}
+    List<String> select(int index){return index<0 || index>=answers.size()?null:answers.get(index);}
 
     static int region(String tag){
         switch(tag){
@@ -33,21 +76,48 @@ final class VoiceNluQuestion {
         }
     }
 
+    static String seatLabel(int mask){
+        if(Integer.bitCount(mask)==1)return PLACES[Integer.numberOfTrailingZeros(mask)];
+        switch(mask){
+            case FRONT:return "Спереди";
+            case REAR:return "Сзади";
+            case LEFT:return "Слева";
+            case RIGHT:return "Справа";
+            case ALL:return "Все кресла";
+            default:return Integer.bitCount(mask)==2?"По диагонали":"Три кресла";
+        }
+    }
+
     String prompt(){
         String verb=value.equals("off")?"выключить":"включить";
         switch(kind){
+            case "rear_heat":return (value.equals("on")?"Включить":"Выключить")+" обогрев заднего стекла или кресла?";
             case "window":
                 if(scope==LEFT || scope==RIGHT)return "Переднее или заднее?";
                 if(scope==FRONT || scope==REAR)return "Левое или правое?";
                 return value.equals("0")?"Какое окно закрыть?":"Какое окно открыть?";
             case "seat": case "rear": case "front":
+                if(scope==LEFT || scope==RIGHT)return "Переднее или заднее?";
                 String row=kind.equals("front")?"переднего ":kind.equals("rear")?"заднего ":"";
                 return "У какого "+row+"кресла "+verb+" подогрев?";
             case "glass":return value.equals("on")?"Включить обогрев какого стекла?":"Выключить обогрев какого стекла?";
-            case "profile":return "Какой профиль кресла вызвать?";
+            case "wheel_seat":return (value.equals("on")?"Включить":"Выключить")+" обогрев руля и какого кресла?";
+            case "profile":return "Какой профиль кресла нужен?";
             case "temp":return "Теплее или прохладнее?";
             case "confirm":
+                if(value.startsWith("ventilation:") && !value.endsWith(":on") && !value.endsWith(":off"))
+                    return "Включить вентиляцию кресла водителя на "+value.substring(value.lastIndexOf(':')+1)+"?";
+                if(value.startsWith("seat:")){
+                    if(value.contains(" "))return "Поставить подогрев этих кресел на минимум?";
+                    String zone=value.split(":")[1];
+                    String where=zone.equals("driver")?"водителя":zone.equals("passenger")?"пассажира":
+                            zone.equals("rear_left")?"сзади слева":"сзади справа";
+                    return "Поставить подогрев кресла "+where+" на 1?";
+                }
                 switch(value){
+                    case "wheel:on":return "Включить обогрев руля?";
+                    case "auto:on":return "Включить автоматический режим климата?";
+                    case "auto:off":return "Выключить автоматический режим климата?";
                     case "camera":return "Включить круговой обзор?";
                     case "carplay":return "Открыть кар плей?";
                     case "trunk:open":return "Открыть багажник?";
@@ -67,30 +137,30 @@ final class VoiceNluQuestion {
     List<String> resolve(VoiceNluWords w,VoiceNluData d,String inferred){
         if(w.question || w.has("или") || w.conversation())return null;
         switch(kind){
+            case "wheel_seat":
+                if(w.has("руль руля без кроме"))return null;
+                return withWheel(places(w,d,inferred));
+            case "rear_heat":
+                if(one(w.text,"стекло стекла") || w.text.equals("заднее стекло") || w.text.equals("заднего стекла"))
+                    return Arrays.asList("rear_glass:"+value);
+                return places(w,d,inferred);
             case "confirm":
                 List<String> words=new ArrayList<>();
                 for(String part:w.words)if(!d.in("polite",part))words.add(part);
                 if(!words.isEmpty() && one(words.get(0),"да ага подтверждаю верно конечно")){
                     words.remove(0);
-                    if(words.isEmpty())return Arrays.asList(value);
+                    if(words.isEmpty())return confirmed();
                 }
                 String action=String.join(" ",words);
                 if(value.equals("trunk:open") && (action.equals("открой") || action.equals("открой багажник")) ||
                         value.equals("trunk:close") && (action.equals("закрой") || action.equals("закрой багажник")) ||
                         one(value,"camera carplay") && one(action,"включи открой покажи запусти") ||
-                        value.equals("ventilation:on") && action.equals("включи") ||
-                        value.equals("ventilation:off") && action.equals("выключи"))return Arrays.asList(value);
+                        (value.startsWith("ventilation:") || value.startsWith("auto:") || value.equals("wheel:on")) &&
+                                action.equals(value.endsWith(":off")?"выключи":"включи"))return confirmed();
                 return null;
             case "profile":
-                String index=null;
-                for(String part:w.words){
-                    String slot=d.get("profile",part);
-                    if(!slot.isEmpty()){
-                        if(index!=null)return null;
-                        index=slot;
-                    }else if(!d.in("profileWords",part) && !one(part,"профиль положение позицию"))return null;
-                }
-                return index==null?null:Arrays.asList("recall:"+index);
+                String index=w.profileSlot(true,false);
+                return index==null || index.isEmpty()?null:Arrays.asList("recall:"+index);
             case "temp":
                 boolean warmer=w.term("warmer") || w.has("вверх больше повысь увеличь подними");
                 boolean cooler=w.term("cooler") || w.has("вниз меньше понизь сбавь снизь уменьши");
@@ -136,13 +206,13 @@ final class VoiceNluQuestion {
         // "сзади и левое и правое" describes a row, not all four windows.
         boolean leftRight=w.has("левое слева") && w.has("правое справа");
         boolean frontRear=w.has("переднее спереди") && w.has("заднее сзади");
-        if(w.has("и") && (leftRight || frontRear) && !w.has("кроме не")){
+        if(w.has("и") && leftRight!=frontRear && !w.has("кроме не")){
             int both=0;
-            if(leftRight && !frontRear){
+            if(leftRight){
                 if(scope==FRONT || scope==REAR)both=scope;
                 if(w.has("спереди переднее"))both=FRONT;
                 if(w.has("сзади заднее"))both=REAR;
-            }else if(frontRear && !leftRight && (scope==LEFT || scope==RIGHT))both=scope;
+            }else if(scope==LEFT || scope==RIGHT)both=scope;
             if(both==0 || (both&scope)!=both)return null;
             for(String part:w.words)if(!one(part,"и спереди сзади левое слева правое справа переднее заднее оба сразу да") &&
                     !d.in("polite",part))return null;
@@ -213,6 +283,9 @@ final class VoiceNluQuestion {
                     window && (d.in("window",word) || one(word,"дверях креслом сиденьем")))continue;
             if(!one(inferred,"driver passenger rear_left rear_right left right") || w.words.length!=1)return null;
         }
+        // A single "left" can narrow a row. A list of actual positions
+        // must never be silently cropped to the pending row or side.
+        if(selected!=0 && ((selected|current)&~scope)!=0)return null;
         selected|=current;
 
         if(selected==0 && plural && scope!=ALL)selected=scope;

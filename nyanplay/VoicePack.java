@@ -19,6 +19,14 @@ final class VoicePack {
         return catalog;
     }
 
+    static boolean ready(Context context){
+        try{return catalog(context).missing()==0;}
+        catch(IOException e){
+            Log.w("Purragan","Voice manifest unavailable");
+            return false;
+        }
+    }
+
     static void cancel(){
         if(busy){
             cancel=true;
@@ -28,8 +36,8 @@ final class VoicePack {
         }
     }
 
-    static void change(Context context,boolean remove) {
-        if(busy || VoiceService.enabled(context))return;
+    static synchronized void change(Context context,boolean remove) {
+        if(busy || VoiceService.enabled(context) || VoiceService.restoring())return;
         Context app=context.getApplicationContext();
         busy=true;
         cancel=false;
@@ -47,9 +55,9 @@ final class VoicePack {
                     pack.install((p,archive)->{
                         if(cancel)throw new InterruptedIOException();
                         long before=total-pack.missing();
-                        String url=UpdatePanel.BASE+pack.version+"/"+p.name+".zip";
+                        String url=UpdatePanel.BASE+p.tag+"/"+p.name+".zip";
                         ReleaseDownload transfer=new ReleaseDownload(pack.root,url,p.bytes,"sha256:"+p.digest,
-                                "Purragan/"+pack.version,()->UpdatePanel.route(app,()->cancel),(percent,label)->{
+                                "Purragan/"+p.tag,()->UpdatePanel.route(app,()->cancel),(percent,label)->{
                             long progress=100*before+p.bytes*percent;
                             if(!cancel)status=percent==100?"Проверяем и распаковываем…":
                                 "Загрузка "+progress/total+" %    ·    "+label;
@@ -62,11 +70,11 @@ final class VoicePack {
                 if(cancel)job.cancel(false);
                 job.run();
                 job.get();
-                status="Пакет установлен. Интернет для команд не нужен.";
+                status=""; // Settings derives readiness from the files, including after repair.
             }catch(Exception e){
                 Throwable cause=e instanceof ExecutionException?e.getCause():e;
                 if(!cancel)Log.w("Purragan","Voice files: "+cause.getClass().getSimpleName());
-                status=cancel?(catalog!=null && catalog.missing()==0?"Пакет установлен.":"Загрузка остановлена. Можно продолжить.") :
+                status=cancel?(catalog!=null && catalog.missing()==0?"":"Загрузка остановлена. Можно продолжить.") :
                     cause instanceof ReleaseDownload.Problem?cause.getMessage():
                     "Не удалось подготовить пакет. Проверьте Wi-Fi и свободное место.";
             }finally{current=null;busy=false;}

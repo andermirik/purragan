@@ -1,12 +1,15 @@
 package dev.univ.nyanplay;
 
 import android.car.hardware.CarPropertyValue;
+import android.car.hardware.property.CarPropertyManager;
 import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
 import android.util.ArraySet;
 import android.util.Log;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -20,6 +23,7 @@ final class VoiceActions {
     private static final int HEAT=356517131,VENT=356517139,WINDOW=322964416,SHADE=557903927;
     private static final int TEMP=358614275,FAN=356517140,SET_FAN=624957704,DIRECTION=356517121;
     private static final int POWER=356517136,AUTO=356517130,AC=356517125,RECIRC=356517128;
+    private static final int RANGE_REMAINING=291504904;
     private static final String INVALID="Проверьте команду", UNAVAILABLE="Нет данных от автомобиля";
     private static final String UNCONFIRMED="Автомобиль не подтвердил результат";
 
@@ -30,40 +34,153 @@ final class VoiceActions {
     }
 
     private final Context context;
-    private final CarServiceAdapter car;
+    private CarServiceAdapter car;
     private final BooleanSupplier valid;
-    private final long generation;
+    private long generation=-1;
+    private CarPropertyManager manager;
     private final Set<String> targets=new HashSet<>();
     private final ArraySet<Integer> properties=new ArraySet<>();
     private final List<Write> writes=new ArrayList<>();
     private final List<Check> checks=new ArrayList<>();
     private final List<String> labels=new ArrayList<>();
-    private boolean sent,movingGlass,autoOn,hvacOff,defogOn,acOn;
+    private boolean sent,movingBody,autoOn,hvacOff,defogOn,acOn;
     private Intent projection;
-    private String engine;
+    private static final AtomicBoolean seatBusy=new AtomicBoolean();
+    private static final Object seatChannel=new Object();
+    // One dispatch marker shared by menu and voice, never an active profile.
+    // Even an ambiguous Binder failure may have started a move.
+    static final class SeatMove {
+        final int target;
+        final long startedAt=SystemClock.elapsedRealtime();
+        private volatile boolean reached;
+        SeatMove(int target){this.target=target;}
+        void observed(int position){if(position==target)reached=true;}
+        boolean pending(){
+            return !reached && SystemClock.elapsedRealtime()-startedAt<SEAT_RECHECK_MS[SEAT_RECHECK_MS.length-1];
+        }
+    }
+    static volatile SeatMove lastSeatMove;
+    static boolean seatInUse(){return seatBusy.get();}
+    private static final int[] SEAT_RECHECK_MS={2000,5000,9000};
+    private boolean ownsSeat,seatAccepted;
+    private boolean returnFromInternet;
+    private String reading;
 
     private VoiceActions(Context context,CarServiceAdapter car,BooleanSupplier valid){
         this.context=context;
         this.car=car;
         this.valid=valid;
-        generation=car==null?-1:car.generation();
     }
 
-    static int maxLevel(String zone){
-        return "rear_left".equals(zone)||"rear_right".equals(zone)?2:3;
+    // Both clarification and dispatch consult the same equipment contract.
+    static String unavailable(String packet){
+        for(String action:packet.split(" ")){
+            int end=action.indexOf(':');
+            switch(end<0?action:action.substring(0,end)){
+                case "roof":return "В машине есть только шторка";
+                // C281RU uses area 2 for closing with the key, not a confirmed actuator.
+                case "trunk":return "Голосовое управление багажником недоступно";
+                case "save":return "Голосовая запись профилей недоступна";
+            }
+        }
+        return null;
     }
 
-    static String run(Context context,CarServiceAdapter car,String packet,BooleanSupplier valid)throws Exception{
+    static final class Result {
+        final String outcome,packet;
+        Result(String outcome,String packet){
+            this.outcome=outcome;
+            this.packet=packet;
+        }
+    }
+
+    // A caller may supply its existing adapter. Otherwise open only when the
+    // first property is needed (no car session for an empty seat or CarPlay).
+    static Result run(Context context,CarServiceAdapter car,String packet,BooleanSupplier valid)throws Exception{
         VoiceActions plan=new VoiceActions(context,car,valid);
         try {
-            plan.prepare(packet);
-            return plan.execute();
+            String[] display=plan.prepare(packet);
+            return new Result(plan.execute(),String.join(" ",display));
         } catch(Refusal refused){
-            return "!"+(plan.sent?UNCONFIRMED:refused.getMessage());
+            return new Result(plan.failure(refused.getMessage()),"");
         } catch(Exception | LinkageError failure){
             Log.w("Purragan","Voice action "+failure.getClass().getSimpleName());
-            return "!"+(plan.sent?UNCONFIRMED:"Команда недоступна на этом автомобиле");
+            return new Result(plan.failure("Команда недоступна на этом автомобиле"),"");
+        } finally{
+            if(plan.ownsSeat)seatBusy.set(false);
+            if(car==null && plan.car!=null)plan.car.close();
         }
+    }
+
+    private String failure(String reason){
+        if(seatAccepted)return "!Команда креслу принята. Проверьте остальные действия";
+        return "!"+(sent?UNCONFIRMED:reason);
+    }
+
+    // Separate input from the menu. A voice packet can never enter this path.
+    static String saveSeat(Context context,CarServiceAdapter car,int slot,int expected,BooleanSupplier valid){
+        VoiceActions plan=new VoiceActions(context,car,valid);
+        try{
+            require(car!=null,UNAVAILABLE);
+            require(plan.lockSeat(slot)==expected,"Профиль изменился. Проверьте его ещё раз");
+            plan.seatEquipment();
+            plan.writable();
+            int position=plan.readSeat();
+            if(expected!=position)SeatProfiles.store(context,slot,position);
+            return "Профиль "+slot+" сохранён";
+        }catch(Refusal refused){
+            return "!"+refused.getMessage();
+        }catch(Exception | LinkageError failure){
+            Log.w("Purragan","Save seat "+failure.getClass().getSimpleName());
+            return "!Не удалось сохранить профиль "+slot;
+        }finally{
+            if(plan.ownsSeat)seatBusy.set(false);
+        }
+    }
+
+    private int readSeat()throws Exception{
+        byte[] reply=exchangeSeat(0);
+        require(reply.length>=5,"Нет координат кресла");
+        int position=SeatProfiles.position(reply[1],reply[3],reply[4]);
+        require(position>0,"Некорректное положение кресла");
+        connected();
+        return position;
+    }
+
+    // A snapshot uses the OEM position request, without storing a slot. Keep
+    // one adapter for the series, but never reserve the seat between samples.
+    static int measureSeat(Context context,SeatMove move,BooleanSupplier valid){
+        VoiceActions plan=new VoiceActions(context,null,
+                ()->valid.getAsBoolean() && lastSeatMove==move && !seatInUse());
+        try{
+            plan.seatEquipment();
+            plan.writable();
+            if(move==null || !move.pending())return plan.readSeat();
+            // The ACK may arrive before the motors finish. Never light up
+            // another position passed on the way, or replay missed checks.
+            for(int delay:SEAT_RECHECK_MS){
+                long due=move.startedAt+delay;
+                long remaining=due-SystemClock.elapsedRealtime();
+                if(remaining<0)continue;
+                while(remaining>0){
+                    plan.active();
+                    SystemClock.sleep(Math.min(remaining,100));
+                    remaining=due-SystemClock.elapsedRealtime();
+                }
+                int position=plan.readSeat();
+                if(position==move.target){
+                    move.observed(position);
+                    return position;
+                }
+            }
+        }catch(Refusal ignored){
+            // Loss of telemetry or a superseding command clears the highlight.
+        }catch(Exception | LinkageError error){
+            Log.w("Purragan","Seat position "+error.getClass().getSimpleName());
+        }finally{
+            if(plan.car!=null)plan.car.close();
+        }
+        return 0;
     }
 
     private static void require(boolean ok,String message)throws Refusal{
@@ -76,12 +193,31 @@ final class VoiceActions {
 
     private void connected()throws Refusal{
         active();
-        require(car!=null && car.isConnected() && generation==car.generation(),UNAVAILABLE);
+        if(car==null)car=CarServiceAdapter.open(context,null);
+        if(generation<0){
+            // Same cold connection budget as CabinPanel. Never move a prepared
+            // command to a replacement connection or replay a write.
+            long until=SystemClock.elapsedRealtime()+8000;
+            while(car.status()==CarServiceAdapter.Status.CONNECTING){
+                require(SystemClock.elapsedRealtime()<until,UNAVAILABLE);
+                SystemClock.sleep(30);
+                active();
+            }
+            generation=car.generation();
+        }
+        require(car.isConnected() && generation==car.generation(),UNAVAILABLE);
     }
 
     private <T>CarPropertyValue<T> sample(Class<T> type,int property,int area)throws Exception{
         connected();
-        CarPropertyValue<T> result=car.read(type,property,area);
+        if(manager==null){
+            manager=car.manager("property",CarPropertyManager.class);
+            connected();
+        }
+        // The OEM SDK checks exact class equality. Gear vectors can arrive as
+        // Object[] or Integer[] after unparcelling, as in CarSensorManager.
+        CarPropertyValue<T> result=property==SprintSpeed.GEAR?manager.getProperty(property,area):
+                manager.getProperty(type,property,area);
         connected();
         require(result!=null && result.getPropertyId()==property && result.getAreaId()==area &&
                 result.getStatus()==CarPropertyValue.STATUS_AVAILABLE && result.getTimestamp()>0 &&
@@ -96,8 +232,6 @@ final class VoiceActions {
     // The C281 SDK filters its cached configuration locally. Check the actual
     // write IDs (fan speed has a separate ACK) before dispatching any command.
     private void writable()throws Exception{
-        connected();
-        Object manager=car.manager("property");
         connected();
         List<?> configs=(List<?>)manager.getClass().getMethod("getPropertyList",ArraySet.class)
                 .invoke(manager,properties);
@@ -135,12 +269,13 @@ final class VoiceActions {
         return n==(int)n?Integer.toString((int)n):Float.toString(n);
     }
 
-    private void prepare(String packet)throws Exception{
+    private String[] prepare(String packet)throws Exception{
         active();
         require(packet!=null && !packet.isEmpty(),INVALID);
-        for(String command:packet.split(" ",-1)){
+        String[] commands=packet.split(" ",-1);
+        for(int i=0;i<commands.length;i++){
             active();
-            String[] parts=command.split(":",-1);
+            String[] parts=commands[i].split(":",-1);
             String name=parts[0];
             boolean screen=name.equals("camera")||name.equals("carplay");
             require(parts.length==(screen?1:name.equals("window")||name.equals("seat")?3:2),INVALID);
@@ -150,7 +285,7 @@ final class VoiceActions {
                 continue;
             }
             if(name.equals("seat")){
-                seat(parts[1],value);
+                commands[i]="seat:"+parts[1]+":"+seat(parts[1],value);
                 continue;
             }
             claim(screen?"screen":name.equals("delta")?"climate":name.equals("fan_delta")?"fan":name);
@@ -171,9 +306,11 @@ final class VoiceActions {
                     defogOn=on(value);
                     binary(DEFROST,1,defogOn,"Обдув лобового");
                     break;
-                case "ventilation":level(VENT,1,value,maxLevel("driver"),"Вентиляция кресла водителя");break;
-                case "climate":case "delta":temperature(value,name.equals("delta"));break;
-                case "fan":case "fan_delta":fan(value,name.equals("fan_delta"));break;
+                case "ventilation":
+                    commands[i]="ventilation:"+level(VENT,1,value,VoiceNluData.maxLevel("driver"),"Вентиляция кресла водителя");
+                    break;
+                case "climate":case "delta":commands[i]="climate:"+temperature(value,name.equals("delta"));break;
+                case "fan":case "fan_delta":commands[i]="fan:"+fan(value,name.equals("fan_delta"));break;
                 case "direction":direction(value);break;
                 case "recirc":{
                     boolean enabled=on(value);
@@ -187,35 +324,45 @@ final class VoiceActions {
                 case "shade":{
                     require(value.equals("open")||value.equals("close"),INVALID);
                     int target=value.equals("open")?100:0;
-                    movingGlass=true;
                     integer(SHADE,GLOBAL,state(SHADE,GLOBAL,0,100),target);
                     labels.add(target==100?"Шторка открыта":"Шторка закрыта");
                     break;
                 }
                 case "camera":camera();break;
+                case "spoiler":spoiler(value);break;
+                case "recall":recall(number(value,1,SeatProfiles.COUNT));break;
                 case "carplay":
                     projection=new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     require(context.getPackageManager().resolveActivity(projection,0)!=null,"CarPlay недоступен");
-                    labels.add("Запускаю CarPlay");
+                    returnFromInternet=InternetSession.active(context);
+                    checkProjection();
+                    labels.add(returnFromInternet?"Возвращаюсь в CarPlay":"Запускаю CarPlay");
                     break;
                 case "status":
-                    require(value.equals("engine"),"Запас хода недоступен");
+                    if(value.equals("range")){
+                        // Android Vehicle HAL RANGE_REMAINING is a global float in metres.
+                        float metres=read(Float.class,RANGE_REMAINING,0);
+                        require(Float.isFinite(metres) && metres>=0,UNAVAILABLE);
+                        reading="Запас хода · "+(metres>0 && metres<1000?"<1":Long.toString((long)(metres/1000)))+" км";
+                        break;
+                    }
+                    require(value.equals("engine"),INVALID);
                     SprintTelemetry gauges=new SprintTelemetry();
                     CarPropertyValue<Integer> sample=sample(Integer.class,SprintTelemetry.TEMP,0);
                     gauges.accept(SprintTelemetry.TEMP,0,sample.getValue(),sample.getTimestamp(),
                             SystemClock.elapsedRealtimeNanos());
                     require(gauges.coolant!=SprintTelemetry.UNKNOWN,UNAVAILABLE);
-                    engine="Температура двигателя "+gauges.coolant+" °C";
+                    reading="Температура двигателя "+gauges.coolant+" °C";
                     break;
-                case "roof":throw new Refusal("В машине есть только шторка");
-                case "trunk":throw new Refusal("Голосовое управление багажником недоступно");
-                case "recall":case "save":throw new Refusal("Управление профилями недоступно");
-                default:throw new Refusal("Команда недоступна");
+                default:
+                    String reason=unavailable(name);
+                    throw new Refusal(reason==null?"Команда недоступна":reason);
             }
         }
         boolean manual=targets.contains("fan") || targets.contains("direction") || defogOn;
         require(!(autoOn && manual) && !(hvacOff && (manual || targets.contains("climate") || autoOn || acOn)),
                 "Команды климата противоречат друг другу");
+        return commands;
     }
 
     private static String suffix(boolean enabled){return enabled?" · вкл.":" · выкл.";}
@@ -242,27 +389,137 @@ final class VoiceActions {
             if(toggle && state(property,area,1,2)==target)return;
             int command=toggle?3:property==SHADE?target+103:target;
             connected();
+            if(property==WINDOW || property==SHADE)movingBody=true;
             sent=true;
-            car.set(Integer.class,writeId,area,command);
+            manager.setProperty(Integer.class,writeId,area,command);
         });
     }
 
-    private void seat(String zone,String value)throws Exception{
+    private int lockSeat(int slot)throws Exception{
+        active();
+        require(slot>=1 && slot<=SeatProfiles.COUNT,INVALID);
+        require(seatBusy.compareAndSet(false,true),"Уже выполняется команда кресла");
+        ownsSeat=true;
+        try{return SeatProfiles.read(context,slot);}
+        catch(IOException error){
+            Log.w("Purragan","Seat profile read "+error.getClass().getSimpleName());
+            throw new Refusal("Не удалось прочитать профиль "+slot);
+        }
+    }
+
+    private void seatEquipment()throws Exception{
+        require(SeatProfiles.supported(read(byte[].class,SonyDsp.CONFIG,0)),
+                "Память кресла недоступна в этой комплектации");
+        properties.add(SeatProfiles.PROPERTY);
+    }
+
+    private void recall(int slot)throws Exception{
+        int position=lockSeat(slot);
+        require(position>0,"Сначала сохраните профиль "+slot+" в разделе «Автомобиль»");
+        seatEquipment();
+        // Preflight every target before registering. Stop the rest of the
+        // packet if the driving state or the DSM response disallows recall.
+        writes.add(0,()->{
+            exchangeSeat(position);
+            seatAccepted=true;
+        });
+        labels.add("Профиль "+slot+" · Команда принята");
+    }
+
+    private void parked()throws Exception{
+        require(read(Integer.class,IsgMemory.IGNITION,0)==4,"Включите зажигание");
+        Object[] gear=read(Object[].class,SprintSpeed.GEAR,0);
+        require(gear.length>=2 && Integer.valueOf(0).equals(gear[0]) && gear[1] instanceof Integer,UNAVAILABLE);
+        require(Integer.valueOf(0).equals(gear[1]),"Переведите селектор в P");
+        require(read(Integer.class,SprintSpeed.VALID,0)==0,UNAVAILABLE);
+        float speed=read(Float.class,SprintSpeed.SPEED,0);
+        // 281RU BodySettings compares the whole part of the OEM speed with 3.
+        require(Float.isFinite(speed) && speed>=0 && (int)speed<=3,"Остановите автомобиль");
+    }
+
+    private byte[] exchangeSeat(int position)throws Exception{
+        // The channel has no correlation ID. Give explicit commands priority
+        // until a measurement is on the wire, then drain its reply first.
+        synchronized(seatChannel){
+            return exchangeSeatLocked(position);
+        }
+    }
+
+    private byte[] exchangeSeatLocked(int position)throws Exception{
+        int id=SeatProfiles.PROPERTY;
+        SeatReply reply=new SeatReply();
+        connected();
+        try{
+            require(manager.registerListener(reply,id,0f),"Нет связи с памятью кресла");
+            parked();
+            byte[] request=SeatProfiles.request(position);
+            connected();
+            if(position!=0)lastSeatMove=new SeatMove(position);
+            reply.start=SystemClock.elapsedRealtimeNanos();
+            boolean dispatched=false;
+            try{
+                manager.setProperty(byte[].class,id,0,request);
+                dispatched=true;
+            }catch(Exception | LinkageError error){
+                Log.w("Purragan","Seat command "+error.getClass().getSimpleName());
+            }
+            // No request ID. A binder exception can occur *after* dispatch.
+            // Drain the ambiguous reply window even on cancellation or error.
+            while((!dispatched || reply.bytes==null) && SystemClock.elapsedRealtimeNanos()-reply.start<SeatReply.WINDOW)
+                SystemClock.sleep(15);
+            require(dispatched,"Не удалось подтвердить команду кресла");
+            connected();
+            require(reply.bytes!=null,"Кресло не подтвердило команду");
+            require(reply.bytes.length>0 && reply.bytes[0]==10,"Кресло отклонило команду");
+            return reply.bytes;
+        }finally{
+            // The SDK may have added the local listener even when registration failed.
+            try{manager.unregisterListener(reply,id);}
+            catch(RuntimeException | LinkageError error){
+                Log.w("Purragan","Seat unsubscribe "+error.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private static final class SeatReply implements CarPropertyManager.CarPropertyEventListener {
+        static final long WINDOW=1_000_000_000L;
+        volatile long start=Long.MAX_VALUE;
+        volatile byte[] bytes;
+
+        public synchronized void onChangeEvent(CarPropertyValue event){
+            if(event==null || bytes!=null || event.getPropertyId()!=SeatProfiles.PROPERTY ||
+                    event.getAreaId()!=0 || event.getTimestamp()<=start)return;
+            long now=SystemClock.elapsedRealtimeNanos();
+            if(event.getTimestamp()>now || now-start>WINDOW)return;
+            if(event.getStatus()!=CarPropertyValue.STATUS_AVAILABLE || !(event.getValue() instanceof byte[])){
+                bytes=new byte[0];
+                return;
+            }
+            byte[] raw=(byte[])event.getValue();
+            if(raw.length>0 && (raw[0]==9 || raw[0]==10))bytes=raw.clone();
+        }
+        public synchronized void onErrorEvent(int id,int area){
+            if(id==SeatProfiles.PROPERTY && area==0 && start!=Long.MAX_VALUE && bytes==null)bytes=new byte[0];
+        }
+    }
+
+    private String seat(String zone,String value)throws Exception{
         claim("seat:"+zone);
         switch(zone){
-            case "driver":level(HEAT,1,value,maxLevel(zone),"Подогрев кресла водителя");break;
-            case "passenger":level(HEAT,4,value,maxLevel(zone),"Подогрев кресла пассажира");break;
-            case "rear_left":level(HEAT,16,value,maxLevel(zone),"Подогрев сзади слева");break;
-            case "rear_right":level(HEAT,64,value,maxLevel(zone),"Подогрев сзади справа");break;
+            case "driver":return level(HEAT,1,value,VoiceNluData.maxLevel(zone),"Подогрев кресла водителя");
+            case "passenger":return level(HEAT,4,value,VoiceNluData.maxLevel(zone),"Подогрев кресла пассажира");
+            case "rear_left":return level(HEAT,16,value,VoiceNluData.maxLevel(zone),"Подогрев сзади слева");
+            case "rear_right":return level(HEAT,64,value,VoiceNluData.maxLevel(zone),"Подогрев сзади справа");
             default:throw new Refusal(INVALID);
         }
     }
 
-    private void level(int property,int area,String value,int max,String label)throws Exception{
+    private String level(int property,int area,String value,int max,String label)throws Exception{
         int target=value.equals("on")?max:value.equals("off")?0:number(value,1,max);
         if(area==1 && target>0)claim("driverComfort");
         integer(property,area,state(property,area,0,max),target);
         labels.add(label+" · "+(target==0?"выкл.":target));
+        return target==0?"off":Integer.toString(target);
     }
 
     private void window(String zone,int percent)throws Exception{
@@ -281,12 +538,40 @@ final class VoiceActions {
             case "rear_right":area=1024;label="Окно сзади справа";break;
             default:throw new Refusal(INVALID);
         }
-        movingGlass=true;
         integer(WINDOW,area,state(WINDOW,area,0,100),percent);
         labels.add(label+(percent==0?" закрыто":" · "+percent+"%"));
     }
 
-    private void temperature(String text,boolean relative)throws Exception{
+    // CarControlHelper.getElectricTail: area 3 reports height (1..101),
+    // area 4 reports motion. A command in area 3 is NOT a height.
+    private int spoilerState()throws Exception{
+        int height=state(SprintTelemetry.WING,3,1,101);
+        int motion=state(SprintTelemetry.WING,4,1,3);
+        if(motion!=1)return 0;
+        return height>=95?1:height==1?2:0;
+    }
+
+    private void spoiler(String value)throws Exception{
+        require(value.equals("up") || value.equals("down"),INVALID);
+        int command=value.equals("up")?1:2;
+        int before=spoilerState();
+        require(before!=0,"Положение спойлера не подтверждено");
+        labels.add(command==1?"Спойлер поднят":"Спойлер опущен");
+        checks.add(()->spoilerState()==command);
+        if(before==command)return;
+        properties.add(SprintTelemetry.WING);
+        writes.add(()->{
+            int current=spoilerState();
+            if(current==command)return;
+            require(current==before,"Положение спойлера изменилось");
+            connected();
+            movingBody=true;
+            sent=true;
+            manager.setProperty(Integer.class,SprintTelemetry.WING,3,command);
+        });
+    }
+
+    private String temperature(String text,boolean relative)throws Exception{
         float n;
         try {n=Float.parseFloat(text);}
         catch(NumberFormatException invalid){throw new Refusal(INVALID);}
@@ -295,6 +580,7 @@ final class VoiceActions {
         float before=read(Float.class,TEMP,1);
         require(before>=17.5f && before<=32.5f && before*2==(int)(before*2),UNAVAILABLE);
         float target=relative?Math.max(18,Math.min(32,before+n)):n;
+        require(!relative || (target-before)*n>=0,"Достигнут предел температуры");
         checks.add(()->read(Float.class,TEMP,1)==target);
         if(before!=target){
             properties.add(TEMP);
@@ -302,21 +588,30 @@ final class VoiceActions {
                 if(relative)require(read(Float.class,TEMP,1)==before,"Температура изменилась");
                 connected();
                 sent=true;
-                car.set(Float.class,TEMP,1,target);
+                manager.setProperty(Float.class,TEMP,1,target);
             });
         }
         labels.add("Климат · "+degrees(target).replace('.',',')+" °C");
+        return degrees(target);
     }
 
-    private void fan(String value,boolean relative)throws Exception{
-        int before=state(FAN,FRONT,0,8);
+    private int fanSpeed()throws Exception{
+        // Both 0 and 9 mean off in C281 AirVolumeView and VehicleControlAction.
+        int speed=state(FAN,FRONT,0,9);
+        return speed==9?0:speed;
+    }
+
+    private int fan(String value,boolean relative)throws Exception{
+        int before=fanSpeed();
         int n=relative?number(value,-7,7):number(value,1,8);
         require(n!=0,INVALID);
         int target=relative?Math.max(1,Math.min(8,before+n)):n;
+        require(!relative || (target-before)*n>=0,"Вентилятор уже выключен");
         if(relative && target!=before)
-            writes.add(()->require(state(FAN,FRONT,0,8)==before,"Скорость вентилятора изменилась"));
+            writes.add(()->require(fanSpeed()==before,"Скорость вентилятора изменилась"));
         integer(FAN,FRONT,before,target);
         labels.add("Вентилятор · "+target);
+        return target;
     }
 
     private void direction(String value)throws Exception{
@@ -338,10 +633,12 @@ final class VoiceActions {
     private int cameraState(Object manager)throws Exception{
         connected();
         Object reply=manager.getClass().getMethod("sendMessage",int.class).invoke(manager,3);
+        connected();
         require(reply!=null,"Камеры недоступны");
         List<?> data=(List<?>)reply.getClass().getMethod("getDataList").invoke(reply);
         require(data!=null && !data.isEmpty(),"Нет данных от камер");
         Object first=data.get(0);
+        require(first!=null,"Нет данных от камер");
         int status=(Integer)first.getClass().getMethod("getIntValue").invoke(first);
         require(status==1 || status==2,"Нет данных от камер");
         return status;
@@ -349,16 +646,22 @@ final class VoiceActions {
 
     private void camera()throws Exception{
         connected();
-        Object manager=car.manager("car_ext_evs");
-        if(cameraState(manager)!=1){
+        Object evs=car.manager("car_ext_evs");
+        if(cameraState(evs)!=1){
             writes.add(()->{
                 connected();
                 sent=true;
-                manager.getClass().getMethod("sendMessage",int.class).invoke(manager,1);
+                evs.getClass().getMethod("sendMessage",int.class).invoke(evs,1);
             });
         }
-        checks.add(()->cameraState(manager)==1);
+        checks.add(()->cameraState(evs)==1);
         labels.add("Обзор 360°");
+    }
+
+    private void checkProjection()throws Refusal{
+        require(!LocalWifiService.internetSwitching() && (!returnFromInternet || !LocalWifiService.isBusy()),
+                "Переключается Wi-Fi");
+        require(!returnFromInternet || !UpdatePanel.downloading(),"Сначала дождитесь загрузки обновления");
     }
 
     private String execute()throws Exception{
@@ -366,21 +669,34 @@ final class VoiceActions {
         // transactional. On failure never undo a later manual change or replay.
         if(!properties.isEmpty())writable();
         for(Write write:writes)write.send();
-        if(!writes.isEmpty()){
-            long until=SystemClock.elapsedRealtime()+(movingGlass?5000:1500);
+        if(sent){
+            long until=SystemClock.elapsedRealtime()+(movingBody?5000:1500);
             int wait=60;
-            for(Check check:checks){
-                while(!check.reached()){
+            // Poll only the lagging target. After any wait, verify the whole
+            // set again: another switch or the driver may have changed it.
+            for(int i=0;i<checks.size();){
+                Check check=checks.get(i);
+                if(check.reached()){i++;continue;}
+                do{
                     require(SystemClock.elapsedRealtime()<until,UNCONFIRMED);
                     active();
                     SystemClock.sleep(wait);
                     wait=Math.min(wait*2,250);
-                }
+                }while(!check.reached());
+                i=i==0?1:0;
             }
         }
-        active();
-        if(projection!=null)context.startActivity(projection);
-        if(engine!=null)return "?"+engine;
+        if(generation>=0)connected();else active();
+        if(projection!=null){
+            checkProjection();
+            require(returnFromInternet==InternetSession.active(context),"Режим подключения изменился");
+            active();
+            // Same operation as «Вернуться в CarPlay». Launching MainActivity
+            // directly during the temporary Wi-Fi session reopens Internet only.
+            if(returnFromInternet)InternetSession.request(context,false,true);
+            else context.startActivity(projection);
+        }
+        if(reading!=null)return "?"+reading;
         return labels.size()==1?labels.get(0):"Выполнено действий · "+labels.size();
     }
 }

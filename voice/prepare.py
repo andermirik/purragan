@@ -1,4 +1,4 @@
-"""Add the ARM64 CPU runtime to the signed application. Never embed voice models."""
+"""Add the ARM64 CPU runtime to the signed application. Only the voice catalog ships in the APK."""
 import hashlib
 from pathlib import Path
 import shutil
@@ -29,4 +29,16 @@ with ZipFile(aar) as bundle:
         (libs/name).write_bytes(bundle.read('jni/arm64-v8a/'+name))
 for name in ('OnnxRuntime.txt', 'ThirdPartyNotices.txt'):
     shutil.copyfile(here/'licenses'/name, app/'assets'/name)
-shutil.copyfile(here/'parts.txt', app/'assets/voice.txt')
+# Released archives can live outside the checkout. Verify local exports against
+# the same catalog used by the downloader, never embed them in the application.
+catalog = here/'parts.txt'
+for line in catalog.read_text('ascii').splitlines():
+    name, size, expanded, sha, tag = line.split()
+    archive = here/(name+'.zip')
+    if archive.is_file():
+        with ZipFile(archive) as bundle:
+            unpacked = sum(item.file_size for item in bundle.infolist())
+        if (archive.stat().st_size != int(size) or unpacked != int(expanded)
+                or hashlib.sha256(archive.read_bytes()).hexdigest() != sha):
+            raise ValueError(f'Unexpected voice archive: {name}')
+shutil.copyfile(catalog, app/'assets/voice.txt')

@@ -8,8 +8,11 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
@@ -33,24 +36,39 @@ public final class VoiceBundleTest {
         check(part.digest.contentEquals(actual),"Wrong archive digest: "+part.name);
     }
 
-    private static VoiceFiles install(File root,File manifest,File source)throws Exception{
+    static VoiceFiles install(File root,File manifest,File source)throws Exception{
         VoiceFiles files=new VoiceFiles(root,new FileInputStream(manifest));
         Set<String> fetched=new HashSet<>();
         long bytes=files.missing();
         files.install((part,archive)->{
             check(fetched.add(part.name),"Duplicate fetch: "+part.name);
-            fetch(source,part,archive);
+            boolean extra=part.name.equals("v33") || part.name.equals("feedback");
+            check(part.tag.equals(extra?"voice-v2":"voice-v1"),"Wrong release: "+part.name);
+            fetch(extra?manifest.getParentFile():source,part,archive);
         });
-        check(fetched.equals(files.parts.keySet()) && files.missing()==0,"Incomplete installation");
+        check(fetched.size()==5 && fetched.equals(files.parts.keySet()) && files.missing()==0,"Incomplete installation");
         VoiceFiles reopened=new VoiceFiles(root,new FileInputStream(manifest));
         reopened.install((part,archive)->{throw new AssertionError("Redownload: "+part.name);});
         check(reopened.missing()==0,"Missing assets on second install");
-        System.out.println(files.version+" verified "+fetched.size()+" archives, "+bytes+" bytes, retry 0 bytes");
+        System.out.println("Verified "+fetched.size()+" archives, "+bytes+" bytes, retry 0 bytes");
         return reopened;
     }
 
+    private static void checkApk(File apk,File manifest)throws Exception{
+        try(ZipFile zip=new ZipFile(apk)){
+            ZipEntry entry=zip.getEntry("assets/voice.txt");
+            byte[] expected=Files.readAllBytes(manifest.toPath()),actual=new byte[expected.length];
+            check(entry!=null && entry.getSize()==expected.length,"Missing or stale APK manifest");
+            try(DataInputStream in=new DataInputStream(zip.getInputStream(entry))){in.readFully(actual);}
+            check(Arrays.equals(actual,expected),"APK manifest mismatch");
+            check(zip.getEntry("assets/v33.zip")==null && zip.getEntry("assets/v33.txt")==null &&
+                    zip.getEntry("assets/feedback.zip")==null &&
+                    zip.stream().noneMatch(e->e.getName().startsWith("assets/feedback/")),"Voice data bundled in APK");
+        }
+    }
+
     // Drive Silero with the same 32 ms frames, preroll and silence tail as VoiceAudio.record.
-    private static short[] utterance(VoiceAsr asr,File file)throws Exception{
+    static short[] utterance(VoiceAsr asr,File file)throws Exception{
         int frame=512;
         short[] pcm;
         try(AudioInputStream in=AudioSystem.getAudioInputStream(file)){
@@ -78,12 +96,20 @@ public final class VoiceBundleTest {
     }
 
     private static File prompt(VoiceEngine engine,String phrase)throws Exception{
-        File clip=engine.prompt(phrase);
-        check(clip!=null && clip.length()>0,"Missing prompt: "+phrase);
-        try(DataInputStream in=new DataInputStream(new FileInputStream(clip))){
-            check(in.readInt()==0x4f676753,"Expected OggS header: "+phrase);
+        File[] clips=engine.feedback(phrase);
+        check(clips!=null && clips.length==1,"Missing prompt: "+phrase);
+        return clips[0];
+    }
+
+    private static void checkIndex(VoiceEngine engine,File dir)throws Exception{
+        for(String line:Files.readAllLines(new File(dir,"prompts.tsv").toPath())){
+            String[] pair=line.split("\t");
+            File clip=prompt(engine,pair[0]);
+            check(clip.equals(new File(dir,pair[1])),"Wrong voice file: "+pair[0]);
+            try(DataInputStream in=new DataInputStream(new FileInputStream(clip))){
+                check(in.readInt()==0x4f676753,"Expected OggS header: "+pair[0]);
+            }
         }
-        return clip;
     }
 
     private static void exercise(VoiceEngine engine,File wav)throws Exception{
@@ -108,12 +134,48 @@ public final class VoiceBundleTest {
         System.out.println("OK WAV + VAD + ASR + NLU: "+packet+", clarification and "+readings.size()+" readings");
     }
 
+    private static void feedback(VoiceEngine engine,VoiceFiles files)throws Exception{
+        checkIndex(engine,files.dir("voice"));
+        check(!engine.indexed(),"Loaded extra replies for a base prompt");
+        Set<List<File>> readings=new HashSet<>();
+        for(int n=-1;n<2000;n++){
+            File[] parts=engine.feedback("Запас хода · "+(n<0?"<1":n)+" км");
+            check(parts!=null && readings.add(Arrays.asList(parts)),"Missing or aliased reading "+n);
+        }
+        check(engine.feedback("Запас хода · 2000 км")==null,"Should not speak a truncated number");
+        checkIndex(engine,files.dir("feedback"));
+        for(String sentence:new String[]{"включи вентиляцию пассажиру","включи вентиляцию на вторую ступень",
+                "включи обогрев руля и сидений","выключи руль и сиденье","обогрев руля уже включи","вызови профиль кресла",
+                "включи подогрев кресла пассажира послабее","включи автоматический режим","выключи обогрев заднего"}){
+            engine.nlu.reset();
+            String result=engine.nlu.accept(sentence);
+            check(result.startsWith("?") || result.startsWith("!"),"Expected prompt");
+            prompt(engine,result.substring(1));
+        }
+        engine.nlu.reset();
+        System.out.println("OK installed audio: "+readings.size()+" range readings and cabin prompts");
+    }
+
     public static void main(String[] args)throws Exception{
-        if(args.length!=3)throw new IllegalArgumentException("Expected parts.txt, archive directory, wheel-driver.wav");
+        if(args.length<3 || args.length>4)throw new IllegalArgumentException("Expected voice-v2/parts.txt, voice-v1 directory, wheel-driver.wav, [APK]");
         File root=Files.createTempDirectory("voice-bundle-").toFile();
         try{
-            VoiceFiles files=install(root,new File(args[0]),new File(args[1]));
-            try(VoiceEngine engine=new VoiceEngine(files)){exercise(engine,new File(args[2]));}
+            File manifest=new File(args[0]),source=new File(args[1]);
+            if(args.length==4)checkApk(new File(args[3]),manifest);
+            VoiceFiles files=install(root,manifest,source);
+            long t0=System.nanoTime();
+            File shared=files.shared();
+            long t1=System.nanoTime();
+            check(files.shared().equals(shared),"Repeated activation");
+            long t2=System.nanoTime();
+            check(shared.getParentFile().equals(files.dir("nlu")) &&
+                    Arrays.equals(Files.readAllBytes(shared.toPath()),
+                            Files.readAllBytes(new File(files.dir("v33"),"shared.onnx").toPath())),"Shared graph mismatch");
+            System.out.println("OK v33 graph "+(t1-t0)/1e6+" ms, repeat "+(t2-t1)/1e6+" ms");
+            try(VoiceEngine engine=new VoiceEngine(files)){
+                exercise(engine,new File(args[2]));
+                feedback(engine,files);
+            }
         }finally{VoiceFiles.remove(root);}
     }
 }

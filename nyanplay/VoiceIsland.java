@@ -1,5 +1,6 @@
 package dev.univ.nyanplay;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
@@ -13,50 +14,67 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.util.LinkedHashMap;
+import java.util.function.IntConsumer;
 import static android.view.WindowManager.LayoutParams.*;
 
-/** Non-interactive, transient output of the connected wheel-key service. */
+/** Only a clarification in an existing wheel-key session accepts touch. */
 final class VoiceIsland {
     private static final int WARM=0xffffb568, COOL=0xff9edbff, OFF=0xff999999;
+    private static final Typeface MEDIUM=Typeface.create("sans-serif-medium",Typeface.NORMAL);
     private final WindowManager windows;
     private final LinearLayout row;
     private final float scale;
+    private final int resultWidth;
+    private final WindowManager.LayoutParams layout;
+    private LinearLayout question;
+    private ValueAnimator reveal;
     private Meter meter;
 
     VoiceIsland(Context context){
         windows=context.getSystemService(WindowManager.class);
         DisplayMetrics m=context.getResources().getDisplayMetrics();
         scale=Math.min(m.widthPixels/1280f,m.heightPixels/640f);
+        resultWidth=m.widthPixels-px(130);
         row=new LinearLayout(context);
         row.setGravity(Gravity.CENTER);
         row.setMinimumHeight(px(86));
         row.setPadding(px(32),px(12),px(32),px(12));
-        GradientDrawable face=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xf0161616,0xf4090909});
-        face.setCornerRadius(px(72));
+        GradientDrawable face=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xe6202020,0xf0090909});
+        face.setCornerRadius(px(43));
         face.setStroke(Math.max(1,px(1)),0x38ffffff);
         row.setBackground(face);
+        layout=new WindowManager.LayoutParams(WRAP_CONTENT,WRAP_CONTENT,
+                TYPE_ACCESSIBILITY_OVERLAY,FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE,PixelFormat.TRANSLUCENT);
+        layout.gravity=Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        // Leave the OEM climate controls (bottom 105 px at 1920 × 720) visible.
+        layout.y=px(106);
     }
 
     private int px(int n){return Math.round(n*scale);}
 
     private void clear(){
+        if(reveal!=null){reveal.cancel();reveal=null;}
+        question=null;
         meter=null;
         row.removeAllViews();
     }
 
-    private void show(){
-        if(windows==null){clear();return;}
+    private boolean show(boolean touchable){
+        if(windows==null){clear();return false;}
         row.setVisibility(View.VISIBLE);
-        if(row.getParent()!=null)return;
-        WindowManager.LayoutParams layout=new WindowManager.LayoutParams(WRAP_CONTENT,WRAP_CONTENT,
-                TYPE_ACCESSIBILITY_OVERLAY,FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE,PixelFormat.TRANSLUCENT);
-        layout.gravity=Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        layout.y=px(26);
-        try{windows.addView(row,layout);}
-        catch(RuntimeException failure){
+        int flags=(layout.flags&~(FLAG_NOT_TOUCHABLE|FLAG_NOT_TOUCH_MODAL))
+                | (touchable?FLAG_NOT_TOUCH_MODAL:FLAG_NOT_TOUCHABLE);
+        boolean changed=layout.flags!=flags;
+        layout.flags=flags;
+        try{
+            if(row.getParent()==null)windows.addView(row,layout);
+            else if(changed)windows.updateViewLayout(row,layout);
+            return true;
+        }catch(RuntimeException failure){
             Log.w("Purragan","Voice overlay unavailable: "+failure.getClass().getSimpleName());
             hide();
+            return false;
         }
     }
 
@@ -71,10 +89,14 @@ final class VoiceIsland {
     }
 
     void listening(){
+        if(question!=null){
+            meter.setVisibility(View.VISIBLE);
+            return;
+        }
         clear();
         meter=new Meter(row.getContext());
         row.addView(meter,px(200),px(62));
-        show();
+        show(false);
     }
 
     void level(float normalized){
@@ -86,24 +108,80 @@ final class VoiceIsland {
         ProgressBar spinner=new ProgressBar(row.getContext());
         spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
         row.addView(spinner,px(40),px(40));
-        show();
+        show(false);
     }
 
-    void message(String text){
+    boolean message(String text){
         clear();
         label(text);
-        show();
+        return show(false);
+    }
+
+    private TextView title(String text,int size){
+        return title(text,size,scale);
+    }
+
+    private TextView title(String text,int size,float zoom){
+        TextView title=new TextView(row.getContext());
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(MEDIUM);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,size*zoom);
+        title.setGravity(Gravity.CENTER);
+        title.setIncludeFontPadding(false);
+        title.setText(text);
+        return title;
+    }
+
+    boolean question(String text,boolean retry,String[] choices,IntConsumer select){
+        clear();
+        Context context=row.getContext();
+        LinearLayout panel=new LinearLayout(context);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER);
+        if(retry){
+            TextView hint=title("Не понял ответ. Попробуйте ещё раз",20);
+            hint.setTextColor(0xffc7c7cc);
+            panel.addView(hint);
+        }
+        LinearLayout header=new LinearLayout(context);
+        header.setGravity(Gravity.CENTER);
+        // Reserve the meter while the prompt plays. Answers stay under the finger.
+        meter=new Meter(context);
+        meter.setVisibility(View.INVISIBLE);
+        header.addView(meter,px(100),px(34));
+        TextView prompt=title(text,25);
+        prompt.setMaxWidth(px(600));
+        prompt.setPadding(px(16),px(8),0,px(8));
+        header.addView(prompt);
+        panel.addView(header);
+        int columns=choices.length==4?2:choices.length;
+        for(int i=0;i<choices.length;i+=columns){
+            LinearLayout line=new LinearLayout(context);
+            for(int j=0;j<columns;j++){
+                int index=i+j;
+                TextView button=title(choices[index],24);
+                button.setBackground(Glass.buttonBackground(scale,false));
+                button.setOnClickListener(v->{
+                    // A queued click must not answer a replacement or repeated question.
+                    if(question!=panel || !panel.isEnabled())return;
+                    panel.setEnabled(false);
+                    select.accept(index);
+                });
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(px(660/columns),px(70));
+                if(j>0)lp.leftMargin=px(12);
+                lp.topMargin=px(10);
+                line.addView(button,lp);
+            }
+            panel.addView(line);
+        }
+        question=panel;
+        row.addView(panel);
+        return show(choices.length>0);
     }
 
     private void label(String text){
-        TextView title=new TextView(row.getContext());
-        title.setTextColor(Color.WHITE);
-        title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(25));
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        title.setIncludeFontPadding(false);
+        TextView title=title(text,25);
         title.setMaxWidth(px(560));
-        title.setText(text);
         if(row.getChildCount()>0)title.setPadding(px(20),0,0,0);
         row.addView(title);
     }
@@ -111,37 +189,79 @@ final class VoiceIsland {
     void result(String packet,String text){
         clear();
         LinkedHashMap<String,Glyph> icons=new LinkedHashMap<>();
-        int width=0;
+        boolean reading=false;
         for(String action:packet.split(" ")){
             if(action.isEmpty())continue;
             String[] parts=action.split(":");
             String kind=parts[0],value=parts[parts.length-1];
+            if(kind.equals("status"))reading=true;
             String place=parts.length==3?parts[1]:"";
             if(kind.equals("ventilation"))place="driver";
-            if(kind.equals("seat") && value.equals("on"))value=String.valueOf(VoiceActions.maxLevel(place));
             String key=kind+":"+value;
             Glyph glyph=icons.get(key);
             if(glyph==null){
                 glyph=new Glyph(row.getContext(),kind,value);
                 icons.put(key,glyph);
-                width+=glyph.width()+50;
             }
             glyph.places|=VoiceNluQuestion.region(place);
         }
-        float size=Math.min(scale,px(1150)/(float)Math.max(width,1));
+        int width=0;
+        for(Glyph glyph:icons.values()){
+            if(width>0)width+=42;
+            width+=glyph.width()+glyph.describe();
+        }
+        int available=resultWidth;
+        if(reading){
+            Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setTypeface(MEDIUM);
+            paint.setTextSize(25*scale);
+            available-=Math.min(px(560),px(22)+(int)Math.ceil(paint.measureText(text)));
+        }
+        float size=Math.min(scale,available/(float)Math.max(width,1));
         for(Glyph glyph:icons.values()){
             if(row.getChildCount()>0){
                 View divider=new View(row.getContext());
                 divider.setBackgroundColor(0x36ffffff);
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(Math.max(1,px(1)),px(38));
-                lp.leftMargin=lp.rightMargin=Math.round(24*size);
+                lp.leftMargin=lp.rightMargin=Math.round(20*size);
                 row.addView(divider,lp);
             }
             row.addView(glyph,Math.round(glyph.width()*size),Math.round(58*size));
+            if(glyph.caption!=null){
+                LinearLayout copy=new LinearLayout(row.getContext());
+                copy.setOrientation(LinearLayout.VERTICAL);
+                copy.setPadding(Math.round(15*size),0,0,0);
+                TextView caption=title(glyph.caption,19,size);
+                caption.setTextColor(0xffc7c7cc);
+                TextView detail=title(glyph.detail,26,size);
+                if(glyph.tone==OFF)detail.setTextColor(0xffc7c7cc);
+                copy.addView(caption,WRAP_CONTENT,WRAP_CONTENT);
+                copy.addView(detail,WRAP_CONTENT,WRAP_CONTENT);
+                glyph.copy=copy;
+                row.addView(copy);
+            }
         }
-        if(icons.isEmpty() || icons.size()==1 && Integer.bitCount(icons.values().iterator().next().places)<=1)
-            label(text);
-        show();
+        if(reading || icons.isEmpty())label(text);
+        else if(icons.size()==1){
+            Glyph only=icons.values().iterator().next();
+            if(only.caption==null){
+                if(Integer.bitCount(only.places)<=1)label(text);
+                else if(only.kind.equals("window"))
+                    label(only.value.equals("0")?"Окна закрыты":"Открыто на "+only.value+"%");
+            }
+        }
+        if(!show(false) || icons.isEmpty() || !ValueAnimator.areAnimatorsEnabled())return;
+        // One finite animation for the whole packet, independent of the microphone.
+        reveal=ValueAnimator.ofFloat(0,1);
+        reveal.setDuration(480+80L*(icons.size()-1));
+        reveal.addUpdateListener(animation->{
+            float time=animation.getAnimatedFraction()*animation.getDuration();
+            for(Glyph glyph:icons.values()){
+                glyph.enter(Math.min(1,Math.max(0,time/480f)));
+                time-=80;
+            }
+        });
+        reveal.start();
     }
 
     /** Redraw only on incoming samples, with no background timer. */
@@ -181,7 +301,10 @@ final class VoiceIsland {
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path=new Path();
         private final int tone;
+        private String caption,detail;
+        private View copy;
         private int places;
+        private float progress=1;
 
         Glyph(Context context,String kind,String value){
             super(context);
@@ -189,7 +312,7 @@ final class VoiceIsland {
             this.value=value;
             boolean off=value.equals("off") || value.equals("close") || value.equals("down") || value.equals("0");
             boolean cool=kind.equals("ventilation") || kind.equals("window") || kind.equals("ac")
-                    || kind.equals("fan") || kind.equals("fan_delta") || kind.equals("delta") && value.startsWith("-");
+                    || kind.equals("fan") || kind.equals("direction") || kind.equals("defog");
             tone=off?OFF:cool?COOL:WARM;
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeJoin(Paint.Join.ROUND);
@@ -197,6 +320,53 @@ final class VoiceIsland {
         }
 
         int width(){return kind.equals("seat") || kind.equals("ventilation") || kind.equals("window")?90:58;}
+
+        // The adapter has resolved relative requests and per-seat maxima before this point.
+        int describe(){
+            boolean off=tone==OFF;
+            detail=off?"Выкл.":"Включён";
+            switch(kind){
+                case "wheel":caption="Обогрев руля";break;
+                case "recall":caption="Профиль кресла "+value;detail="Команда принята";break;
+                case "seat":
+                    caption=VoiceNluQuestion.seatLabel(places);
+                    detail=off?"Подогрев выкл.":"Подогрев "+value;
+                    break;
+                case "ventilation":caption="Вентиляция";detail=off?"Выкл.":"Уровень "+value;break;
+                case "windshield":caption="Лобовое стекло";detail=off?"Выкл.":"Обогрев";break;
+                case "rear_glass":caption="Заднее стекло";detail=off?"Выкл.":"Обогрев";break;
+                case "defog":caption="Обдув лобового";break;
+                case "climate":caption="Температура";detail=value.replace('.',',')+" °C";break;
+                case "fan":caption="Вентилятор";detail="Скорость "+value;break;
+                case "direction":
+                    caption="Обдув";
+                    detail=value.equals("face")?"В лицо":value.equals("feet")?"В ноги":
+                            value.equals("feet_face")?"В ноги и лицо":"В ноги и на стекло";
+                    break;
+                case "ac":caption="Кондиционер";break;
+                case "hvac":caption="Климат";break;
+                case "auto":caption="Авторежим";break;
+                case "recirc":caption="Рециркуляция";detail=off?"Выкл.":"Включена";break;
+                default:return 0;
+            }
+            p.setTypeface(MEDIUM);
+            p.setTextSize(19);
+            float small=p.measureText(caption);
+            p.setTextSize(26);
+            return 17+(int)Math.ceil(Math.max(small,p.measureText(detail)));
+        }
+
+        void enter(float amount){
+            if(progress==amount)return;
+            progress=amount;
+            setAlpha(amount);
+            setTranslationY((1-amount)*getHeight()*.12f);
+            if(copy!=null){
+                copy.setAlpha(amount);
+                copy.setTranslationY((1-amount)*getHeight()*.12f);
+            }
+            invalidate();
+        }
 
         @Override protected void onDraw(Canvas c){
             c.save();
@@ -206,7 +376,7 @@ final class VoiceIsland {
             path.rewind();
             switch(kind){
                 case "wheel":
-                    c.drawCircle(24,24,19,p);
+                    c.drawArc(5,5,43,43,-90,360*progress,false,p);
                     c.drawCircle(24,24,5,p);
                     path.moveTo(6,21);path.quadTo(24,15,42,21);
                     path.moveTo(5,24);path.quadTo(21,24,21,43);
@@ -216,13 +386,21 @@ final class VoiceIsland {
                 case "seat":case "ventilation":
                     chair(c);
                     break;
+                case "recall":
+                    chair(c);
+                    p.setStyle(Paint.Style.STROKE);
+                    arrow(c,23,15,42,15);
+                    arrow(c,42,15,23,15);
+                    break;
                 case "windshield":case "defog":case "rear_glass":
                     if(kind.equals("rear_glass"))c.drawRoundRect(4,10,44,38,3,3,p);
                     else{
                         path.moveTo(4,12);path.quadTo(24,2,44,12);path.lineTo(38,40);
                         path.quadTo(24,36,10,40);path.close();c.drawPath(path,p);
                     }
-                    waves(c,24,16,3);
+                    if(kind.equals("defog")){
+                        for(int x=17;x<=31;x+=7)arrow(c,x,31,x,17);
+                    }else waves(c,24,16,3);
                     break;
                 case "window":
                     pane(c);
@@ -232,12 +410,50 @@ final class VoiceIsland {
                     c.drawLine(6,17,42,17,p);
                     c.drawLine(18,25,24,31,p);c.drawLine(24,31,30,25,p);
                     break;
-                case "climate":case "delta":case "status":
+                case "spoiler":
+                    path.moveTo(4,8);path.lineTo(44,8);path.lineTo(40,14);path.lineTo(8,14);path.close();
+                    c.drawPath(path,p);
+                    c.drawLine(14,14,14,26,p);c.drawLine(34,14,34,26,p);
+                    c.drawRoundRect(5,26,43,38,4,4,p);
+                    break;
+                case "status":
+                    if(value.equals("range")){
+                        c.drawRoundRect(6,6,26,41,3,3,p);
+                        c.drawLine(6,20,26,20,p);c.drawLine(3,41,29,41,p);
+                        path.moveTo(26,25);path.quadTo(33,25,33,32);
+                        path.cubicTo(33,40,42,40,42,32);path.lineTo(42,16);
+                        path.lineTo(34,8);c.drawPath(path,p);
+                        break;
+                    }
+                    // Engine temperature uses the same thermometer as climate.
+                case "climate":
                     c.drawRoundRect(16,5,28,34,6,6,p);
                     c.drawLine(22,16,22,32,p);c.drawLine(34,10,39,10,p);c.drawLine(34,18,37,18,p);
                     p.setStyle(Paint.Style.FILL);c.drawCircle(22,34,9,p);
                     break;
-                case "auto":case "recirc":case "fan":case "fan_delta":case "direction":case "hvac":
+                case "auto":
+                    c.drawCircle(24,24,20,p);
+                    path.moveTo(15,34);path.lineTo(24,13);path.lineTo(33,34);
+                    path.moveTo(18,28);path.lineTo(30,28);c.drawPath(path,p);
+                    break;
+                case "recirc":
+                    c.drawArc(5,10,43,38,0,180,false,p);
+                    c.drawArc(5,10,43,38,180,180,false,p);
+                    arrow(c,16,10,30,10);arrow(c,32,38,18,38);
+                    break;
+                case "hvac":
+                    c.drawArc(6,7,42,43,-55,290,false,p);
+                    c.drawLine(24,4,24,23,p);
+                    break;
+                case "direction":
+                    c.drawCircle(36,9,5,p);
+                    path.moveTo(36,19);path.lineTo(33,30);path.lineTo(20,30);path.lineTo(16,43);
+                    c.drawPath(path,p);
+                    if(value.contains("face"))arrow(c,5,14,24,14);
+                    if(value.contains("feet"))arrow(c,5,22,12,34);
+                    if(value.equals("feet_glass"))arrow(c,14,16,7,6);
+                    break;
+                case "fan":
                     fan(c,24,24,1.9f);
                     break;
                 case "ac":
@@ -270,6 +486,15 @@ final class VoiceIsland {
             c.restore();
         }
 
+        private void arrow(Canvas c,float x,float y,float endX,float endY){
+            c.save();
+            c.translate(endX,endY);
+            c.rotate((float)Math.toDegrees(Math.atan2(endY-y,endX-x)));
+            c.drawLine(-(float)Math.hypot(endX-x,endY-y),0,0,0,p);
+            c.drawLine(-4,-3,0,0,p);c.drawLine(-4,3,0,0,p);
+            c.restore();
+        }
+
         private void pane(Canvas c){
             c.save();
             if(places==2 || places==8)c.scale(-1,1,24,24);
@@ -297,13 +522,22 @@ final class VoiceIsland {
             c.drawPath(path,p);
             p.setAlpha(165);c.drawRoundRect(17,42,41,45,1.5f,1.5f,p);
             p.setColor(tone);
-            if(kind.equals("ventilation"))fan(c,32,16,1);
-            else if(tone!=OFF)waves(c,32,9,value.equals("1")?1:value.equals("2")?2:3);
+            if(kind.equals("ventilation")){
+                fan(c,32,13,.83f);
+                if(tone!=OFF){
+                    int level=Integer.parseInt(value);
+                    for(int i=0;i<3;i++){
+                        p.setColor(i<level?tone:0x45ffffff);
+                        c.drawCircle(25+7*i,25,2.1f,p);
+                    }
+                }
+            }else if(kind.equals("seat") && tone!=OFF)waves(c,32,9,value.equals("1")?1:value.equals("2")?2:3);
         }
 
         private void waves(Canvas c,float center,float top,int count){
             p.setStyle(Paint.Style.STROKE);
             path.rewind();
+            top+=4*(1-progress);
             for(int i=0;i<count;i++){
                 float x=center+(i-(count-1)*.5f)*7;
                 path.moveTo(x,top);path.cubicTo(x-5,top+6,x+5,top+9,x,top+15);
@@ -313,6 +547,7 @@ final class VoiceIsland {
 
         private void fan(Canvas c,float x,float y,float zoom){
             c.save();c.translate(x,y);c.scale(zoom,zoom);
+            if(tone!=OFF)c.rotate(120*(progress-1));
             p.setStyle(Paint.Style.FILL);
             c.drawCircle(0,0,2,p);
             path.rewind();

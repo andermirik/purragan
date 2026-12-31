@@ -35,6 +35,10 @@ final class VoiceStock {
         }
     }
 
+    private void clearPending()throws IOException{
+        if(!prefs.edit().remove(PENDING).commit())throw new IOException("Recovery journal unavailable");
+    }
+
     boolean take(BooleanSupplier valid)throws Exception{
         if(!valid.getAsBoolean())return false;
         int previous=state();
@@ -45,12 +49,17 @@ final class VoiceStock {
         if(!disabled){
             if(previous!=COMPONENT_ENABLED_STATE_ENABLED && previous!=COMPONENT_ENABLED_STATE_DEFAULT)
                 throw new IOException("Unexpected stock state");
+            // A previous binding may have dispatched a disable that is still in flight.
+            // Leave its journal intact for restore() instead of sending a second request.
+            if(prefs.getBoolean(PENDING,false))throw new IOException("Package operation unresolved");
             if(!prefs.edit().putInt(ORIGINAL,previous).putBoolean(PENDING,true).commit())
                 throw new IOException("Recovery journal unavailable");
-            if(!valid.getAsBoolean())return false;
+            if(!valid.getAsBoolean()){
+                clearPending(); // No shell call was made. Keep ORIGINAL for restore().
+                return false;
+            }
             reply=change("disable-user",true,valid);
-            if(!"UNCERTAIN".equals(reply) && !prefs.edit().remove(PENDING).commit())
-                throw new IOException("Recovery journal unavailable");
+            if(!"UNCERTAIN".equals(reply))clearPending();
             if(state()!=COMPONENT_ENABLED_STATE_DISABLED_USER || "FAILED".equals(reply) || "UNCERTAIN".equals(reply))
                 throw new IOException("Stock disable not confirmed");
         }else reply=change(null,true,valid);
@@ -111,6 +120,7 @@ final class VoiceStock {
         String result=DeviceShell.readData(app,script+"echo 'VOICE {\"ok\":true}'\n","VOICE",12,valid);
         if("{\"ok\":true}".equals(result))return "OK";
         if("{\"resident\":true}".equals(result))return "RESIDENT";
+        if("CANCELLED".equals(result))return "FAILED"; // DeviceShell cancelled before dispatch.
         Log.w("Purragan","Voice package change unconfirmed");
         return "{\"ok\":false}".equals(result)?"FAILED":"UNCERTAIN";
     }

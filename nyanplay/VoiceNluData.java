@@ -68,6 +68,11 @@ final class VoiceNluData {
     }
 
     static String code(String key,String value){return value.isEmpty()?key:key+":"+value;}
+    static int maxLevel(String zone){return "rear_left".equals(zone)||"rear_right".equals(zone)?2:3;}
+    int targetIndex(String code){
+        int split=code.lastIndexOf(':');
+        return targets.indexOf(split<0?code:code.substring(0,split));
+    }
     boolean allowed(String action){return actions.contains(action);}
     boolean in(String name,String word){return terms.get(name).contains(word);}
     String get(String table,String word){return tables.get(table).getOrDefault(word,"");}

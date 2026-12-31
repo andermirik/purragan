@@ -93,6 +93,10 @@ final class UpdatePanel extends android.content.ContextWrapper {
     private static final String API="https://api.github.com/repos/andermirik/purragan/releases?per_page=30";
     static final String BASE="https://github.com/andermirik/purragan/releases/download/";
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    // The serial transfer worker outlives a settings page. A voice return to
+    // CarPlay disconnects the Wi-Fi used by this transfer.
+    private static volatile boolean transferring;
+    static boolean downloading(){return transferring;}
     private NyanHome screen;
     private LinearLayout rows;
     private TextView status;
@@ -349,7 +353,10 @@ final class UpdatePanel extends android.content.ContextWrapper {
                             progress.setProgress(percent);
                             status.setText(message);
                         }));
-                String expected=transfer.download(part);
+                String expected;
+                transferring=true;
+                try{expected=transfer.download(part);}
+                finally{transferring=false;}
                 PackageInfo next=getPackageManager().getPackageArchiveInfo(part.getPath(),PackageManager.GET_SIGNATURES);
                 if(next==null || !own.packageName.equals(next.packageName) || !ReceiverInstaller.sameSigner(next.signatures,own.signatures))
                     throw new Problem("Подпись или имя пакета не совпадает с Purragan.");

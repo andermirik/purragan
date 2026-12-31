@@ -72,7 +72,8 @@ class DeviceShell {
  static boolean late,deny,resident;
  static String readData(Context c,String script,String header,int time,java.util.function.BooleanSupplier valid){
   assert !script.contains("force-stop") && !script.contains("--user current") && !script.contains("kill ");
-  assert header.equals("VOICE") && valid.getAsBoolean();
+  assert header.equals("VOICE");
+  if(!valid.getAsBoolean())return "CANCELLED";
   if(script.contains("pm ")){
    assert script.contains("--user 10 "+VoiceStock.PACKAGE+" ");
    assert c.prefs.contains(VoiceStock.ORIGINAL);
@@ -101,11 +102,36 @@ public class StockTest {
    assert c.pm.state==initial && DeviceShell.writes==(ours?2:0) && c.prefs.isEmpty();
   }
   Context c=new Context();VoiceStock s=new VoiceStock(c);
-  DeviceShell.late=true;
-  try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==0;}
-  assert c.prefs.contains(VoiceStock.ORIGINAL);
-  DeviceShell.late=false;
-  new VoiceStock(c).restore();assert c.pm.state==0 && c.prefs.isEmpty() && android.os.SystemClock.delayed==null;
+  DeviceShell.writes=0;
+  long before=android.os.SystemClock.elapsedRealtime();
+  int[] checks={0};
+  s.take(()->++checks[0]==1); // Cancel after the journal commit, before any pm request.
+  assert DeviceShell.writes==0 && c.prefs.contains(VoiceStock.ORIGINAL);
+  new VoiceStock(c).restore();
+  assert c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==before;
+  checks[0]=0;
+  // The transport can observe cancellation while waiting to dispatch the first write.
+  try{s.take(()->++checks[0]<=2);throw new AssertionError();}
+  catch(IOException expected){assert DeviceShell.writes==0 && c.prefs.contains(VoiceStock.ORIGINAL);}
+  new VoiceStock(c).restore();
+  assert c.pm.state==0 && c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==before;
+  for(boolean applied:new boolean[]{false,true}){
+   int writes=DeviceShell.writes;
+   DeviceShell.late=true;
+   try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==0;}
+   assert c.prefs.contains(VoiceStock.ORIGINAL);
+   DeviceShell.late=false;
+   // A rebind must not replay the first request, even before PackageManager reflects it.
+   if(applied){
+    android.os.SystemClock.sleep(300);
+    new VoiceStock(c).take(()->true);
+   }else{
+    try{new VoiceStock(c).take(()->true);throw new AssertionError();}
+    catch(IOException expected){assert c.prefs.contains(VoiceStock.ORIGINAL);}
+   }
+   assert DeviceShell.writes==writes+1 && c.pm.state==(applied?3:0);
+   new VoiceStock(c).restore();assert c.pm.state==0 && c.prefs.isEmpty() && android.os.SystemClock.delayed==null;
+  }
   DeviceShell.late=true;
   try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==0;}
   Runnable afterDeadline=android.os.SystemClock.delayed;

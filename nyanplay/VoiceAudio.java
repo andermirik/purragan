@@ -13,11 +13,9 @@ import java.util.function.Consumer;
 final class VoiceAudio {
     private static final int RATE=16000, FRAME=512;
     private final AudioManager audio;
-    private final BooleanSupplier valid;
     private final AudioManager.OnAudioFocusChangeListener focus;
-    VoiceAudio(Context app,BooleanSupplier valid,Runnable lost){
+    VoiceAudio(Context app,Runnable lost){
         audio=app.getSystemService(AudioManager.class);
-        this.valid=valid;
         focus=change->{if(change<0)lost.run();};
     }
 
@@ -30,7 +28,8 @@ final class VoiceAudio {
     }
     void release(){audio.abandonAudioFocus(focus);}
 
-    short[] record(VoiceAsr asr,Consumer<Float> meter)throws Exception{
+    short[] record(VoiceAsr asr,Consumer<Float> meter,BooleanSupplier valid)throws Exception{
+        if(!valid.getAsBoolean())return null;
         int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
         if(min<=0 || !available())throw new IOException("Audio unavailable");
         asr.reset();
@@ -78,8 +77,16 @@ final class VoiceAudio {
         }
     }
 
-    void play(File file)throws Exception{
-        if(file==null || !valid.getAsBoolean())return;
+    boolean speak(VoiceEngine source,String text,BooleanSupplier valid)throws Exception{
+        if(!valid.getAsBoolean())return false;
+        File[] clips=source.feedback(text);
+        if(clips==null)return false;
+        for(File clip:clips)play(clip,valid);
+        return true;
+    }
+
+    void play(File file,BooleanSupplier valid)throws Exception{
+        if(!valid.getAsBoolean())return;
         MediaPlayer player=new MediaPlayer();
         try{
             player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)

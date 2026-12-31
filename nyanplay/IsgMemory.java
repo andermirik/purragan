@@ -8,6 +8,7 @@ import android.widget.Toast;
 
 // Optional OEM client. Only the app's own desired position is persistent.
 public final class IsgMemory extends Service {
+    static final int IGNITION=289408009;
     private static final String KEY="isg_position";
     private static final String IDLE="Положением ISG управляет автомобиль.";
     private static final String WAIT="Проверяем положение ISG…";
@@ -197,7 +198,7 @@ public final class IsgMemory extends Service {
     private static final class Client {
         final long generation;
         private final android.car.hardware.property.CarPropertyManager properties;
-        private static final int ISG=557846434, AREA=16777216, IGNITION=289408009;
+        private static final int ISG=557846434, AREA=16777216;
         Client(CarServiceAdapter adapter)throws Exception{
             generation=adapter.generation();
             properties=adapter.manager("property",android.car.hardware.property.CarPropertyManager.class);

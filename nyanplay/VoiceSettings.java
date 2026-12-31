@@ -11,6 +11,7 @@ import java.io.IOException;
 final class VoiceSettings {
     static final int PERMISSION=84;
     private static final String TITLE="Помощник Purragan";
+    private static final String REMOVE="Удалить все файлы";
     private final PlaySettings host;
     private final LinearLayout row;
     private final Switch control;
@@ -27,15 +28,14 @@ final class VoiceSettings {
         row=host.switchRow(TITLE,VoiceService.enabled(host),control);
         row.setOnClickListener(v->toggle());
         state=host.note("");
-        recover=host.row("Штатный помощник","Вернуть iFlytek",()->VoiceService.off(host,""));
+        recover=host.row("Штатный помощник","Вернуть iFlytek",this::returnStock);
         host.note("Кнопка микрофона на руле начинает разговор. Повторное нажатие отменяет команду.");
         host.section("Голосовой пакет");
         download=host.row("Русский язык","",this::packageAction);
         progress=host.note("");
-        discard=host.row("Неполная загрузка","Удалить файлы",()->confirm("Удалить загруженные части?",
-                "При следующей установке загрузка начнётся заново.","Удалить",()->VoicePack.change(host,true)));
-        host.toggle("Держать модели в памяти",VoiceService.KEEP,false);
-        host.note("Быстрее после паузы, но занимает больше оперативной памяти. Если выключено, модели выгружаются через минуту простоя.");
+        discard=host.row("Загруженные части",REMOVE,this::removePackage);
+        host.toggle("Держать модели в памяти",VoiceService.KEEP,VoiceService.KEEP_DEFAULT);
+        host.note("Пока помощник включён, модели остаются в памяти для быстрого отклика. Выключите эту настройку, чтобы выгружать их через минуту простоя.");
         host.section("Отклик");
         host.toggle("Озвучивать уточнения",VoiceService.SPEECH,true);
         host.toggle("Сигнал при выполнении",VoiceService.SOUND,true);
@@ -48,24 +48,44 @@ final class VoiceSettings {
         dialog.show();
     }
 
-    private boolean ready(){return files!=null && files.missing()==0;}
-    private void packageAction(){
-        if(files==null || VoiceService.enabled(host))return;
-        if(VoicePack.busy){VoicePack.cancel();return;}
-        if(ready())confirm("Удалить голосовой пакет?","Для повторного включения потребуется скачать его заново.",
+    private void removePackage(){
+        confirm("Удалить все файлы голосового пакета?",
+                "Удалятся и ранее установленные части. Для повторного включения потребуется скачать весь пакет.",
                 "Удалить",()->VoicePack.change(host,true));
-        else confirm("Скачать голосовой пакет?",size()+" через Wi-Fi. Точка доступа iPhone расходует мобильный трафик. "+
-                "Обновление приложения сохраняет установленные файлы.","Скачать",()->VoicePack.change(host,false));
     }
-    private String size(){return (files.missing()+999999)/1000000+" МБ";}
+
+    private void returnStock(){
+        detail="";
+        VoiceService.off(host,"");
+        refresh();
+    }
+
+    private static String downloadVerb(boolean partial){return partial?"Докачать":"Скачать";}
+
+    private void packageAction(){
+        if(files==null || VoiceService.enabled(host) || VoiceService.restoring())return;
+        if(VoicePack.busy){VoicePack.cancel();return;}
+        long missing=files.missing();
+        if(missing==0){removePackage();return;}
+        String verb=downloadVerb(files.partial());
+        confirm(verb+" голосовой пакет?",size(missing)+" через Wi-Fi. Точка доступа iPhone расходует мобильный трафик. "+
+                "Уже установленные части останутся на устройстве.",verb,()->{
+                    if(VoicePack.busy || VoiceService.enabled(host) || VoiceService.restoring())return;
+                    long remaining=files.missing();
+                    if(remaining>missing)packageAction();
+                    else if(remaining>0)VoicePack.change(host,false);
+                });
+    }
+    private static String size(long bytes){
+        if(bytes<10000)return "<0,01 МБ";
+        return String.format(java.util.Locale.ROOT,"%.2f МБ",bytes/1e6).replace('.',',');
+    }
 
     private void toggle(){
         detail="";
         waitingForKeyAccess=false;
-        if(VoiceService.enabled(host)){
-            VoiceService.off(host,"");
-            refresh();
-        }else if(!ready())packageAction();
+        if(VoiceService.enabled(host))returnStock();
+        else if(files==null || files.missing()!=0)packageAction();
         else confirm("Включить Purragan?",
                 "После проверки кнопки попробуем отключить весь голосовой пакет iFlytek, включая штатные подсказки. "+
                 "Перед удалением приложения выключите помощника здесь, чтобы вернуть iFlytek.",
@@ -106,23 +126,30 @@ final class VoiceSettings {
     void refresh(){
         boolean enabled=VoiceService.enabled(host);
         boolean busy=VoicePack.busy;
+        boolean restoring=VoiceService.restoring();
         boolean repair=VoiceService.recovering(host);
-        boolean ready=ready();
+        long missing=files==null?-1:files.missing();
+        boolean ready=missing==0;
+        boolean local=missing>0 && files.root.isDirectory();
+        boolean partial=local && files.partial();
         control.setChecked(enabled);
         row.setContentDescription(TITLE+(enabled?", включено":", выключено"));
-        row.setEnabled(enabled || (!busy && !repair && files!=null));
+        row.setEnabled(enabled || (!busy && !restoring && !repair && files!=null));
         row.setAlpha(row.isEnabled()?1f:.5f);
+        if(restoring || repair)detail="";
         String label=!detail.isEmpty() && !enabled?detail:VoiceService.label();
-        if(label.isEmpty())label=ready?"Помощник выключен":"Сначала скачайте пакет для работы без интернета.";
+        if(enabled && !VoiceService.connected())label="Ожидаем доступ к кнопке на руле…";
+        if(label.isEmpty())label=ready?"Помощник выключен":files==null?"Голосовой пакет недоступен.":
+                partial?"Докачайте голосовой пакет и включите помощника.":"Сначала скачайте пакет для работы без интернета.";
         if(!label.contentEquals(state.getText()))state.setText(label);
-        ((View)recover.getParent()).setVisibility(repair?View.VISIBLE:View.GONE);
-        String action=files==null?"Недоступно":busy?"Остановить":enabled?"Установлен":ready?"Удалить":"Скачать · "+size();
+        ((View)recover.getParent()).setVisibility(repair && !restoring?View.VISIBLE:View.GONE);
+        String action=files==null?"Недоступно":busy?"Остановить":ready?(enabled?"Установлен":REMOVE):
+                downloadVerb(partial)+" · "+size(missing);
         if(!action.contentEquals(download.getText()))download.setText(action);
-        ((View)download.getParent()).setEnabled(!enabled && files!=null);
-        ((View)discard.getParent()).setVisibility(!ready && !busy && !enabled && files!=null &&
-                files.root.isDirectory()?View.VISIBLE:View.GONE);
+        ((View)download.getParent()).setEnabled(!enabled && !restoring && files!=null);
+        ((View)discard.getParent()).setVisibility(local && !busy && !enabled && !restoring?View.VISIBLE:View.GONE);
         String note=VoicePack.status;
-        if(note.isEmpty())note=ready?"Пакет "+files.version+" установлен. Голос обрабатывается на устройстве.":
+        if(note.isEmpty())note=ready?"Модель v33 · Пакет установлен. Голос обрабатывается на устройстве.":
                 "Загружается отдельно от APK. Подключение настраивается в разделе «Интернет с iPhone».";
         if(!note.contentEquals(progress.getText()))progress.setText(note);
     }

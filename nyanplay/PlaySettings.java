@@ -24,6 +24,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     private static final int GOLD=0xffffc476;
     private static final int MIC=4, INTERNET=6, VEHICLE=7, VOICE=8;
     private VoiceSettings assistant;
+    private SeatPanel seats;
     private static final int RAIL_WIDTH=318;
     // IDs are saved in instance state. The display order is independent of them.
     private static final class Tab {
@@ -234,6 +235,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private void render() {
+        if(page!=VEHICLE && seats!=null)seats.pause();
         if(page!=1 && spectrum!=null)spectrum.refresh(false);
         if(page!=1 && stockEq!=null){stockEq.pause();cabin.pause();}
         Tab selected=selectTab();
@@ -244,7 +246,11 @@ public final class PlaySettings extends PhoneWindowActivity {
             list=pages[page].rows;
             if(page==5)releases.resume();
             if(page==1)showEq();
-            if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
+            if(page==VEHICLE){
+                putText(raceStatus,SuperRaceService.label());
+                putText(isgStatus,IsgMemory.label());
+                if(settingsActive)seats.resume();
+            }
             if(page==VOICE)assistant.refresh();
             if(page==INTERNET)refreshInternet();
             if(page==MIC)enterMic();
@@ -265,7 +271,14 @@ public final class PlaySettings extends PhoneWindowActivity {
             case MIC: microphone(); break;
             case 5: updates(current.sync); break;
             case INTERNET: internet(); break;
-            case VEHICLE: vehicle(); break;
+            case VEHICLE:
+                LinearLayout stack=list;
+                list=panel(stack);
+                seats=new SeatPanel(this,screen,list);
+                if(settingsActive)seats.resume();
+                list=panel(stack);
+                vehicle();
+                break;
             case VOICE: assistant=new VoiceSettings(this); break;
         }
     }
@@ -294,7 +307,7 @@ public final class PlaySettings extends PhoneWindowActivity {
             sync=tab.id==5?Glass.button(screen,"Обновить список",false,()->releases.refresh()):null;
             if(sync!=null)header.addView(sync,-2,px(60));
             add(stack,header,84,0);
-            rows=tab.id==5?box(true):panel(stack);
+            rows=tab.id==VEHICLE?stack:tab.id==5?box(true):panel(stack);
             if(tab.id==0){
                 connectionTitle=text("",25,WHITE);
                 connectionDetail=text("",21,Glass.SECONDARY);
@@ -1339,6 +1352,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         settingsActive=true;
         VoiceService.sync(this);
         if(page==VOICE)assistant.resume();
+        if(page==VEHICLE)seats.resume();
         if(page==1)showEq();
         if(page==5)releases.resume();
         if(page==MIC)enterMic();
@@ -1367,7 +1381,11 @@ public final class PlaySettings extends PhoneWindowActivity {
                 if(hadPassword!=new ShellPassword(PlaySettings.this).saved()) resetDiagnostics();
                 putText(wifiStatus,"При запуске ГУ · "+LocalWifiService.bootStatus(PlaySettings.this));
             }
-            if(page==VEHICLE){putText(raceStatus,SuperRaceService.label());putText(isgStatus,IsgMemory.label());}
+            if(page==VEHICLE){
+                putText(raceStatus,SuperRaceService.label());
+                putText(isgStatus,IsgMemory.label());
+                seats.refresh();
+            }
             if(page==MIC && micOrigin<0)refreshMicDsp();
             if(page==1){
                 if(proChoice)bluetoothEq.refresh();
@@ -1440,6 +1458,7 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     @Override protected void onPause() {
         settingsActive=false;
+        if(seats!=null)seats.pause();
         if(spectrum!=null)spectrum.refresh(false);
         if(stockEq!=null)stockEq.pause();
         if(cabin!=null)cabin.pause();
