@@ -13,18 +13,22 @@ import java.util.function.Consumer;
 final class VoiceAudio {
     private static final int RATE=VoiceAsrEndpoint.RATE, FRAME=VoiceAsrEndpoint.FRAME;
     private final AudioManager audio;
+    private final MicInput recorder;
+    private final boolean boost;
     private final AudioFocusRequest focus;
     private final AudioAttributes speech=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
     VoiceAudio(Context app,Runnable lost){
         audio=app.getSystemService(AudioManager.class);
+        recorder=new MicInput(audio);
+        boost=HfpGainService.boost(app);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(speech)
                 .setOnAudioFocusChangeListener(change->{if(change<0)lost.run();}).build();
     }
 
     boolean available(){
-        return audio.getMode()==AudioManager.MODE_NORMAL && !audio.isBluetoothScoOn();
+        return recorder.available();
     }
     static final String DENIED="ГУ не предоставило звуковой фокус";
     String request(){
@@ -38,71 +42,183 @@ final class VoiceAudio {
     }
     void release(){audio.abandonAudioFocusRequest(focus);}
 
-    private AudioRecord open(int size,BooleanSupplier valid)throws IOException{
-        if(!valid.getAsBoolean())return null;
-        AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,RATE,
-                AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,size);
-        boolean started=false;
-        try{
-            if(!valid.getAsBoolean())return null;
-            if(!available())throw new IOException("Communication active");
-            mic.startRecording();
-            started=mic.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING;
-            if(!started)throw new IOException("Microphone busy");
-            return mic;
-        }finally{if(!started)mic.release();}
+    private int input=MediaRecorder.AudioSource.VOICE_RECOGNITION;
+    static final String LIMIT_REACHED="Превышено время записи";
+    private String error;
+    private int peak;
+    private String channel="";
+    String inputError(){return error;}
+    String signal(){return (input==MediaRecorder.AudioSource.MIC?"MIC":"VR")+channel+" · "+peak+" дБFS";}
+    // Only between complete turns. Never splice the tail of a command onto a new input.
+    void retryInput(){input=MediaRecorder.AudioSource.MIC;}
+
+    private final class Channel {
+        final VoiceAsrEndpoint endpoint;
+        final short[] frame=new short[FRAME],pcm=new short[VoiceAsrEndpoint.LIMIT];
+        int peakAbs,db=-96,maxDb=-96;
+        boolean done;
+        Channel(boolean command){endpoint=new VoiceAsrEndpoint(command);}
+        // At most +6 dB for weak input. Leave peaks above -24 dBFS untouched.
+        private float gain(){return boost?Math.max(1f,Math.min(2f,2048f/Math.max(1,peakAbs))):1f;}
+        void read(short[] raw,int index,int stride,int offset){
+            long energy=0;
+            for(int i=0;i<FRAME;i++,index+=stride){
+                short x=raw[index];
+                pcm[offset+i]=x;
+                energy+=x*x;
+                peakAbs=Math.max(peakAbs,Math.abs((int)x));
+            }
+            db=MicMeter.level(energy,FRAME);
+            maxDb=Math.max(maxDb,db);
+        }
+        void prepare(int offset){
+            float gain=gain();
+            for(int i=0;i<FRAME;i++)frame[i]=(short)(pcm[offset+i]*gain);
+        }
+        void score(float value,int samples,boolean waiting){
+            // Remember an expired start window only while neither side has speech.
+            // A channel can resume after silence while the other is still speaking.
+            boolean expired=waiting && done;
+            done=endpoint.finished(value,samples) || (expired && !endpoint.started());
+        }
+        short[] result(){
+            if(endpoint.end==0)return null;
+            short[] speech=Arrays.copyOfRange(pcm,endpoint.start,endpoint.end);
+            float gain=gain();
+            if(gain>1)for(int i=0;i<speech.length;i++)speech[i]=(short)(speech[i]*gain);
+            return speech;
+        }
     }
 
-    short[] record(VoiceAsr asr,Runnable ready,Consumer<Float> meter,BooleanSupplier valid,
+    long pressed;
+    short[] record(java.util.concurrent.Callable<VoiceAsr> decoder,Runnable ready,Consumer<Float> meter,BooleanSupplier valid,
                    boolean command,boolean retryStart)throws Exception{
         if(!valid.getAsBoolean())return null;
-        int min=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
-        if(min<=0)throw new IOException("Audio unavailable");
-        asr.reset();
-        int size=Math.max(min*2,8192);
+        peak=-96;
+        channel="";
+        error=null;
+        VoiceAsr asr=null;
         AudioRecord mic;
-        try{mic=open(size,valid);}
+        try{mic=recorder.open(input,valid);}
         catch(IOException | IllegalStateException busy){
             // The stock recorder stops on its own thread. Never restart after a read.
             if(!retryStart || !valid.getAsBoolean() || !available())throw busy;
             SystemClock.sleep(200);
             if(!valid.getAsBoolean())return null;
             if(!available())throw busy;
-            mic=open(size,valid);
+            mic=recorder.open(input,valid);
         }
         if(mic==null)return null;
+        int channels=recorder.channels,size=recorder.size;
+        int samples=0;
+        float maxVad=0;
+        long started=SystemClock.elapsedRealtime(),progress=started;
         try{
             if(!valid.getAsBoolean())return null;
             ready.run();
-            short[] frame=new short[FRAME], pcm=new short[VoiceAsrEndpoint.LIMIT];
-            VoiceAsrEndpoint endpoint=new VoiceAsrEndpoint(command);
-            int samples=0;
-            long deadline=SystemClock.elapsedRealtime()+30000;
-            while(valid.getAsBoolean() && samples<pcm.length && SystemClock.elapsedRealtime()<deadline){
-                int filled=0;
-                while(filled<FRAME){
+            short[] frame=new short[FRAME*channels];
+            Channel left=new Channel(command),right=channels==2?new Channel(command):null;
+            boolean split=false;
+            int analyzed=0,filled=0;
+            long deadline=started+30000;
+            while(valid.getAsBoolean() && samples<VoiceAsrEndpoint.LIMIT && SystemClock.elapsedRealtime()<deadline){
+                if(asr==null){
+                    asr=decoder.call();
+                    if(asr!=null)asr.reset();
+                }
+                while(filled<frame.length){
                     if(!valid.getAsBoolean())return null;
-                    int count=mic.read(frame,filled,FRAME-filled,AudioRecord.READ_NON_BLOCKING);
+                    int count=mic.read(frame,filled,frame.length-filled,AudioRecord.READ_NON_BLOCKING);
                     if(count<0)throw new IOException("Capture interrupted");
+                    long now=SystemClock.elapsedRealtime();
+                    if(!recorder.canRead(now))throw new IOException("Communication active");
+                    if(now>=deadline){error=LIMIT_REACHED;return null;}
                     if(count==0){
-                        if(SystemClock.elapsedRealtime()>=deadline)return null;
+                        if(now-progress>=1000){error="Нет данных с микрофона";return null;}
+                        if(asr!=null && samples-analyzed>VoiceAsrEndpoint.PRE_ROLL)break;
                         SystemClock.sleep(8);
+                    }else{
+                        if(pressed!=0){
+                            android.util.Log.i("Purragan","Voice first PCM ms="+(now-pressed));
+                            pressed=0;
+                        }
+                        progress=now;
                     }
                     filled+=count;
                 }
-                System.arraycopy(frame,0,pcm,samples,FRAME);
-                samples+=FRAME;
-                long energy=0;
-                for(short sample:frame)energy+=sample*sample;
-                meter.accept(Math.min(1f,(float)Math.sqrt(energy/(double)FRAME)/3800));
-                if(endpoint.finished(asr.vad(frame),samples))
-                    return endpoint.end==0?null:Arrays.copyOfRange(pcm,endpoint.start,endpoint.end);
+                if(filled==frame.length){
+                    filled=0;
+                    left.read(frame,0,channels,samples);
+                    if(right!=null)right.read(frame,1,channels,samples);
+                    samples+=FRAME;
+                    int db=right==null?left.db:Math.max(left.db,right.db);
+                    peak=Math.max(peak,db);
+                    meter.accept(Math.max(0f,Math.min(1f,(db+72)/60f)));
+                    if(samples>=RATE/2 && (samples-size/(2*channels))*1000L>(progress-started)*RATE){
+                        error="Неверная скорость записи";
+                        return null;
+                    }
+                }
+                // Retain PCM from frame zero while loading. Interleave catch-up
+                // with nonblocking reads so the device buffer stays drained.
+                if(asr==null)continue;
+                int budget=4;
+                // Use the pre-roll to distinguish a quiet input from the quiet lead-in
+                // of a normal phrase. Catch up on onset or at the existing wait limit.
+                while(analyzed<samples && budget-->0){
+                    if(!valid.getAsBoolean())return null;
+                    boolean listening=!left.endpoint.started() && (right==null || !right.endpoint.started());
+                    if(listening && samples<VoiceAsrEndpoint.WAIT &&
+                            samples-analyzed<=VoiceAsrEndpoint.PRE_ROLL &&
+                            (left.gain()>1 || right!=null && right.gain()>1))break;
+                    left.prepare(analyzed);
+                    if(right!=null)right.prepare(analyzed);
+                    analyzed+=FRAME;
+                    if(right!=null && !split && !Arrays.equals(left.frame,right.frame)){
+                        asr.split();
+                        split=true;
+                    }
+                    float l=asr.vad(left.frame);
+                    left.score(l,analyzed,listening);
+                    maxVad=Math.max(maxVad,l);
+                    Channel selected=left;
+                    if(right!=null){
+                        float r=split?asr.vad(right.frame,true):l;
+                        right.score(r,analyzed,listening);
+                        maxVad=Math.max(maxVad,r);
+                        left.endpoint.compare(l,r);
+                        right.endpoint.compare(r,l);
+                        if(!left.done && !right.done)continue;
+                        if((!left.done && left.endpoint.pending()) || (!right.done && right.endpoint.pending()))continue;
+                        if(left.endpoint.started() || right.endpoint.started()){
+                            boolean fullLeft=left.endpoint.covers(right.endpoint);
+                            boolean fullRight=right.endpoint.covers(left.endpoint);
+                            if(!fullLeft && !fullRight){
+                                error="Запись команды прервалась";
+                                return null;
+                            }
+                            if(fullRight && (!fullLeft || right.endpoint.end>left.endpoint.end ||
+                                    right.endpoint.end==left.endpoint.end &&
+                                    right.endpoint.confidence>left.endpoint.confidence))selected=right;
+                            channel=selected==left?" L":" R";
+                            peak=selected.maxDb;
+                        }else if(!left.done || !right.done)continue;
+                        else if(right.peakAbs>left.peakAbs)selected=right;
+                    }
+                    if(!selected.done)continue;
+                    if(selected.peakAbs==0)error="Нет сигнала с микрофона";
+                    return error==null?selected.result():null;
+                }
             }
             // Never dispatch a prefix just because a time or buffer limit was reached.
+            if(valid.getAsBoolean())error=LIMIT_REACHED;
             return null;
         }finally{
             try{if(mic.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING)mic.stop();}
             finally{mic.release();}
+            android.util.Log.i("Purragan","Voice input="+input+" samples="+samples+
+                    " elapsedMs="+(SystemClock.elapsedRealtime()-started)+" peakDb="+peak+
+                    " vad="+maxVad+" error="+error);
         }
     }
 

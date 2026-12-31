@@ -171,8 +171,7 @@ class PlaySettings extends Context {
 }
 class VoiceStock {
  static int refreshes;
- static Runnable duringRefresh;
- void refreshMic(){refreshes++;if(duringRefresh!=null)duringRefresh.run();}
+ void refreshMic(){refreshes++;}
  static final String ORIGINAL="original";
  static boolean hasRecovery(android.content.SharedPreferences prefs){return prefs.contains(ORIGINAL)||prefs.contains("service");}
  static boolean interrupted(android.content.SharedPreferences prefs){return prefs.contains("service");}
@@ -217,22 +216,41 @@ class VoiceEngine {
  final VoiceEngine asr=this,nlu=this;
  final File signal=new File("signal");
  private boolean closed;
+ static volatile CountDownLatch blockedLoad;
  VoiceEngine(Object files){
+  if(Thread.currentThread().getName().equals("voice-model-load")){
+   if(blockedLoad!=null)try{assert blockedLoad.await(5,TimeUnit.SECONDS);}
+   catch(InterruptedException e){throw new AssertionError(e);}
+  }
   if(incomplete){VoicePack.files.bytes=1603299;throw new IllegalStateException("Damaged part");}
   if(fail)throw new OutOfMemoryError("Simulated preload failure");
   assert opens==closes;opens++;
  }
  void close(){assert !closed;closed=true;closes++;}
  void reset(){assert !closed;}
- String recognize(short[] pcm){assert !closed;asrCalls++;return "согрей руль";}
- String accept(String text){assert !closed;return packets.isEmpty()?"wheel:on":packets.remove();}
+ String recognize(short[] pcm){assert !closed;asrCalls++;if(VoiceAudio.tapWhen==5)VoiceAudio.call=true;return "согрей руль";}
+ String accept(String text){assert !closed;if(VoiceAudio.tapWhen==7)VoiceAudio.call=true;return packets.isEmpty()?"wheel:on":packets.remove();}
  String[] choices(){return new String[]{"Да","Нет"};}
  String pendingTarget(){return "wheel:on";}
  String select(int i){selections++;return i==0?"wheel:on":"cancel";}
  File prompt(String text){return new File("prompt");}
 }
+class HfpDsp {
+ static int updates;
+ static void update(Context c,boolean active,BooleanSupplier valid){
+  updates++;
+  assert !active || !VoiceAudio.call || !valid.getAsBoolean():"DSP during call";
+ }
+}
 class VoiceAudio {
- boolean available(){return true;}
+ static final String LIMIT_REACHED="limit";
+ static int invalid,switches;
+ boolean broken;
+ String inputError(){return broken?"Нет сигнала":null;}
+ String signal(){return "test";}
+ void retryInput(){switches++;}
+ static boolean call;
+ boolean available(){return !call;}
  static int requests,records;
  static CountDownLatch recording,resume;
  static int tapWhen,signals,prompts;
@@ -241,9 +259,21 @@ class VoiceAudio {
  final Runnable lost;
  VoiceAudio(Context app,Runnable lost){this.lost=lost;}
  static final String DENIED="denied";
- String request(){requests++;if(failFocus)throw new IllegalStateException();if(denials>0){denials--;return DENIED;}return null;}
- short[] record(VoiceEngine asr,Runnable ready,Consumer<Float> meter,BooleanSupplier waiting,boolean command,boolean retryStart)throws Exception{
+ String request(){requests++;if(tapWhen==6)VoiceAudio.call=true;if(failFocus)throw new IllegalStateException();if(denials>0){denials--;return DENIED;}return null;}
+ long pressed;
+ short[] record(java.util.concurrent.Callable<VoiceEngine> decoder,Runnable ready,Consumer<Float> meter,BooleanSupplier waiting,boolean command,boolean retryStart)throws Exception{
   ready.run();records++;
+  if(VoiceEngine.blockedLoad!=null){
+   assert decoder.call()==null;
+   recording.countDown();
+   assert resume.await(5,TimeUnit.SECONDS);
+   assert !waiting.getAsBoolean();
+   return null;
+  }
+  while(decoder.call()==null)Thread.yield();
+  broken=invalid>0;
+  if(broken){invalid--;return null;}
+  if(tapWhen==4)MicSession.bluetooth(true);
   if(tapWhen==3)lost.run(); // UI cancellation is queued behind this worker.
   if(tapWhen==2 && VoiceIsland.choice!=null){
    VoiceIsland.choice.accept(0);VoiceIsland.choice.accept(1);
@@ -297,6 +327,11 @@ class VoiceActions {
  static final class Result {String outcome="OK",packet="wheel:off";}
  static Result run(Context c,CarServiceAdapter car,String packet,BooleanSupplier valid){
   Result result=new Result();
+  if(VoiceAudio.tapWhen==8){
+   VoiceAudio.call=true;
+   assert !valid.getAsBoolean():"call while waiting for vehicle";
+   return result;
+  }
   if(packet.equals("recall:2")){
    assert valid.getAsBoolean() && car==null;
    calls++;result.packet=packet;return result;
@@ -339,6 +374,10 @@ public class MemoryTest {
  static void keep(VoiceService s,boolean enabled)throws Exception{
   setKeep(s,enabled);
   advance(0);
+  long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+  while(enabled && VoiceService.enabled(s) && VoiceEngine.opens==VoiceEngine.closes && System.nanoTime()<until){
+   advance(0);Thread.yield();
+  }
  }
  static void check(int opened,int closed,int records,int calls){
   assert VoiceEngine.opens==opened && VoiceEngine.closes==closed:
@@ -511,13 +550,16 @@ public class MemoryTest {
 
   VoiceAudio.recording=new CountDownLatch(1);
   VoiceAudio.resume=new CountDownLatch(1);
+  VoiceEngine.blockedLoad=new CountDownLatch(1);
   key(s);
   assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
-  key(s); // Cancel while the microphone still owns the worker.
+  key(s); // Cancel with the loader still blocked. Focus must be free immediately.
   VoiceAudio.resume.countDown();advance(0);
   VoiceAudio.recording=null;
-  advance(59999);check(3,2,3,2);
+  advance(59999);check(2,2,3,2);
+  VoiceEngine.blockedLoad.countDown();
   advance(1);check(3,3,3,2);
+  VoiceEngine.blockedLoad=null;
 
   keep(s,true);check(4,3,3,2);
   VoiceService restarted=new VoiceService();
@@ -543,11 +585,14 @@ public class MemoryTest {
   KeyEvent verify=new KeyEvent(0);
   assert cycle.onKeyEvent(verify);advance(0);
   assert cycle.onKeyEvent(verify);advance(0);check(7,6,3,2);
+  int warmDsp=HfpDsp.updates,warmTake=VoiceStock.takes;
   key(cycle);advance(0);check(7,6,4,3);
+  assert HfpDsp.updates==warmDsp && VoiceStock.takes==warmTake && VoiceStock.refreshes==0:"work on key";
   cycle.onUnbind(new android.content.Intent());advance(14999);
   assert VoiceService.enabled(cycle) && !VoiceService.connected();
   check(7,7,4,3);
   cycle.onServiceConnected();advance(1);check(8,7,4,3);
+  assert VoiceStock.takes==warmTake+1:"one handoff on rebind";
   key(cycle);advance(0);check(8,7,5,4);
   cycle.onUnbind(new android.content.Intent());advance(15000);
   assert !VoiceService.enabled(cycle);check(8,8,5,4);
@@ -588,9 +633,6 @@ public class MemoryTest {
   assert VoiceService.enabled(live) && VoiceAudio.records==records && VoiceEngine.opens==VoiceEngine.closes;
   VoiceAudio.failFocus=false;
   int attempts=VoiceAudio.requests;
-  VoiceStock.duringRefresh=live::onInterrupt;
-  key(live);advance(0);VoiceStock.duringRefresh=null;
-  assert VoiceAudio.records==records && VoiceAudio.requests==attempts;
   android.os.SystemClock.onRetry=live::onInterrupt;
   VoiceAudio.denials=1;key(live);advance(0);android.os.SystemClock.onRetry=null;
   assert VoiceAudio.records==records && VoiceAudio.requests==attempts+1;
@@ -599,12 +641,48 @@ public class MemoryTest {
   assert VoiceAudio.records==records && VoiceAudio.requests==requested+2;
   VoiceAudio.denials=1;
   dialog(live,0,"wheel:on");
-  assert VoiceAudio.requests==requested+4 && VoiceStock.refreshes==refreshes+2;
+  assert VoiceAudio.requests==requested+4 && VoiceStock.refreshes==0 && refreshes==0;
   assert VoiceActions.calls==before+3;
   signals=VoiceAudio.signals;
   dialog(live,0,"recall:2");
   assert VoiceAudio.signals==signals+1 && VoiceActions.calls==before+4;
+  VoiceIsland.visible=true;
+  VoiceAudio.invalid=1;
+  records=VoiceAudio.records;
+  dialog(live,0,"wheel:on");
+  assert VoiceAudio.records==records+2 && VoiceActions.calls==before+5 && VoiceAudio.switches==1;
+  VoiceAudio.invalid=2;
+  dialog(live,0);
+  assert VoiceAudio.records==records+4 && VoiceActions.calls==before+5 && VoiceAudio.switches==2;
+  assert VoiceService.label().contains("Нет сигнала");
+  dialog(live,0,"","cancel");
+  assert VoiceAudio.switches==2 && VoiceActions.calls==before+5;
+  VoiceAudio.call=true;
+  VoiceAudio.invalid=1;
+  records=VoiceAudio.records;
+  dialog(live,0);
+  assert VoiceAudio.records==records && VoiceActions.calls==before+5 && VoiceAudio.switches==2;
+  VoiceAudio.call=false;
+  VoiceAudio.invalid=0;
+  records=VoiceAudio.records;
+  dialog(live,4);
+  assert MicSession.inCall() && VoiceActions.calls==before+5 && VoiceAudio.records==records+1;
+  dialog(live,0);
+  assert VoiceAudio.records==records+1;
+  MicSession.bluetooth(false);
+  assert MicSession.prepared() && !MicSession.inCall();
+  dialog(live,0,"wheel:on");
+  assert VoiceActions.calls==before+6 && VoiceAudio.records==records+2;
+  int actionsBefore=VoiceActions.calls, signalsBefore=VoiceAudio.signals;
+  for(int mode:new int[]{5,6,7,8}){
+   dialog(live,mode);
+   assert VoiceAudio.call && VoiceActions.calls==actionsBefore && VoiceAudio.signals==signalsBefore;
+   assert MicSession.prepared() && !MicSession.inCall();
+   VoiceAudio.call=false;
+  }
+  assert MicSession.prepared() && !MicSession.inCall();
   VoiceService.off(live,"");advance(0);
+  assert !MicSession.active();
   accessLoss();
   migration();
   settings();
@@ -636,6 +714,6 @@ with TemporaryDirectory() as work:
         path = Path(work, *package.split('.'), cls + '.java')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f'package {package};\n{body}')
-    subprocess.run(['javac', '-encoding', 'UTF-8', '-cp', work, '-d', work, root / 'VoiceService.java',
+    subprocess.run(['javac', '-encoding', 'UTF-8', '-cp', work, '-d', work, root / 'VoiceService.java',root / 'MicSession.java',
                     root / 'VoiceControl.java', root / 'VoiceSettings.java', *Path(work).rglob('*.java')], check=True)
     subprocess.run(['java', '-ea', '-cp', work, 'dev.univ.nyanplay.MemoryTest'], check=True, timeout=30)

@@ -30,6 +30,7 @@ public final class VoiceService extends AccessibilityService {
     private final VoiceControl control=new VoiceControl();
     private VoiceIsland island;
     private VoiceEngine engine;
+    private Notification recording;
     private boolean armed;
     private final Runnable dismiss=()->island.hide();
     private final Runnable expire=()->{if(!armed && enabled(this))off(this,"Кнопка не обнаружена. Проверьте доступ и повторите.");};
@@ -59,17 +60,18 @@ public final class VoiceService extends AccessibilityService {
             ui.postDelayed(unload,60000);
             return;
         }
-        worker.execute(()->{
-            if(engine!=null || generation!=idleGeneration || !current(epoch) || control.active() || !keep())return;
-            try{load();}
-            catch(Exception | LinkageError | OutOfMemoryError error){
-                warn("preload",error);
-                ui.post(()->{
-                    if(generation==idleGeneration && current(epoch) && keep())
-                        loadFailed("Не удалось загрузить модели в память. Проверьте пакет и свободную память ГУ.");
-                });
-            }
-        });
+        worker.execute(()->preload(generation,epoch));
+    }
+    private void preload(long generation,int epoch){
+        if(engine!=null || generation!=idleGeneration || !current(epoch) || control.active() || !keep())return;
+        try{readyEngine();}
+        catch(Exception | LinkageError | OutOfMemoryError error){
+            warn("preload",error);
+            ui.post(()->{
+                if(generation==idleGeneration && current(epoch) && keep())
+                    loadFailed("Не удалось загрузить модели в память. Проверьте пакет и свободную память ГУ.");
+            });
+        }
     }
 
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences(PlaySettings.PREFERENCES,0);}
@@ -181,10 +183,35 @@ public final class VoiceService extends AccessibilityService {
     }
 
     private VoiceEngine load()throws Exception{
+        if(loading!=null){
+            try{engine=loading.get();}
+            finally{loading=null;}
+        }
         if(engine==null)engine=new VoiceEngine(VoicePack.catalog(this));
         return engine;
     }
+    // Only the voice worker adopts or closes engines. A cancelled capture leaves
+    // the same load available for the next press, without holding audio focus.
+    private FutureTask<VoiceEngine> loading;
+    private VoiceEngine readyEngine()throws Exception{
+        if(engine!=null)return engine;
+        if(loading==null){
+            FutureTask<VoiceEngine> task=new FutureTask<>(()->new VoiceEngine(VoicePack.catalog(this)));
+            new Thread(()->{
+                task.run();
+                worker.execute(()->{
+                    // Finish a background preload only if a capture hasn't adopted it.
+                    if(loading==task)preload(idleGeneration,revision);
+                });
+            },"voice-model-load").start();
+            loading=task;
+        }
+        return loading.isDone()?load():null;
+    }
     private void release(){
+        if(loading!=null){
+            try{load();}catch(Exception failure){warn("close pending",failure);}
+        }
         if(engine==null)return;
         try{engine.close();}catch(RuntimeException failure){warn("close",failure);}
         finally{engine=null;}
@@ -206,6 +233,17 @@ public final class VoiceService extends AccessibilityService {
             try{
                 if(!currentWithMic(epoch))return;
                 load();
+                if(!currentWithMic(epoch))return;
+                try{
+                    NotificationManager manager=getSystemService(NotificationManager.class);
+                    manager.createNotificationChannel(new NotificationChannel("voice","Голос",NotificationManager.IMPORTANCE_LOW));
+                    recording=new Notification.Builder(this,"voice").setSmallIcon(getApplicationInfo().icon)
+                            .setContentTitle("Purragan").setContentText("Голосовая команда").build();
+                }catch(RuntimeException failure){
+                    warn("foreground",failure);
+                    ui.post(()->{if(current(epoch))off(this,"ГУ не разрешило запуск микрофона.");});
+                    return;
+                }
                 ui.post(()->{
                     if(!currentWithMic(epoch))return;
                     if(!filter(true)){off(this,"Нет доступа к кнопке на руле.");return;}
@@ -230,6 +268,7 @@ public final class VoiceService extends AccessibilityService {
             try{
                 if(!currentWithMic(epoch))return;
                 stockResident=new VoiceStock(this).take(()->current(epoch));
+                MicSession.assistant(this,true,()->current(epoch) && mic(this));
                 ui.post(()->{
                     if(!currentWithMic(epoch))return;
                     prefs(this).edit().putString(VERIFIED,Build.FINGERPRINT).apply();
@@ -281,6 +320,7 @@ public final class VoiceService extends AccessibilityService {
         ui.removeCallbacks(expire);
         leaveIdle();
         armed=false;
+        worker.execute(()->MicSession.assistant(this,false,()->true));
         control.stop();
         cancel();
         if(active==this)filter(false);
@@ -294,21 +334,19 @@ public final class VoiceService extends AccessibilityService {
     }
 
     private void begin(long ticket){
+        long pressed=SystemClock.elapsedRealtime();
         ui.removeCallbacks(dismiss);
         leaveIdle();
         if(!mic(this)){off(this,"Нужен доступ к микрофону.");return;}
         try{
-            NotificationManager manager=getSystemService(NotificationManager.class);
-            manager.createNotificationChannel(new NotificationChannel("voice","Голос",NotificationManager.IMPORTANCE_LOW));
-            startForeground(78,new Notification.Builder(this,"voice").setSmallIcon(getApplicationInfo().icon)
-                    .setContentTitle("Purragan").setContentText("Голосовая команда").build());
+            startForeground(78,recording);
         }catch(RuntimeException e){
             warn("foreground",e);
             off(this,"ГУ не разрешило запуск микрофона.");
             return;
         }
         island.processing();
-        worker.execute(()->session(ticket));
+        worker.execute(()->session(ticket,pressed));
     }
 
     private void post(long ticket,Runnable work){
@@ -328,8 +366,8 @@ public final class VoiceService extends AccessibilityService {
 
     // Exactly one answer per question. Close the tap window before ASR so even
     // a queued click from the previous question cannot take over a later turn.
-    private String listen(long ticket,VoiceEngine source,VoiceAudio audio,BooleanSupplier valid,
-                          String question,boolean retry)throws Exception{
+    private String listen(long ticket,VoiceAudio audio,BooleanSupplier valid,
+                          BooleanSupplier connected,String question,boolean retry)throws Exception{
         final int waiting=-1,closed=-2;
         AtomicInteger choice=new AtomicInteger(waiting);
         BooleanSupplier listening=()->valid.getAsBoolean() && choice.get()==waiting;
@@ -337,7 +375,7 @@ public final class VoiceService extends AccessibilityService {
         int selected;
         try{
             if(question!=null){
-                String[] choices=source.nlu.choices();
+                String[] choices=engine.nlu.choices();
                 FutureTask<Boolean> show=new FutureTask<>(()->valid.getAsBoolean() &&
                         island.question(question,retry,choices,index->{
                             if(control.valid(ticket))choice.compareAndSet(waiting,index);
@@ -347,7 +385,7 @@ public final class VoiceService extends AccessibilityService {
                 catch(ExecutionException failure){warn("question view",failure.getCause());}
                 boolean spoken=false;
                 if(prefs(this).getBoolean(SPEECH,true)){
-                    try{spoken=audio.speak(source,question,listening);}
+                    try{spoken=audio.speak(engine,question,()->listening.getAsBoolean() && connected.getAsBoolean());}
                     catch(Exception failure){warn("question",failure);}
                 }
                 if(!visible && !spoken){finish(ticket,"Уточнение недоступно");return null;}
@@ -356,12 +394,17 @@ public final class VoiceService extends AccessibilityService {
             }
             if(listening.getAsBoolean()){
                 boolean command=question==null || REPEAT_COMMAND.equals(question);
-                try{pcm=audio.record(source.asr,()->post(ticket,island::listening),
+                try{pcm=audio.record(()->{
+                    VoiceEngine ready=readyEngine();
+                    return ready==null?null:ready.asr;
+                },()->post(ticket,island::listening),
                         value->post(ticket,()->island.level(value)),listening,command,stockResident && question==null);}
                 catch(IOException | IllegalStateException unavailable){
                     if(listening.getAsBoolean()){
                         warn("capture",unavailable);
-                        finish(ticket,audio.available()?"Микрофон занят":"Микрофон занят связью");
+                        String reason=audio.available()?"Микрофон занят":"Микрофон занят связью";
+                        post(ticket,()->status=reason+" · "+audio.signal());
+                        finish(ticket,reason);
                         return null;
                     }
                 }
@@ -369,32 +412,56 @@ public final class VoiceService extends AccessibilityService {
         }finally{selected=choice.getAndSet(closed);}
         if(!valid.getAsBoolean())return null;
         post(ticket,island::processing);
-        if(selected>=0)return source.nlu.select(selected);
-        if(stockResident && pcm!=null && question==null)
-            post(ticket,()->status="Готов. Нажмите кнопку микрофона на руле.");
-        String text=pcm==null?"":source.asr.recognize(pcm);
-        return valid.getAsBoolean()?source.nlu.accept(text):null;
+        if(!audio.available()){
+            post(ticket,()->status="Микрофон занят связью");
+            finish(ticket,"Микрофон занят связью");
+            return null;
+        }
+        if(engine==null){
+            finish(ticket,audio.inputError()!=null?audio.inputError():"Модели ещё загружаются");
+            return null;
+        }
+        if(question==null)engine.nlu.reset();
+        if(selected>=0)return engine.nlu.select(selected);
+        String text=pcm==null?"":engine.asr.recognize(pcm);
+        if(!connected.getAsBoolean())return null;
+        String error=audio.inputError();
+        String packet=error==null?engine.nlu.accept(text):"";
+        String result=error!=null?error:pcm==null?"Речь не выделена":text.isEmpty()?"Речь не распознана":
+                packet.isEmpty()?"Команда не распознана":"Речь распознана";
+        String diagnostic=result+" · "+audio.signal();
+        android.util.Log.i("Purragan","Voice "+diagnostic);
+        post(ticket,()->status=diagnostic);
+        if(error!=null && (question!=null || VoiceAudio.LIMIT_REACHED.equals(error))){finish(ticket,error);return null;}
+        if(question==null && text.isEmpty() && packet.isEmpty())audio.retryInput();
+        return packet;
     }
 
     private volatile boolean stockResident;
 
-    private void session(long ticket){
+    private void session(long ticket,long pressed){
         AtomicBoolean focusLost=new AtomicBoolean();
         BooleanSupplier valid=()->!focusLost.get() && control.valid(ticket) && active==this && enabled(this);
         if(!valid.getAsBoolean())return;
-        VoiceAudio audio=new VoiceAudio(this,()->{
-            focusLost.set(true);
-            post(ticket,this::cancel);
-        });
+        Runnable lost=()->{
+            if(focusLost.compareAndSet(false,true))post(ticket,this::cancel);
+        };
+        VoiceAudio audio=new VoiceAudio(this,lost);
+        audio.pressed=pressed;
+        // SCO/mode changes can precede both the HFP broadcast and the focus callback.
+        // Keep the high-frequency recorder loop on MicInput.canRead.
+        BooleanSupplier connected=()->{
+            if(!valid.getAsBoolean())return false;
+            if(audio.available())return valid.getAsBoolean();
+            lost.run();
+            return false;
+        };
+        MicSession session=MicSession.claim(this,lost);
+        if(session==null){
+            finish(ticket,MicSession.inCall()?"Микрофон занят связью":"Идёт проверка микрофона");
+            return;
+        }
         try{
-            if(audio.available()){
-                try{new VoiceStock(this).refreshMic();}
-                catch(Exception failure){
-                    warn("stock microphone",failure);
-                    finish(ticket,"Не удалось освободить микрофон iFlytek");
-                    return;
-                }
-            }
             if(!valid.getAsBoolean())return;
             String refusal=audio.request();
             if(VoiceAudio.DENIED.equals(refusal) && stockResident && valid.getAsBoolean() && audio.available()){
@@ -407,27 +474,19 @@ public final class VoiceService extends AccessibilityService {
                 finish(ticket,refusal);
                 return;
             }
-            VoiceEngine source;
-            try{source=load();}
-            catch(Exception failure){
-                warn("reload",failure);
-                post(ticket,()->loadFailed("Голосовой пакет не запустился. Проверьте файлы."));
-                return;
-            }
-            source.nlu.reset();
             boolean repeatAnswer=false;
             String question=null;
-            while(valid.getAsBoolean()){
-                String packet=listen(ticket,source,audio,valid,question,repeatAnswer);
-                if(packet==null || !valid.getAsBoolean())return;
+            while(connected.getAsBoolean()){
+                String packet=listen(ticket,audio,valid,connected,question,repeatAnswer);
+                if(packet==null || !connected.getAsBoolean())return;
                 if(packet.equals("cancel")){post(ticket,this::cancel);return;}
-                String unsupported=VoiceActions.unavailable(packet.startsWith("?")?source.nlu.pendingTarget():packet);
+                String unsupported=VoiceActions.unavailable(packet.startsWith("?")?engine.nlu.pendingTarget():packet);
                 if(unsupported!=null){finish(ticket,unsupported);return;}
                 if(packet.startsWith("!")){
                     String reason=packet.substring(1);
                     post(ticket,()->island.message(reason));
                     if(prefs(this).getBoolean(SPEECH,true)){
-                        try{audio.speak(source,reason,valid);}
+                        try{audio.speak(engine,reason,connected);}
                         catch(Exception failure){warn("hint",failure);}
                     }
                     finish(ticket,null);
@@ -440,16 +499,17 @@ public final class VoiceService extends AccessibilityService {
                     continue;
                 }
                 if(packet.isEmpty()){finish(ticket,"Не удалось понять команду");return;}
-                VoiceActions.Result action=VoiceActions.run(this,null,packet,valid);
-                if(!valid.getAsBoolean())return;
+                if(!connected.getAsBoolean())return;
+                VoiceActions.Result action=VoiceActions.run(this,null,packet,connected);
+                if(!connected.getAsBoolean())return;
                 String outcome=action.outcome;
                 if(outcome.startsWith("!")){finish(ticket,outcome.substring(1));return;}
                 boolean reading=outcome.startsWith("?");
                 String result=reading?outcome.substring(1):outcome;
                 post(ticket,()->island.result(action.packet,result));
                 try{
-                    if((!reading || !audio.speak(source,result,valid)) && prefs(this).getBoolean(SOUND,true))
-                        audio.play(source.signal,valid);
+                    if((!reading || !audio.speak(engine,result,connected)) && prefs(this).getBoolean(SOUND,true))
+                        audio.play(engine.signal,connected);
                 }catch(Exception e){warn("feedback",e);}
                 post(ticket,()->{
                     control.cancel();
@@ -459,6 +519,9 @@ public final class VoiceService extends AccessibilityService {
                 });
                 return;
             }
+        }catch(ExecutionException failure){
+            warn("reload",failure);
+            post(ticket,()->loadFailed("Голосовой пакет не запустился. Проверьте файлы."));
         }catch(LinkageError | OutOfMemoryError error){
             warn("session",error);
             post(ticket,()->off(this,"Ошибка голосового помощника. Проверьте микрофон и пакет."));
@@ -467,11 +530,15 @@ public final class VoiceService extends AccessibilityService {
             if(!mic(this))post(ticket,()->off(this,"Нужен доступ к микрофону."));
             else finish(ticket,"Не удалось выполнить команду");
         }finally{
-            if(engine!=null){
-                engine.nlu.reset();
-                engine.asr.reset();
+            try{
+                if(engine!=null){
+                    engine.nlu.reset();
+                    engine.asr.reset();
+                }
+            }finally{
+                try{audio.release();}
+                finally{session.close();}
             }
-            audio.release();
         }
     }
 }

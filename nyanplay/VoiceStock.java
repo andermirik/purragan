@@ -139,10 +139,6 @@ final class VoiceStock {
         if(!dispatched.await(1500,TimeUnit.MILLISECONDS))throw new IOException("Stock notification timed out");
     }
 
-    void refreshMic()throws Exception{
-        if(prefs.contains(MIC))signal("mic_request");
-    }
-
     boolean take(BooleanSupplier valid)throws Exception{
         if(!valid.getAsBoolean())return false;
         if(prefs.getBoolean(DETACHING,false))throw new IOException("Service operation unresolved");
@@ -177,7 +173,7 @@ final class VoiceStock {
         if(!prefs.contains(MIC) && !prefs.edit().putBoolean(MIC,true).commit())
             throw new IOException("Microphone journal unavailable");
         if(!valid.getAsBoolean())return false;
-        refreshMic();
+        signal("mic_request");
         if(!valid.getAsBoolean())return false;
         // A final foreground goes through SDKLoader's main thread after
         // mic_request queued PixieService. This is not a window visibility ACK.

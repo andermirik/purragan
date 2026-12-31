@@ -53,8 +53,7 @@ final class VoiceActions {
         final int target;
         final long startedAt;
         private volatile boolean reached;
-        SeatMove(int target){this(target,SystemClock.elapsedRealtime());}
-        SeatMove(int target,long startedAt){this.target=target;this.startedAt=startedAt;}
+        SeatMove(int target){this.target=target;startedAt=SystemClock.elapsedRealtime();}
         void observed(int position){if(position==target)reached=true;}
         boolean reached(){return reached;}
         boolean pending(){
@@ -102,12 +101,7 @@ final class VoiceActions {
         VoiceActions plan=new VoiceActions(context,car,valid);
         try {
             String[] display=plan.prepare(packet);
-            String outcome=plan.execute();
-            if(plan.ownsSeat && !plan.seatAccepted){
-                for(int i=0;i<display.length;i++)if(display[i].startsWith("recall:"))
-                    display[i]="seated:"+display[i].substring(7);
-            }
-            return new Result(outcome,String.join(" ",display));
+            return new Result(plan.execute(),String.join(" ",display));
         } catch(Refusal refused){
             return new Result(plan.failure(refused.getMessage()),"");
         } catch(Exception | LinkageError failure){
@@ -431,22 +425,8 @@ final class VoiceActions {
         // Preflight every target before registering. Stop the rest of the
         // packet if the driving state or the DSM response disallows recall.
         writes.add(0,()->{
-            SeatMove prior=lastSeatMove;
-            boolean crossing=prior!=null && prior.pending() && prior.target!=position;
-            if(!crossing && readSeat()==position){
-                // Even reapplying the same coordinates can lift the lowest seat.
-                if(prior!=null && prior.pending()){
-                    // Invalidate a cancelled panel measurement without extending the move.
-                    lastSeatMove=new SeatMove(position,prior.startedAt);
-                    labels.add("Профиль "+slot+" · Положение совпало сейчас");
-                    return;
-                }
-                SeatMove confirmed=new SeatMove(position);
-                confirmed.observed(position);
-                lastSeatMove=confirmed;
-                labels.add("Профиль "+slot+" · Уже установлен");
-                return;
-            }
+            // Match the stock recall protocol. The controller need not
+            // answer a coordinate query before accepting a saved position.
             exchangeSeat(position);
             seatAccepted=true;
             labels.add("Профиль "+slot+" · Команда принята");
@@ -496,7 +476,7 @@ final class VoiceActions {
                 SystemClock.sleep(15);
             require(dispatched,"Не удалось подтвердить команду кресла");
             connected();
-            require(reply.bytes!=null,"Кресло не подтвердило команду");
+            require(reply.bytes!=null,position==0?"Нет ответа на запрос положения кресла":"Кресло не подтвердило команду");
             require(reply.bytes.length>0 && reply.bytes[0]==10,"Кресло отклонило команду");
             return reply.bytes;
         }finally{

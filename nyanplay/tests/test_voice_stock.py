@@ -289,9 +289,9 @@ public class StockTest {
   DeviceShell.lost=false;s.restore();assert c.pm.state==0 && c.prefs.isEmpty();
   DeviceShell.resident=true;assert s.take(()->true);
   assert !c.paused;
-  c.registered=true;new VoiceStock(c).refreshMic();assert c.paused;
+  c.registered=true;new VoiceStock(c).take(()->true);assert c.paused;
   c.paused=false; // persistent process restarted after activation
-  s.refreshMic();assert c.paused;
+  s.take(()->true);assert c.paused;
   DeviceShell.resident=false;DeviceShell.deny=true;
   try{s.restore();throw new AssertionError();}catch(IOException expected){assert c.prefs.contains(VoiceStock.ORIGINAL);}
   assert !c.paused;

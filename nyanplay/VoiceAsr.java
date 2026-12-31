@@ -21,8 +21,15 @@ final class VoiceAsr implements AutoCloseable {
     private final OrtSession detector,decoder;
     private final String[] tokens=new String[BLANK+1];
     private final VoiceAsrBank bank=new VoiceAsrBank();
-    private final float[][] input=new float[1][CONTEXT+FRAME];
-    private float[][][] state=new float[2][1][128];
+    private static final class History {
+        final float[][] input=new float[1][CONTEXT+FRAME];
+        float[][][] state=new float[2][1][128];
+        void reset(){
+            Arrays.fill(input[0],0);
+            for(float[][] layer:state)Arrays.fill(layer[0],0);
+        }
+    }
+    private final History left=new History(),right=new History();
     private boolean closed;
 
     VoiceAsr(File dir)throws IOException,OrtException {
@@ -57,15 +64,25 @@ final class VoiceAsr implements AutoCloseable {
     /** Forget the previous utterance, including Silero's 64-sample lookback. */
     void reset(){
         bank.reset();
-        Arrays.fill(input[0],0);
-        for(float[][] layer:state)Arrays.fill(layer[0],0);
+        left.reset();
+        right.reset();
     }
 
-    float vad(short[] frame)throws OrtException {
+    // Identical channels share the first pass. Fork before the first differing frame.
+    void split(){
+        System.arraycopy(left.input[0],0,right.input[0],0,CONTEXT);
+        for(int i=0;i<left.state.length;i++)
+            System.arraycopy(left.state[i][0],0,right.state[i][0],0,left.state[i][0].length);
+    }
+
+    float vad(short[] frame)throws OrtException {return vad(frame,false);}
+    float vad(short[] frame,boolean second)throws OrtException {
+        History history=second?right:left;
+        float[][] input=history.input;
         if(frame.length!=FRAME)throw new IllegalArgumentException("Expected 512 mono PCM samples");
         for(int i=0;i<FRAME;i++)input[0][CONTEXT+i]=frame[i]/32768f;
         try(OnnxTensor audio=OnnxTensor.createTensor(env,input);
-            OnnxTensor memory=OnnxTensor.createTensor(env,state);
+            OnnxTensor memory=OnnxTensor.createTensor(env,history.state);
             OnnxTensor rate=OnnxTensor.createTensor(env,LongBuffer.wrap(new long[]{16000}),new long[0])){
             Map<String,OnnxTensor> feeds=new HashMap<>();
             feeds.put("input",audio);
@@ -74,7 +91,7 @@ final class VoiceAsr implements AutoCloseable {
             try(OrtSession.Result result=detector.run(feeds)){
                 float p=((float[][])result.get(0).getValue())[0][0];
                 if(!(p>=0 && p<=1))throw new IllegalStateException("Invalid Silero probability");
-                state=(float[][][])result.get(1).getValue();
+                history.state=(float[][][])result.get(1).getValue();
                 System.arraycopy(input[0],FRAME,input[0],0,CONTEXT);
                 return p;
             }

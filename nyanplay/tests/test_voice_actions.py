@@ -230,7 +230,6 @@ public class Probe {
  static String run(String text)throws Exception{return result(text).outcome;}
  static void ok(String text,String... writes)throws Exception{
   c.writes.clear();
-  if(writes.length>0 && capture.equals(writes[0]))VoiceActions.lastSeatMove=null;
   String result=run(text);
   assert !result.startsWith("!"):text+" "+result;
   assert c.writes.equals(Arrays.asList(writes)):text+" "+c.writes;
@@ -297,12 +296,11 @@ public class Probe {
   measure(0,0L);assert SystemClock.now-start>=1000; // drain even on cancellation
   reset();c.onSeat=()->{
    assert VoiceActions.seatInUse();
-   if(c.writes.size()==1)return;
    assert VoiceActions.lastSeatMove.target==second && VoiceActions.lastSeatMove.startedAt==SystemClock.now;
    assert VoiceActions.measureSeat(context,VoiceActions.lastSeatMove,()->true)==0;
   };
   int clients=CarServiceAdapter.clients;
-  ok("recall:2",capture,move(2));
+  ok("recall:2",move(2));
   assert CarServiceAdapter.clients==clients;
   VoiceActions.SeatMove move=VoiceActions.lastSeatMove;
   reset();c.onSeat=()->c.response[1]=(byte)Math.min(2,c.writes.size());
@@ -362,18 +360,17 @@ public class Probe {
   c.response[1]=1;c.response[3]=0;
   assert save(1,SeatProfiles.read(context,1)).contains("сохранён");
   c.writes.clear();
+  String minimum="seat=[9, 1, 0, 0, -117, 0, 0, 0, 0]";
   VoiceActions.Result same=result("recall:1");
-  assert same.outcome.contains("Уже установлен") && same.packet.equals("seated:1");
-  assert c.writes.equals(Collections.singletonList(capture)) && VoiceActions.lastSeatMove.reached();
-  ok("wheel:on recall:1",capture,"692073816:0=2");
+  assert same.outcome.contains("принята") && same.packet.equals("recall:1");
+  assert c.writes.equals(Collections.singletonList(minimum));
+  ok("wheel:on recall:1",minimum,"692073816:0=2");
   c.response[3]=1;
-  ok("recall:1",capture,"seat=[9, 1, 0, 0, -117, 0, 0, 0, 0]");
+  ok("recall:1",minimum);
   VoiceActions.SeatMove original=VoiceActions.lastSeatMove;
-  reset();c.response[1]=1;c.response[3]=0;
-  VoiceActions.Result again=result("recall:1");
-  assert again.packet.equals("seated:1") && again.outcome.contains("совпало сейчас");
-  assert c.writes.equals(Collections.singletonList(capture));
-  assert VoiceActions.lastSeatMove.startedAt==original.startedAt && !VoiceActions.lastSeatMove.reached();
+  reset();c.response=new byte[]{10}; // A move needs only an ACK, not coordinates.
+  ok("recall:1",minimum);
+  assert VoiceActions.lastSeatMove!=original && VoiceActions.lastSeatMove.pending();
   reset();c.response[1]=1;
   c.onSeat=()->c.response[3]=(byte)(c.writes.size()==1?0:1);
   measure((1<<16)|(1<<8)|139,2000L,5000L,9000L);
@@ -389,13 +386,13 @@ public class Probe {
    String recall="recall:"+slot;
    VoiceActions.Result result=VoiceActions.run(context,null,recall,()->true);
    assert result.packet.equals(recall) && result.outcome.contains("принята"):result.outcome;
-   assert context.started==null && c.writes.equals(Arrays.asList(capture,move(slot)));
-   assert c.reads==9 && c.queries==1 && c.registrations==2 && c.retirements==2;
+   assert context.started==null && c.writes.equals(Collections.singletonList(move(slot)));
+   assert c.reads==5 && c.queries==1 && c.registrations==1 && c.retirements==1;
    assert CarServiceAdapter.clients==CarServiceAdapter.closed;
   }
-  reset();ok("seat:driver:3 recall:2",capture,move(2),"356517131:1=3");
-  reset();ok("recall:2 camera",capture,move(2));assert c.opens==1;
-  reset();ok("carplay recall:3",capture,move(3));assert context.started.activity==MainActivity.class;
+  reset();ok("seat:driver:3 recall:2",move(2),"356517131:1=3");
+  reset();ok("recall:2 camera",move(2));assert c.opens==1;
+  reset();ok("carplay recall:3",move(3));assert context.started.activity==MainActivity.class;
   reset();denied("recall:1 recall:3");denied("wheel:on recall:2 bad");
   reset();c.readonly=561001556;denied("wheel:on recall:1");assert c.registrations==0;
   reset();c.subscribe=false;denied("recall:2");assert c.retirements==1;
@@ -411,7 +408,7 @@ public class Probe {
    reset();c.put(291504647,0,speed);denied("wheel:on recall:2");
   }
   reset();c.put(291504647,0,3f);c.put(557921322,0,new Integer[]{0,0});
-  ok("recall:3",capture,move(3));
+  ok("recall:3",move(3));
   reset();c.put(561049603,0,new byte[63]);denied("recall:1");
   for(int variant:new int[]{10,12,15}){
    reset();byte[] config=new byte[64];config[63]=(byte)variant;
@@ -442,11 +439,13 @@ public class Probe {
   reset();assert VoiceActions.saveSeat(context,c,1,old,()->c.writes.isEmpty()).startsWith("!");
   assert SeatProfiles.read(context,1)==old && c.retirements==1;
   reset();VoiceActions.lastSeatMove=null;c.response=new byte[]{9};
-  assert run("wheel:on recall:1").startsWith("!") && c.writes.equals(Collections.singletonList(capture));
+  assert run("wheel:on recall:1").startsWith("!") && c.writes.equals(Collections.singletonList(move(1)));
+  reset();c.ignore=true;
+  assert run("wheel:on recall:1").contains("не подтвердило") && c.writes.equals(Collections.singletonList(move(1)));
   reset();c.fail=true;start=android.os.SystemClock.now;
   assert run("recall:1").startsWith("!") && c.writes.size()==1 && c.retirements==1;
   assert android.os.SystemClock.now-start>=1000; // failure after possible send
-  reset();c.put(291504647,0,3.9f);ok("recall:3",capture,move(3));
+  reset();c.put(291504647,0,3.9f);ok("recall:3",move(3));
   reset();c.onSeat=()->c.listener.onErrorEvent(561001556,0);
   assert run("recall:1").startsWith("!") && c.writes.size()==1;
   reset();c.response[1]=1;
@@ -669,18 +668,18 @@ public class BundleActions extends Probe {
    for(int slot=1;slot<=3;slot++){
     reset();
     String number=new String[]{"один","два","три"}[slot-1];
-    ok(engine.nlu.accept("включи профиль "+number),capture,move(slot));
+    ok(engine.nlu.accept("включи профиль "+number),move(slot));
     assert engine.nlu.accept("вызови профиль кресла").startsWith("?");
-    ok(engine.nlu.accept(number),capture,move(slot));
+    ok(engine.nlu.accept(number),move(slot));
     assert engine.nlu.accept("вызови профиль кресла").startsWith("?");
     assert Arrays.equals(engine.nlu.choices(),new String[]{"Профиль 1","Профиль 2","Профиль 3"});
-    ok(engine.nlu.select(slot-1),capture,move(slot));
+    ok(engine.nlu.select(slot-1),move(slot));
     assert engine.nlu.select(slot-1).equals("cancel");
    }
    reset();
-   ok(engine.nlu.accept("вызови второй профиль кресла"),capture,move(2));
+   ok(engine.nlu.accept("вызови второй профиль кресла"),move(2));
    reset();
-   ok(engine.nlu.accept("включи профиль два и включи обогрев руля"),capture,move(2),"692073816:0=2");
+   ok(engine.nlu.accept("включи профиль два и включи обогрев руля"),move(2),"692073816:0=2");
    reset();
    assert engine.nlu.accept("сохрани профиль два").isEmpty();
    reset();
@@ -750,7 +749,7 @@ public class BundleActions extends Probe {
      reset();
      String command=VoiceNluData.code(key,value);
      if(key.equals("recall")){
-      ok(command,capture,move(Integer.parseInt(value)));profiles++;
+      ok(command,move(Integer.parseInt(value)));profiles++;
      }else if(key.equals("roof") || key.equals("trunk")){
       denied(command);blocked++;
      }else{

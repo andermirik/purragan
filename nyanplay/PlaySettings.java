@@ -1022,17 +1022,20 @@ public final class PlaySettings extends PhoneWindowActivity {
         add(outer,btPanel,-1,0);
         add(outer,mixerPanel,-1,0);
         list=btPanel;
-        toggle("Усиление микрофона",HfpGainService.KEY,true);
-        gainNote=note(HfpGainService.label(this));
+        section("Bluetooth и помощник");
+        toggle("Автоусиление микрофона",HfpGainService.KEY,true);
+        note("Bluetooth · с +24 до +30 дБ при разговоре. Помощник · до +6 дБ для тихой речи.");
         micDspControls();
-        section("Обработка голоса");
+        section("Общий профиль голоса");
         slider(new String[]{"Штатная","Эхоподавление","Направленная запись"},HfpDsp.choice(this),i->{
             prefs.edit().putInt(HfpDsp.KEY,i).apply();
             HfpGainService.sync(this);
         });
         dspNote=note(HfpDsp.label());
-        hfpTitle=note("Проверяем Bluetooth…");
         row("Проверить микрофон","Открыть  ›",this::checkMic);
+        section("Состояние Bluetooth");
+        hfpTitle=note("Проверяем Bluetooth…");
+        gainNote=note(HfpGainService.label(this));
         list=mixerPanel;
         row("Диагностика микрофона","Закрыть",this::closeMicCheck);
         mixerControls();
@@ -1045,7 +1048,7 @@ public final class PlaySettings extends PhoneWindowActivity {
     private int mcuChoice;
 
     private void micDspControls(){
-        section("Уровень DSP · эксперимент");
+        section("Общий уровень DSP · эксперимент");
         mcuStatus=note(MicGainMemory.label(this));
         mcuChoice=MicGainMemory.wanted(this);
         mcuSlider=new GainSlider(screen,"Уровень",0,MicGain.MAX,n->{
@@ -1089,7 +1092,7 @@ public final class PlaySettings extends PhoneWindowActivity {
 
     private void mixerControls() {
 
-        note("Уровень входа Android. Громкость на телефоне может отличаться.");
+        note("Вход помощника до усиления. L и R показывают каналы ГУ. Громкость на телефоне может отличаться.");
         micLevel=row("Уровень на ГУ","Нет замера",this::toggleMeter);
         micBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         micBar.setMax(72);
@@ -1202,14 +1205,16 @@ public final class PlaySettings extends PhoneWindowActivity {
         int id=++meterId;
         micStart.setText("Остановить");
         micLevel.setText("Слушаем…");
-        meter=new MicMeter((db,clip,end)->runOnUiThread(()->{
+        meter=new MicMeter(this,(left,right,clip,end)->runOnUiThread(()->{
             if(id!=meterId)return;
             if(end!=null) {
                 stopMeter();
                 micLevel.setText(end);
             } else {
+                int db=right==null?left:Math.max(left,right);
                 micBar.setProgress(Math.max(0,72+db));
-                micLevel.setText(clip?"Перегрузка":db<=-96?"Тишина":db+" dBFS");
+                String levels=right==null?"Моно "+left:"L "+left+"   R "+right;
+                micLevel.setText((clip?"Пик · ":"")+levels+" дБFS");
             }
         }));
         new Thread(meter,"nyan-mic-level").start();
@@ -1444,7 +1449,11 @@ public final class PlaySettings extends PhoneWindowActivity {
                 putText(isgStatus,IsgMemory.label());
                 seats.refresh();
             }
-            if(page==MIC && micOrigin<0)refreshMicDsp();
+            if(page==MIC && micOrigin<0){
+                refreshMicDsp();
+                putText(dspNote,HfpDsp.label());
+                putText(gainNote,HfpGainService.label(PlaySettings.this));
+            }
             if(page==1){
                 if(proChoice)bluetoothEq.refresh();
                 else stockEq.refreshDsp();

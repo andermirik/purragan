@@ -63,7 +63,7 @@ public final class HfpGainService extends Service {
     private boolean registered;
     private volatile int last=-1;
 
-    private static boolean boost(Context c) {
+    static boolean boost(Context c) {
         return c.getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE).getBoolean(KEY,true);
     }
     private static boolean enabled(Context c) {return boost(c) || HfpDsp.choice(c)!=0;}
@@ -71,11 +71,14 @@ public final class HfpGainService extends Service {
     private MicGainMemory mcu;
     private static volatile int accepted=MicGain.NONE,voiceChoice;
     private static boolean required(Context c){return enabled(c) || MicGainMemory.wanted(c)!=MicGain.NONE;}
+    private static boolean dspRecovery(Context c){
+        return (!MicSession.active() || HfpDsp.choice(c)==0) && HfpDsp.pending(c);
+    }
     static void sync(Context c){sync(c,false);}
     static void sync(Context c,boolean wake) {
         boolean repeat=wake && MicGainMemory.wanted(c)!=MicGain.NONE;
         if(!repeat && !restorePending(c) && required(c)==running && accepted==MicGainMemory.wanted(c)
-                && (running?boosting==boost(c) && voiceChoice==HfpDsp.choice(c):!HfpDsp.pending(c)))return;
+                && !dspRecovery(c) && (!running || boosting==boost(c) && voiceChoice==HfpDsp.choice(c)))return;
         try { c.startForegroundService(new Intent(c,HfpGainService.class).putExtra("refresh_mcu",repeat)); }
         catch(RuntimeException e) {
             MicGainMemory.unavailable();
@@ -96,6 +99,7 @@ public final class HfpGainService extends Service {
             }
             if((state==0 || state==2) && last!=state) {
                 last=state;
+                MicSession.bluetooth(state==2);
                 if(state==2 && MicGainMemory.wanted(c)!=MicGain.NONE)mcu.schedule(600);
                 if(enabled(c) || owned!=0 || HfpDsp.pending(c))schedule(state==2,false,0);
             }
@@ -112,7 +116,7 @@ public final class HfpGainService extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(id,"Микрофон Bluetooth",NotificationManager.IMPORTANCE_LOW));
         startForeground(62,new Notification.Builder(this,id).setSmallIcon(getApplicationInfo().icon)
-                .setContentTitle("Purragan").setContentText("Обработка микрофона Bluetooth").build());
+                .setContentTitle("Purragan").setContentText("Управление микрофоном").build());
         IntentFilter filter=new IntentFilter(AUDIO);
         filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
         registerReceiver(receiver,filter,android.Manifest.permission.BLUETOOTH,null);
@@ -125,12 +129,20 @@ public final class HfpGainService extends Service {
             accepted=desired;
             mcu.schedule(0);
         }
-        if(on && running && !restorePending(this) && boosting==boost(this) && voiceChoice==HfpDsp.choice(this))return START_STICKY;
-        if(on && !running && last==-1 && HfpDsp.choice(this)!=0)probeVoiceChannel();
+        if(on && running && !restorePending(this) && !dspRecovery(this) && boosting==boost(this) && voiceChoice==HfpDsp.choice(this))return START_STICKY;
+        if(on && running && boosting==boost(this) && !restorePending(this)){
+            voiceChoice=HfpDsp.choice(this);
+            if(MicSession.active() || HfpDsp.pending(this)){
+                int token=generation;
+                worker.postDelayed(()->MicSession.sync(this,()->token==generation),0);
+            }
+            return START_STICKY;
+        }
+        if(on && !running && last==-1)probeVoiceChannel();
         voiceChoice=HfpDsp.choice(this);
         boosting=boost(this);
         running=on;
-        if(!on || enabled(this) || owned!=0 || HfpDsp.pending(this))
+        if(!on || enabled(this) || owned!=0 || MicSession.active() || HfpDsp.pending(this))
             schedule(enabled(this) && last!=0,!on,id);
         return on?START_STICKY:START_NOT_STICKY;
     }
@@ -144,10 +156,10 @@ public final class HfpGainService extends Service {
                 public void onServiceConnected(int profile,BluetoothProfile proxy){
                     try {
                         java.util.List<android.bluetooth.BluetoothDevice> devices=proxy.getConnectedDevices();
-                        if(!running || last!=-1 || devices.size()!=1)return;
+                        if(!registered || !running || last!=-1 || devices.size()!=1)return;
                         int state=(Integer)proxy.getClass().getMethod("getAudioState",android.bluetooth.BluetoothDevice.class)
                                 .invoke(proxy,devices.get(0));
-                        if(state==2 && last==-1){last=2;schedule(true,false,0);}
+                        if(state==2 && last==-1){last=2;MicSession.bluetooth(true);schedule(true,false,0);}
                     } catch(ReflectiveOperationException|RuntimeException unavailable){
                         Log.w("Purragan","HFP state unavailable");
                     } finally {adapter.closeProfileProxy(profile,proxy);}
@@ -161,11 +173,10 @@ public final class HfpGainService extends Service {
         worker.postDelayed(()->{
             if(token!=generation)return;
             boolean gain=opening && boost(this);
-            boolean voice=opening && last==2;
-            HfpDsp.update(this,voice,()->token==generation);
-            if(!voice && token==generation && HfpDsp.pending(this)) {
+            MicSession.sync(this,()->token==generation);
+            if(token==generation && dspRecovery(this)) {
                 android.os.SystemClock.sleep(350);
-                if(token==generation)HfpDsp.update(this,false,()->token==generation);
+                MicSession.sync(this,()->token==generation && dspRecovery(this));
             }
             if(token!=generation)return;
             if(gain || owned!=0)adjust(token,gain,disabling || !boost(this));
@@ -213,7 +224,9 @@ public final class HfpGainService extends Service {
         mcu.cancel();
         accepted=MicGain.NONE;
         if(registered)unregisterReceiver(receiver);
-        worker.post(()->HfpDsp.update(this,false,()->true));
+        registered=false;
+        MicSession.bluetooth(false);
+        worker.post(()->MicSession.sync(this,()->!MicSession.active()));
         thread.quitSafely();
         super.onDestroy();
     }

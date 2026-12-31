@@ -8,11 +8,12 @@ stubs = {
         public android.media.AudioManager audio=new android.media.AudioManager();
         public <T>T getSystemService(Class<T> type){return type.cast(audio);}
     }''',
-    'android.util.Log': 'public class Log {public static int i(String t,String s){return 0;}}',
+    'android.util.Log': 'public class Log {public static int w(String t,String s){return 0;}public static int i(String t,String s){return 0;}}',
     'android.os.SystemClock': '''public class SystemClock {
         public static Runnable during;
-        public static long elapsedRealtime(){return 0;}
-        public static void sleep(long ms){assert ms==200;if(during!=null)during.run();}
+        public static long now;
+        public static long elapsedRealtime(){return now;}
+        public static void sleep(long ms){if(ms==8 || ms==25){now+=ms;if(ms==25 && during!=null)during.run();return;}assert ms==200;if(during!=null)during.run();}
     }''',
     'android.media.AudioManager': '''public class AudioManager {
         public static final int MODE_NORMAL=0,AUDIOFOCUS_GAIN_TRANSIENT=2,AUDIOFOCUS_REQUEST_GRANTED=1;
@@ -41,24 +42,46 @@ stubs = {
         }
     }''',
     'android.media.AudioRecord': '''public class AudioRecord {
-        public static final int RECORDSTATE_RECORDING=3,READ_NON_BLOCKING=1;
+        public static final int STATE_INITIALIZED=1,RECORDSTATE_RECORDING=3,READ_NON_BLOCKING=1;
         public static int opens,starts,failures,reads,releases,stops;
-        public static boolean frames;
+        public static boolean frames,zero,fast,stall,both;
+        public static int lastSource,lastMask,left=96,right=96,chunk=1024,unsupported;
+        private int channels;
+        private final int input;
         private boolean running;
-        public static int getMinBufferSize(int rate,int channels,int encoding){return 4096;}
-        public AudioRecord(int source,int rate,int channels,int encoding,int size){opens++;}
+        public static int getMinBufferSize(int rate,int channels,int encoding){return channels==12 && unsupported==1?-2:4096;}
+        public AudioRecord(int source,int rate,int channels,int encoding,int size){assert opens==releases;
+            if(channels==12 && unsupported==2)throw new IllegalArgumentException();
+            this.channels=channels==12?2:1;lastMask=channels;opens++;lastSource=input=source;}
         public void startRecording(){starts++;running=failures--<=0;}
+        public int getState(){return channels==2 && unsupported==3?0:1;}
         public int getRecordingState(){return running?3:1;}
-        public int read(short[] frame,int offset,int size,int mode){reads++;return frames?size:-1;}
+        public int read(short[] frame,int offset,int size,int mode){
+            reads++;if(!frames)return -1;
+            if(stall && (both || input!=1))return 0;
+            size=Math.min(chunk,size);
+            if(offset==0 && (!fast || (!both && input==1)))android.os.SystemClock.now+=32;
+            for(int i=offset;i<offset+size;i++)frame[i]=(short)(zero && (both || input!=1)?0:(i%channels==0?left:right));
+            return size;
+        }
         public void stop(){stops++;running=false;}
         public void release(){assert !running;releases++;}
     }''',
     'dev.univ.nyanplay.AudioTest': '''import android.media.*;
     import android.os.SystemClock;
+    class HfpGainService {
+        static boolean enabled=true;
+        static boolean boost(android.content.Context c){return enabled;}
+    }
+    class HfpDsp {
+        static void update(android.content.Context c,boolean active,java.util.function.BooleanSupplier valid){}
+    }
     class VoiceEngine {java.io.File[] feedback(String s){return null;}}
     class VoiceAsr {
         int count;java.util.function.IntPredicate speech;
         void reset(){count=0;}
+        void split(){}
+        float vad(short[] frame,boolean second){return vad(frame);}
         float vad(short[] frame){return speech.test(count++)?1:0;}
     }
     public class AudioTest {
@@ -80,7 +103,7 @@ stubs = {
                     if(scenario.equals("cancel"))m.last.listener.accept(-1);
                 };
                 try{
-                    assert audio.record(new VoiceAsr(),()->{assert scenario.equals("retry");},v->{},()->valid[0],true,!scenario.equals("single"))==null;
+                    assert audio.record(()->new VoiceAsr(),()->{assert scenario.equals("retry");},v->{},()->valid[0],true,!scenario.equals("single"))==null;
                     assert scenario.equals("cancel");
                 }catch(java.io.IOException expected){assert !scenario.equals("cancel");}
                 assert AudioRecord.starts-starts==(scenario.equals("retry")||scenario.equals("busy")?2:1);
@@ -92,28 +115,157 @@ stubs = {
             AudioRecord.frames=true;
             VoiceAsr asr=new VoiceAsr();
             asr.speech=i->i<4 || i==39 || (i>=120 && i<155);
-            short[] full=audio.record(asr,()->{},v->{},()->true,true,false);
+            short[] full=audio.record(()->asr,()->{},v->{},()->true,true,false);
             assert asr.count==185 && full.length==163*512;
+            int[] polls={0};
+            short[] delayed=audio.record(()->++polls[0]<65?null:asr,()->{},v->{},()->true,true,false);
+            assert polls[0]==65 && asr.count==185 && java.util.Arrays.equals(full,delayed);
             asr.speech=i->i<4;
-            assert audio.record(asr,()->{},v->{},()->true,true,false).length==12*512 && asr.count==250;
-            assert audio.record(asr,()->{},v->{},()->true,false,false).length==12*512 && asr.count==34;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false).length==12*512 && asr.count==250;
+            assert audio.record(()->asr,()->{},v->{},()->true,false,false).length==12*512 && asr.count==34;
             asr.speech=i->i>=32 && i<36;
-            assert audio.record(asr,()->{},v->{},()->true,true,false)!=null && asr.count==250;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false)!=null && asr.count==250;
             asr.speech=i->(i>=32 && i<36) || (i>=125 && i<160);
-            assert audio.record(asr,()->{},v->{},()->true,true,false).length==(168-22)*512 && asr.count==190;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false).length==(168-22)*512 && asr.count==190;
             asr.speech=i->i>=32 && i<45;
-            assert audio.record(asr,()->{},v->{},()->true,true,false)!=null && asr.count==94;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false)!=null && asr.count==94;
             asr.speech=i->i<22 || i>=62 && i<80;
-            assert audio.record(asr,()->{},v->{},()->true,true,false).length==88*512 && asr.count==110;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false).length==88*512 && asr.count==110;
             asr.speech=i->i>=219 && i<250;
-            assert audio.record(asr,()->{},v->{},()->true,true,false)!=null && asr.count==280;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false)!=null && asr.count==280;
             asr.speech=i->i>=249 && i<270;
-            assert audio.record(asr,()->{},v->{},()->true,true,false)!=null && asr.count==300;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false)!=null && asr.count==300;
             asr.speech=i->false;
-            assert audio.record(asr,()->{},v->{},()->true,true,false)==null && asr.count==250;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false)==null && asr.count==250;
             asr.speech=i->true;
-            assert audio.record(asr,()->{},v->{},()->true,true,false)==null && asr.count==937;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false)==null && asr.count==937;
+            assert audio.inputError().contains("время");
             assert AudioRecord.opens==AudioRecord.releases;
+            asr.speech=i->i>=16 && i<40;
+            for(int i=0;i<3;i++){
+                AudioRecord.zero=i==0;AudioRecord.fast=i==1;AudioRecord.stall=i==2;AudioRecord.both=false;
+                int opened=AudioRecord.opens;
+                VoiceAudio test=new VoiceAudio(c,()->{});
+                asr.speech=j->!AudioRecord.zero && j>=16 && j<40;
+                assert test.record(()->asr,()->{},v->{},()->true,true,false)==null;
+                assert AudioRecord.opens==opened+1 && AudioRecord.opens==AudioRecord.releases;
+                assert test.inputError()!=null;
+                test.retryInput();
+                asr.speech=j->j>=16 && j<40;
+                short[] recovered=test.record(()->asr,()->{},v->{assert v>0.1f;},()->true,true,false);
+                assert recovered!=null && recovered[0]==192 && AudioRecord.lastMask==16 && AudioRecord.lastSource==1:"no valid microphone recovery";
+                assert AudioRecord.opens==opened+2 && AudioRecord.opens==AudioRecord.releases;
+                assert test.inputError()==null;
+                AudioRecord.both=true;
+                assert test.record(()->asr,()->{},v->{},()->true,true,false)==null;
+                assert test.inputError()!=null && AudioRecord.opens==opened+3;
+                assert AudioRecord.opens==AudioRecord.releases;
+            }
+            AudioRecord.stall=AudioRecord.both=false;
+            AudioRecord.left=30000;AudioRecord.right=96;AudioRecord.chunk=151;
+            VoiceAsr directional=new VoiceAsr(){
+                float vad(short[] frame){
+                    assert frame[0]==frame[511];
+                    return frame[0]==192 && count++<18?1:0;
+                }
+            };
+            short[] right=audio.record(()->directional,()->{},v->{},()->true,true,false);
+            assert AudioRecord.lastMask==12 && right!=null && right[0]==192;
+            assert audio.signal().equals("VR R · -51 дБFS"):audio.signal();
+            VoiceAsr alternating=new VoiceAsr(){
+                float vad(short[] frame){return count++%2;}
+                float vad(short[] frame,boolean second){return count%2;}
+            };
+            assert audio.record(()->alternating,()->{},v->{},()->true,true,false)==null;
+            assert alternating.count==251:alternating.count;
+            AudioRecord.left=96;AudioRecord.right=-96;
+            // Keep the whole command, including an early negation. Neither channel
+            // may contribute only a suffix, even if it is louder at the end.
+            for(int i=0;i<5;i++){
+                final int mode=i;
+                VoiceAsr dropout=new VoiceAsr(){
+                    int otherCount;
+                    float vad(short[] frame){
+                        int n=count++;
+                        if(mode==1)return n<80?1:0;
+                        if(mode==2)return n<80 && (n<28 || n>=44)?1:0;
+                        return n<32?1:0;
+                    }
+                    float vad(short[] frame,boolean second){
+                        int n=otherCount++;
+                        if(mode==1)return n<32?1:0;
+                        if(mode==3)return n>=25 && n<80?1:0;
+                        return n<80?1:0;
+                    }
+                };
+                short[] phrase=audio.record(()->dropout,()->{},v->{},()->true,i!=4,false);
+                if(mode==3){assert phrase==null:"unsafe fragment";continue;}
+                assert phrase!=null && phrase.length==88*512:"lost ending "+i;
+                for(short sample:phrase)assert sample==(i==1?192:-192):"spliced channels";
+            }
+            assert audio.record(()->directional,()->{},v->{},()->true,true,false)[0]==192;
+            for(boolean mirror:new boolean[]{false,true}){
+                VoiceAsr late=new VoiceAsr(){
+                    float vad(short[] frame){return score(count++,mirror);}
+                    float vad(short[] frame,boolean second){return score(count-1,!mirror);}
+                    float score(int i,boolean tail){
+                        return tail?(i>=250 && i<342?1:0):(i>=244 && i<280?1:0);
+                    }
+                };
+                short[] crossing=audio.record(()->late,()->{},v->{},()->true,true,false);
+                assert crossing==null || crossing.length>=98*512:"lost tail near wait limit";
+            }
+            AudioRecord.right=AudioRecord.left=-32768;
+            assert audio.record(()->asr,()->{},v->{},()->true,true,false)[0]==-32768;
+            AudioRecord.right=AudioRecord.left=96;
+            VoiceAsr lead=new VoiceAsr(){
+                float vad(short[] frame){
+                    if(count==0)assert frame[0]==96:"quiet lead-in was boosted";
+                    return count++<20?1:0;
+                }
+            };
+            int[] frames={0};
+            short[] phrase=audio.record(()->lead,()->{},v->{
+                if(++frames[0]==VoiceAsrEndpoint.PRE_ROLL/512)AudioRecord.left=AudioRecord.right=8000;
+            },()->true,true,false);
+            assert phrase[0]==96 && phrase[512*10]==8000 && frames[0]==94;
+            AudioRecord.left=AudioRecord.right=96;
+            for(int i=1;i<=3;i++){
+                AudioRecord.unsupported=i;
+                assert audio.record(()->asr,()->{},v->{},()->true,true,false)[0]==192;
+                assert AudioRecord.lastMask==16;
+            }
+            assert AudioRecord.opens==AudioRecord.releases;
+            HfpGainService.enabled=false;
+            VoiceAudio off=new VoiceAudio(c,()->{});
+            VoiceAsr raw=new VoiceAsr(){
+                float vad(short[] frame){assert frame[0]==96;return count++<20?1:0;}
+            };
+            assert off.record(()->raw,()->{},v->{},()->true,true,false)[0]==96;
+            AudioRecord.unsupported=0;
+            AudioRecord.left=32767;AudioRecord.right=96;
+            int[] updates={0};
+            new MicMeter(c,(l,r,clip,end)->{
+                if(end!=null){assert end.contains("связью");return;}
+                assert l==0 && r==-51 && clip;
+                updates[0]++;
+                MicSession.bluetooth(true);
+            }).run();
+            assert updates[0]==1 && AudioRecord.opens==AudioRecord.releases;
+            int openings=AudioRecord.opens;
+            new MicMeter(c,(l,r,clip,end)->{assert end.contains("разговор");}).run();
+            MicSession.bluetooth(false);
+            MicSession session=MicSession.claim(c,()->{});
+            new MicMeter(c,(l,r,clip,end)->{assert end.contains("помощником");}).run();
+            assert AudioRecord.opens==openings;
+            session.close();
+            AudioRecord.stall=true;
+            SystemClock.during=()->m.sco=true;
+            long stamp=SystemClock.now;
+            new MicMeter(c,(l,r,clip,end)->{assert end.contains("связью");}).run();
+            assert SystemClock.now-stamp<=125 && AudioRecord.opens==AudioRecord.releases;
+            m.sco=false;
+            assert !MicSession.active();
             audio.release();assert m.last==null;
             System.out.println("OK assistant focus, SCO, cancellation and bounded recorder retry before first sample");
         }
@@ -125,5 +277,5 @@ with TemporaryDirectory() as work:
         package, cls = name.rsplit('.', 1)
         Path(work, cls+'.java').write_text('package '+package+';\n'+body)
     jar = '../../carplay-test/build/android-9/android.jar'
-    subprocess.run(['javac', '-cp', jar, '-d', work, 'VoiceAudio.java', 'VoiceAsrEndpoint.java', *Path(work).glob('*.java')], check=True)
+    subprocess.run(['javac', '-cp', jar, '-d', work, 'VoiceAudio.java', 'VoiceAsrEndpoint.java', 'MicInput.java','MicSession.java','MicMeter.java', *Path(work).glob('*.java')], check=True)
     subprocess.run(['java', '-ea', '-cp', work+':'+jar, 'dev.univ.nyanplay.AudioTest'], check=True)

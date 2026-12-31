@@ -44,7 +44,15 @@ final class DspProfile {
     }
     static void apply(Codec codec,int snapshot,int target,Save save) throws Exception {
         if(snapshot!=0) {
-            if(target!=0 && target==(snapshot&255) && read(codec)==target && bypass(codec)==0)return;
+            if(target!=0 && target==(snapshot&255) && read(codec)==target){
+                if(bypass(codec)==0)return;
+                // Handoff between SET_MODE and SET_BYPASS. Complete the same
+                // profile in place, keeping the original recovery snapshot.
+                if(((snapshot>>8)&BYPASS)!=0 && read(codec)==target){
+                    write(codec,SET_BYPASS,0);
+                    return;
+                }
+            }
             restore(codec,snapshot,save);
         }
         if(target==0)return;
@@ -58,6 +66,8 @@ final class DspProfile {
             if(previous!=target)write(codec,SET_MODE,target);
             if(bypass==1 && read(codec)==target)write(codec,SET_BYPASS,0);
             if(read(codec)!=target || bypass(codec)!=0)throw new IllegalStateException();
+        } catch(java.util.concurrent.CancellationException superseded) {
+            throw superseded; // A stale owner must not roll back the new owner's profile.
         } catch(Exception failure) {
             restore(codec,pending,save);
             throw failure;

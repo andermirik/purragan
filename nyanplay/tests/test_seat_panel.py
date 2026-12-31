@@ -157,8 +157,6 @@ class VoiceActions {
   final int target;
   volatile boolean moving;
   SeatMove(int target){this.target=target;}
-  boolean confirmed;
-  boolean reached(){return confirmed;}
   boolean pending(){return moving;}
   void observed(int position){if(position==target)moving=false;}
  }
@@ -354,9 +352,9 @@ public class SeatProbe {
   assert VoiceActions.measurements==checks+1 && host.reads==reads;
 
   VoiceActions.lastSeatMove=new VoiceActions.SeatMove(900);
-  VoiceActions.lastSeatMove.confirmed=true;
-  panel.refresh();active(1);
-  assert VoiceActions.measurements==checks+1;
+  // A requested target alone cannot confirm the position.
+  panel.refresh();host.drain();active(2);
+  assert VoiceActions.measurements==checks+2;
 
   // Two commands for the same coordinates are still different operations.
   VoiceActions.lastSeatMove=new VoiceActions.SeatMove(802);

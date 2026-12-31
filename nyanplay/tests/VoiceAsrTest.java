@@ -53,6 +53,14 @@ public final class VoiceAsrTest {
             assert voice.recognize(new short[16000]).isEmpty();
             float initial=voice.vad(new short[512]);
             assert Math.abs(initial-.01081964)<.0001;
+            short[] tone=new short[512];
+            for(int j=0;j<tone.length;j++)tone[j]=(short)(16000*Math.sin(j*.1));
+            voice.vad(tone);
+            voice.split();
+            assert Math.abs(voice.vad(tone)-voice.vad(tone,true))<.00001;
+            voice.vad(tone,true);
+            voice.reset();
+            assert Math.abs(voice.vad(new short[512],true)-initial)<.00001;
             try{voice.vad(new short[511]);throw new AssertionError();}
             catch(IllegalArgumentException expected){assert expected.getMessage()!=null;}
             for(int i=1;i<args.length;i+=2){

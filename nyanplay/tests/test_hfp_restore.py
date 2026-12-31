@@ -41,9 +41,19 @@ class MicGainMemory {
  static void unavailable(){}
  void schedule(int delay){}
 }
+class MicSession {
+ static boolean held;
+ static int restores;
+ static boolean active(){return held;}
+ static void sync(Context c,BooleanSupplier valid){
+  if(valid.getAsBoolean() && !held && HfpDsp.saved){HfpDsp.saved=false;restores++;}
+ }
+}
 class HfpDsp {
- static int choice(Context c){return 0;}
- static boolean pending(Context c){return false;}
+ static boolean saved;
+ static int mode;
+ static int choice(Context c){return mode;}
+ static boolean pending(Context c){return saved;}
  static void update(Context c,boolean active,BooleanSupplier ready){}
 }
 class ShellPassword {ShellPassword(Context c){} String read(){throw new AssertionError();}}
@@ -60,7 +70,7 @@ class SystemClock {static void sleep(int ms){}}
 class Log {static void w(String t,String s){} static void i(String t,String s){}}
 class HfpGainService extends Context {
  static final int START_STICKY=1,START_NOT_STICKY=2;
- void probeVoiceChannel(){throw new AssertionError();}
+ void probeVoiceChannel(){}
 """ + section('    static final String KEY=', '    private final HandlerThread') + """
  Handler worker=new Handler();
 """ + section('    private volatile int generation;', '    static String manual(') + section(
@@ -90,6 +100,18 @@ class HfpGainService extends Context {
    assert starts==before+2 && AdbProbe.calls==attempts+4;
   }
   assert stops==2;
+  int attempts=AdbProbe.calls,before=starts;
+  voiceChoice=HfpDsp.mode=1;
+  HfpDsp.saved=true;MicSession.held=true;
+  sync(service);assert starts==before;
+  MicSession.held=false;HfpDsp.mode=0;
+  sync(service);assert starts==before+1;
+  service.onStartCommand(null,0,3);
+  assert MicSession.restores==1 && !HfpDsp.saved && AdbProbe.calls==attempts;
+  HfpDsp.mode=2;
+  sync(service);service.onStartCommand(null,0,4);
+  for(int n=0;n<1000;n++)sync(service);
+  assert starts==before+2 && AdbProbe.calls==attempts && MicSession.restores==1;
   System.out.println("OK HFP recovery: same boot, ADB retry, restart, MCU active, unchanged");
  }
 }
