@@ -90,7 +90,7 @@ final class StockTrack {
     private void scheduleCheck(int delay) {
         worker.removeCallbacks(recover);
         worker.removeCallbacks(verify);
-        retryStart=started;
+        retryStart=true;
         if(closed || !active || paused)return;
         if(player.connected())worker.postDelayed(recover,delay);
         else if(player.canWake() && subscribed)worker.postDelayed(recover,1000);
@@ -101,11 +101,12 @@ final class StockTrack {
         boolean cold=!player.connected();
         if(cold && (!repair || !player.canWake()))return;
         if(listener==null || listener.pauseQueued)return;
-        if(cold ? !canWake.getAsBoolean() : !allowed.getAsBoolean() || !playing.getAsBoolean()) {
-            // The start event can precede the HU's playing state.
+        if(!cold && !allowed.getAsBoolean())return;
+        if(cold ? !canWake.getAsBoolean() : !playing.getAsBoolean()) {
+            // A2DP can settle late without sending a separate start event.
             if(repair && retryStart) {
                 retryStart=false;
-                worker.postDelayed(recover,1000);
+                worker.postDelayed(recover,1500);
             }
             return;
         }
@@ -118,10 +119,14 @@ final class StockTrack {
                 player.status((String)last[0],(String)last[1],(String)last[2]);
         Log.i("NyanAudio","Stock metadata "+(repair?"check ":"result ")+status);
         boolean missing=last==null || last[0]==null || "".equals(last[0]);
-        if(repair && (status==StockPlayer.Status.STALE || (!missing && status==StockPlayer.Status.IDLE))
+        // RemoteService may bind before MediaGroup has initialized its player.
+        // One late sample, never a polling loop or a source/play command.
+        if(status==StockPlayer.Status.CURRENT || status==StockPlayer.Status.OTHER)return;
+        if(repair)worker.postDelayed(verify,2000);
+        if((status==StockPlayer.Status.STALE || (repair && !missing && status==StockPlayer.Status.IDLE))
                 && allowed.getAsBoolean() && playing.getAsBoolean() && !listener.pauseQueued){
-            listener.replaying=missing;
-            try{if(transact(REGISTER))worker.postDelayed(verify,500);}
+            listener.replaying=true;
+            try{transact(REGISTER);}
             finally{listener.replaying=false;}
         }
     }

@@ -77,11 +77,20 @@ public final class VoiceService extends AccessibilityService {
     static boolean connected(){return active!=null;}
     static String label(){return status;}
     static boolean restoring(){return restoring;}
-    static boolean recovering(Context c){return !enabled(c) && prefs(c).contains(VoiceStock.ORIGINAL);}
+    static boolean recovering(Context c){return !enabled(c) && VoiceStock.hasRecovery(prefs(c));}
     static boolean mic(Context c){return c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;}
 
+    private static boolean firstSync=true;
     static void sync(Context c){
         Context app=c.getApplicationContext();
+        if(firstSync){
+            firstSync=false;
+            if(enabled(app) && VoiceStock.hasRecovery(prefs(app)) &&
+                    (VoiceStock.interrupted(prefs(app)) || !prefs(app).contains(VERIFIED))){
+                off(app,"Переключение прервано. Включите помощника ещё раз.");
+                return;
+            }
+        }
         if(!enabled(app)){
             if(recovering(app) && !restoring)off(app,"");
             return;
@@ -113,7 +122,7 @@ public final class VoiceService extends AccessibilityService {
         VoiceService service=active;
         if(service!=null)service.disarm();
         restoring=true;
-        status=prefs(app).contains(VoiceStock.ORIGINAL)?"Возвращаем iFlytek…":reason;
+        status=VoiceStock.hasRecovery(prefs(app))?"Возвращаем iFlytek…":reason;
         worker.execute(()->{
             if(service!=null)service.release();
             if(epoch!=revision)return;
@@ -122,7 +131,7 @@ public final class VoiceService extends AccessibilityService {
                 if(epoch==revision)status=reason;
             }catch(Exception e){
                 warn("restore",e);
-                if(epoch==revision)status="Package operation unresolved".equals(e.getMessage())?
+                if(epoch==revision)status="Package operation unresolved".equals(e.getMessage()) || "Service operation unresolved".equals(e.getMessage())?
                         "Результат переключения iFlytek не подтверждён. Повторите восстановление.":
                         "Не удалось вернуть iFlytek. Проверьте доступ к ГУ и повторите.";
             }finally{if(epoch==revision)restoring=false;}
@@ -232,7 +241,7 @@ public final class VoiceService extends AccessibilityService {
                 });
             }catch(Exception e){
                 warn("switch",e);
-                String reason="Stock key still bound".equals(e.getMessage())?"Кнопка руля всё ещё занята iFlytek.":
+                String reason="Stock service not detached".equals(e.getMessage())?"Служба кнопки iFlytek осталась включена.":
                         "Stock access denied".equals(e.getMessage())?"ГУ отказало в доступе к управлению iFlytek.":
                         "Отключение iFlytek не подтверждено. Проверьте локальный доступ к ГУ.";
                 ui.post(()->{if(current(epoch))off(this,reason);});

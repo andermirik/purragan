@@ -8,7 +8,6 @@ import android.content.pm.PackageManager;
 import android.net.wifi.*;
 import android.os.Bundle;
 import android.os.Handler;
-import android.provider.Settings;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -32,7 +31,7 @@ public final class PhoneJoin extends Activity {
     private int tick;
     private int setupTicks;
     private long nextRequest;
-    private boolean edit, auto;
+    private boolean edit, auto, joinOnce;
     private PhoneWifi selector;
     private boolean internet,probing,receiverStarted;
     private int probeGeneration;
@@ -77,6 +76,7 @@ public final class PhoneJoin extends Activity {
 
     @Override protected void onPause() {
         active=false;
+        joinOnce=false;
         probeGeneration++;
         probing=false;
         checkedNetwork=null;
@@ -101,16 +101,15 @@ public final class PhoneJoin extends Activity {
                 asked=true;
                 requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION},10);
             } else {
-                status("Разрешите доступ к геопозиции для определения сети Wi-Fi");
-                primary("Разрешения",()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        android.net.Uri.parse("package:"+getPackageName()))));
+                status("Разрешите геопозицию для Purragan в настройках приложений на ГУ");
+                primary("Повторить",()->{asked=false;begin();});
             }
             return;
         }
-        if(!edit && auto && (CarHotspot.present() || wifi==null || !wifi.isWifiEnabled())) {
+        if(!edit && (auto || joinOnce) && (CarHotspot.present() || wifi==null || !wifi.isWifiEnabled())) {
             if(setupTicks++>=20) {
                 status("Wi-Fi не включился. Проверьте точку ГУ и настройки Wi-Fi");
-                primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+                primary("Повторить",this::restartWifi);
                 return;
             }
             if(CarHotspot.present()) status("Ждём отключения точки ГУ…");
@@ -119,7 +118,7 @@ public final class PhoneJoin extends Activity {
                 try {wifi.setWifiEnabled(true);}
                 catch(SecurityException denied) {
                     status("Android запретил включение Wi-Fi");
-                    primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+                    primary("Повторить",this::restartWifi);
                     return;
                 }
             }
@@ -289,8 +288,7 @@ public final class PhoneJoin extends Activity {
         android.location.LocationManager location=getSystemService(android.location.LocationManager.class);
         if(location==null || !location.isLocationEnabled()){
             networks.addView(left("Для поиска сетей Android нужна геопозиция.",21,NyanHome.DIM),-1,home.px(94));
-            networks.addView(Glass.button(home,"Настройки геопозиции",false,()->startActivity(
-                    new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))),-1,home.px(68));
+            networks.addView(Glass.button(home,"Ввести имя сети",false,()->credentials("")),-1,home.px(68));
         }else{
             picker=new WifiNetworkPicker(this,wifi,null);
             picker.attach(networks,profile==null?null:profile[0],this::credentials);
@@ -389,9 +387,10 @@ public final class PhoneJoin extends Activity {
                     "Для поиска сетей включите Wi-Fi на ГУ. Если ГУ раздаёт точку, сначала выключите её.":
                     "Для сканирования Wi-Fi Android требует включённую геопозицию.");
             help.action("Закрыть",false,help::dismiss);
-            help.action("Настройки",true,()->{
+            if(needsWifi && wifi!=null && !CarHotspot.present())help.action("Включить Wi-Fi",true,()->{
                 help.dismiss();
-                startActivity(new Intent(needsWifi?Settings.ACTION_WIFI_SETTINGS:Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                try{wifi.setWifiEnabled(true);}
+                catch(SecurityException denied){status("Не удалось включить Wi-Fi");}
             });
             help.show();
             return;
@@ -404,6 +403,8 @@ public final class PhoneJoin extends Activity {
     private void form(){form(profile==null?"":profile[0]);}
     private void form(String initial) {
         dialog=new NyanDialog(this,internet?"Подключение к Wi-Fi":"Точка iPhone",
+            selector!=null && selector.androidPassword() && profile!=null && initial.equals(profile[0])?
+            "Для этой сети действует пароль Android. Выберите другую сеть или измените пароль через диагностику.":
             internet?"Введите пароль точки доступа. Purragan запомнит сеть.":"Выберите сеть iPhone из списка или введите имя и пароль.");
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         EditText name=CarHotspot.field(this,"Имя iPhone",false);
@@ -413,8 +414,9 @@ public final class PhoneJoin extends Activity {
         if(!internet && profile!=null)pass.setHint("Оставьте пустым, чтобы сохранить пароль");
         dialog.field(pass);
         dialog.setOnCancelListener(d->{
+            joinOnce=false;
             dialog=null;
-            if(!internet)finish();
+            if(!internet && (edit || profile==null))finish();
             else if(profile!=null)retry();
         });
         dialog.setOnDismissListener(d->pass.getText().clear());
@@ -457,7 +459,8 @@ public final class PhoneJoin extends Activity {
                     source=store;
                     profile=pair;
                     if(internet)displayNetworks();
-                    retry();
+                    else joinOnce=active;
+                    if(active)retry();
                 }
             });
         },"nyan-save").start();
@@ -466,6 +469,12 @@ public final class PhoneJoin extends Activity {
     private void retry() {
         timer.removeCallbacksAndMessages(null);
         if(profile==null){form();return;}
+        if(wifi==null){
+            joinOnce=false;
+            status("Служба Wi-Fi недоступна");
+            primary("Повторить",this::restartWifi);
+            return;
+        }
         probeGeneration++;probing=false;checkedNetwork=null;
         selector=new PhoneWifi(wifi,getSharedPreferences("phone_wifi",MODE_PRIVATE),source==CarNetwork.INTERNET);
         tick=0;
@@ -473,9 +482,19 @@ public final class PhoneJoin extends Activity {
         check();
     }
 
+    private void restartWifi(){
+        setupTicks=0;
+        begin();
+    }
+
+    private void choosePhone(){
+        credentials(profile==null?"":profile[0]);
+    }
+
     private void androidPassword() {
-        status("Используется пароль из Android. Если сеть не подключается, измените пароль в настройках Wi-Fi магнитолы.");
-        primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+        status("Пароль этой сети хранится в Android. Проверьте режим модема или выберите другую сеть.");
+        if(internet)primary("Переподключиться",this::reconnect);
+        else primary("Выбрать сеть",this::choosePhone);
     }
 
     private void resetNetwork() {
@@ -518,24 +537,20 @@ public final class PhoneJoin extends Activity {
                 return;
             }
             if(tick>=45) {
+                joinOnce=false;
                 if(selector.androidPassword()){androidPassword();return;}
-                if(auto && !edit && !internet) {
-                    try {
-                        startActivity(NyanHome.settingsIntent().putExtra("connection_failure","phone"));
-                        finish();
-                        return;
-                    } catch(android.content.ActivityNotFoundException | SecurityException unavailable) {
-                        android.util.Log.w("Purragan","Network settings unavailable");
-                    }
-                }
-                status(internet?"Не удалось подключиться. Откройте режим модема на iPhone и проверьте пароль.":"Нет сети 5 ГГц. Проверьте режим модема и пароль в настройках Wi-Fi");
-                if(internet)primary("Переподключиться",this::reconnect);else primary("Повторить",this::retry);
+                status("Нет подключения. Откройте «Режим модема» на iPhone и проверьте пароль.");
+                if(internet)primary("Переподключиться",this::reconnect);
+                else primary("Сеть и пароль",this::choosePhone);
                 return;
             }
             if(internet)primary("Переподключиться",this::reconnect);
-            else primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+            else primary("Сеть и пароль",this::choosePhone);
             if(CarHotspot.present()) status("Выключите точку доступа ГУ");
-            else if(!auto) status(internet?"Подключите ГУ к точке iPhone":"Подключите ГУ к точке iPhone на 5 ГГц");
+            else if(!auto && !joinOnce) {
+                status("Выберите точку iPhone на 5 ГГц");
+                primary("Подключиться",()->{joinOnce=true;restartWifi();});
+            }
             else if(!wifi.isWifiEnabled()) {
                 status("Включаем Wi-Fi…");
                 if(tick%8==0) wifi.setWifiEnabled(true);
@@ -552,15 +567,16 @@ public final class PhoneJoin extends Activity {
                     if(selector.androidPassword()) {
                         androidPassword();
                         if(!selected)return;
-                    } else status(selected?"Подключаемся к iPhone…":"Выберите точку iPhone в настройках Wi-Fi");
+                    } else status(selected?"Подключаемся к iPhone…":"Проверьте имя сети и пароль iPhone");
                 } else if(selector.androidPassword())androidPassword();
             }
             tick++;
             timer.postDelayed(this::check,1000);
         } catch(SecurityException denied) {
             if(internet)resetNetwork();
+            joinOnce=false;
             status("Android не разрешил подключение. Проверьте доступ к Wi-Fi");
-            primary("Открыть Wi-Fi",()->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+            primary("Повторить",this::restartWifi);
         }
     }
 

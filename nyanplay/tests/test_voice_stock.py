@@ -4,8 +4,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sources = {
+'android/provider/Settings.java': """package android.provider;
+public class Settings {
+ public static class Secure {
+  public static final String ENABLED_ACCESSIBILITY_SERVICES="enabled_accessibility_services";
+  public static String getString(android.content.Context c,String name){return c.list;}
+ }
+}""",
+'android/content/pm/ServiceInfo.java': """package android.content.pm;
+public class ServiceInfo {
+ public String packageName="com.iflytek.cutefly.speechclient.hmi",name=packageName+".MyAccessibilityService";
+}""",
 'android/content/Context.java': '''package android.content;
 public class Context {
+ public String list="other/.First:dev.univ.nyanplay/.VoiceService";
+ public Context getContentResolver(){return this;}
  public SharedPreferences prefs=new SharedPreferences();
  public android.content.pm.PackageManager pm=new android.content.pm.PackageManager();
  public android.view.accessibility.AccessibilityManager am=new android.view.accessibility.AccessibilityManager();
@@ -44,7 +57,7 @@ public class PackageManager {
 public class AccessibilityServiceInfo {
  public static final int FEEDBACK_ALL_MASK=-1;
  public AccessibilityServiceInfo getResolveInfo(){return this;}
- public AccessibilityServiceInfo serviceInfo=this;
+ public android.content.pm.ServiceInfo serviceInfo=new android.content.pm.ServiceInfo();
  public String packageName="com.iflytek.cutefly.speechclient.hmi";
 }''',
 'android/view/accessibility/AccessibilityManager.java': '''package android.view.accessibility;
@@ -68,19 +81,50 @@ import android.content.Context;
 import java.io.IOException;
 class PlaySettings {static final String PREFERENCES="test";}
 class DeviceShell {
- static int writes;
+ static int writes,serviceWrites;
+ static boolean keepBound,timeout,failRestore,policy,race,putError;
+ static String service(Context c,String script){
+  assert script.contains("settings --user 10") && !script.contains(" accessibility_enabled");
+  serviceWrites++;
+  if(failRestore)return "{\\"ok\\":false}";
+  String before=c.list;
+  String shim="exec 3>&1\\nid(){ echo 0; }\\nsettings(){ if [ \\"$3\\" = get ]; then echo \\"$LIST\\"; else echo \\"saved=$6\\" >&3; return $PUT; fi; }\\n";
+  try{
+   if(race)script=script.replace("now=$(", "LIST=$LIST:other/.New; now=$(");
+   ProcessBuilder pb=new ProcessBuilder("sh","-c",shim+script);
+   pb.environment().put("PUT",putError?"1":"0");
+   pb.environment().put("LIST",before);
+   Process proc=pb.start();
+   String out=new String(proc.getInputStream().readAllBytes());
+   assert proc.waitFor()==0;
+   if(race){
+    assert !out.contains("saved=") && out.contains("false");
+    c.list+=":other/.New";
+    return out.substring(out.indexOf("VOICE ")+6).trim();
+   }
+   assert putError || out.contains("VOICE");
+   if(out.startsWith("saved="))c.list=out.substring(6,out.indexOf('\\n'));
+   assert !before.equals(c.list):out;
+   if(policy)c.pm.state=2;
+   if(!keepBound)c.am.competing=c.list.contains("MyAccessibilityService");
+   if(putError){assert !out.contains("VOICE");return "OUTPUT_UNCONFIRMED";}
+   return timeout?"TIMEOUT":out.substring(out.indexOf("VOICE ")+6).trim();
+  }catch(Exception e){throw new AssertionError(e);}
+ }
  static boolean late,deny,resident,lost,noRoot;
  static String readData(Context c,String script,String header,int time,java.util.function.BooleanSupplier valid){
   assert !script.contains("force-stop") && !script.contains("--user current") && !script.contains("kill ");
   assert header.equals("VOICE");
   if(!valid.getAsBoolean())return "CANCELLED";
   if(noRoot)return "ROOT_REQUIRED";
+  if(script.contains("settings --user"))return service(c,script);
   if(script.contains("pm ")){
    assert script.contains("--user 10 "+VoiceStock.PACKAGE+" ");
    assert c.prefs.contains(VoiceStock.ORIGINAL);
    writes++;
    if(deny)return "{\\"ok\\":false}";
    if(script.contains("disable-user")){
+    assert !c.am.competing && !c.list.contains("MyAccessibilityService");
     if(late){android.os.SystemClock.delayed=()->c.pm.state=3;return "TIMEOUT";}
     c.pm.state=3;if(lost)return "OUTPUT_UNCONFIRMED";
    }else if(script.contains("default-state"))c.pm.state=0;
@@ -106,13 +150,13 @@ public class StockTest {
   DeviceShell.writes=0;
   long before=android.os.SystemClock.elapsedRealtime();
   int[] checks={0};
-  s.take(()->++checks[0]==1); // Cancel after the journal commit, before any pm request.
+  s.take(()->++checks[0]<=3); // Cancel after the journal commit, before any pm request.
   assert DeviceShell.writes==0 && c.prefs.contains(VoiceStock.ORIGINAL);
   new VoiceStock(c).restore();
   assert c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==before;
   checks[0]=0;
   // The transport can observe cancellation while waiting to dispatch the first write.
-  try{s.take(()->++checks[0]<=2);throw new AssertionError();}
+  try{s.take(()->++checks[0]<=4);throw new AssertionError();}
   catch(IOException expected){assert DeviceShell.writes==0 && c.prefs.contains(VoiceStock.ORIGINAL);}
   new VoiceStock(c).restore();
   assert c.pm.state==0 && c.prefs.isEmpty() && android.os.SystemClock.elapsedRealtime()==before;
@@ -152,10 +196,43 @@ public class StockTest {
   DeviceShell.resident=false;DeviceShell.deny=true;
   try{s.restore();throw new AssertionError();}catch(IOException expected){assert c.prefs.contains(VoiceStock.ORIGINAL);}
   DeviceShell.deny=false;s.restore();assert c.pm.state==0;
-  c.am.competing=true;
-  try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==3;}
-  s.restore();assert c.pm.state==0;
-  c.am.competing=false;
+  assert DeviceShell.serviceWrites==0;
+  String base=c.list+":"+VoiceStock.PACKAGE+"/.OtherService";
+  for(String name:new String[]{".MyAccessibilityService",VoiceStock.PACKAGE+".MyAccessibilityService"}){
+   String component=VoiceStock.PACKAGE+"/"+name;
+   c.list=component+":"+base;c.am.competing=true;
+   DeviceShell.race=true;
+   try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==0;}
+   DeviceShell.race=false;
+   s.restore();assert c.list.equals(component+":"+base+":other/.New");
+   c.list=component+":"+base;
+   DeviceShell.putError=true;
+   try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.list.equals(base);}
+   DeviceShell.putError=false;
+   assert VoiceStock.interrupted(c.prefs);
+   new VoiceStock(c).restore();assert c.list.equals(base+":"+component);
+   s.take(()->true);assert c.pm.state==3 && c.list.equals(base);
+   c.list+=":other/.Added";
+   DeviceShell.failRestore=true;
+   try{s.restore();throw new AssertionError();}catch(IOException expected){assert c.pm.state==0 && VoiceStock.hasRecovery(c.prefs);}
+   DeviceShell.failRestore=false;
+   new VoiceStock(c).restore();s.restore();
+   assert c.list.equals(base+":other/.Added:"+component) && c.prefs.isEmpty();
+   DeviceShell.keepBound=true;
+   try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==0;}
+   DeviceShell.keepBound=false;
+   new VoiceStock(c).restore();assert c.list.endsWith(component);
+   DeviceShell.policy=true;
+   try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==2;}
+   DeviceShell.policy=false;
+   s.restore();assert c.pm.state==2 && c.list.endsWith(component);
+   DeviceShell.timeout=true;
+   try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==2;}
+   DeviceShell.timeout=false;
+   new VoiceStock(c).restore();assert c.pm.state==2 && c.list.endsWith(component);
+   c.pm.state=0;
+  }
+  c.am.competing=false;c.list=base;
   s.take(()->true);c.pm.state=2;s.restore();assert c.pm.state==2 && c.prefs.isEmpty();
   c.pm.state=0;c.prefs.fail=true;
   try{s.take(()->true);throw new AssertionError();}catch(IOException expected){assert c.pm.state==0;}

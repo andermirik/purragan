@@ -5,6 +5,9 @@ import subprocess
 
 src=Path(__file__).resolve().parents[1]/'LIVI-main/android/app/src/main/java/dev/fio/livi'
 join=(src/'PhoneJoin.java').read_text()
+assert 'Settings.ACTION_' not in join and 'connection_failure' not in join
+assert 'primary("Сеть и пароль",this::choosePhone)' in join
+assert 'else if(!auto && !joinOnce)' in join
 store=join[join.index('    private void store('):join.index('    private void retry()')]
 primary=join[join.index('    private void primary('):join.index('    private void probe(')]
 probe=join[join.index('    private void probe('):join.index('    @Override public void onBackPressed()')]
@@ -43,7 +46,7 @@ public class JoinTest {
     Network checkedNetwork;
     void reconnect(){retry();}
 
-    boolean internet,loading,active=true,edit;
+    boolean internet,loading,active=true,edit,joinOnce;
     int retries;
     String[] profile;
     CarNetwork source;
@@ -98,6 +101,7 @@ public class JoinTest {
         assert join.internetAction.enabled && join.internetAction.alpha==1;
         join.internetAction.listener.accept(null);
         assert join.retries==3;
+        assert !join.joinOnce;
         Network network=new Network();
         for(int failure=0;failure<3;failure++){
             join.signal.online=true;join.checkedNetwork=network;
@@ -120,6 +124,9 @@ public class JoinTest {
         join.save("phone","fixture3");
         assert phone.writes==1 && phone.saved[1].equals("fixture3") && data.saved[1].equals("fixture2");
         assert PhoneWifi.changes==2;
+        JoinTest manual=new JoinTest();
+        manual.save("phone","fixture");
+        assert manual.joinOnce && manual.retries==1;
         System.out.println("OK profile save: internet fallback, failure, no-op, password isolation, probe button");
     }
 }

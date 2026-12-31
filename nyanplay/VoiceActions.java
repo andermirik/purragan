@@ -51,9 +51,10 @@ final class VoiceActions {
     // Even an ambiguous Binder failure may have started a move.
     static final class SeatMove {
         final int target;
-        final long startedAt=SystemClock.elapsedRealtime();
+        final long startedAt;
         private volatile boolean reached;
-        SeatMove(int target){this.target=target;}
+        SeatMove(int target){this(target,SystemClock.elapsedRealtime());}
+        SeatMove(int target,long startedAt){this.target=target;this.startedAt=startedAt;}
         void observed(int position){if(position==target)reached=true;}
         boolean reached(){return reached;}
         boolean pending(){
@@ -164,6 +165,7 @@ final class VoiceActions {
             if(move==null || !move.pending())return plan.readSeat();
             // The ACK may arrive before the motors finish. Never light up
             // another position passed on the way, or replay missed checks.
+            boolean matched=false;
             for(int delay:SEAT_RECHECK_MS){
                 long due=move.startedAt+delay;
                 long remaining=due-SystemClock.elapsedRealtime();
@@ -174,10 +176,13 @@ final class VoiceActions {
                     remaining=due-SystemClock.elapsedRealtime();
                 }
                 int position=plan.readSeat();
-                if(position==move.target){
+                // The motor can pass through the target and stop one code away.
+                // Keep the final reading for diagnostics, even on a mismatch.
+                if((matched && position==move.target) || delay==SEAT_RECHECK_MS[SEAT_RECHECK_MS.length-1]){
                     move.observed(position);
                     return position;
                 }
+                matched=position==move.target;
             }
         }catch(Refusal ignored){
             // Loss of telemetry or a superseding command clears the highlight.
@@ -430,6 +435,12 @@ final class VoiceActions {
             boolean crossing=prior!=null && prior.pending() && prior.target!=position;
             if(!crossing && readSeat()==position){
                 // Even reapplying the same coordinates can lift the lowest seat.
+                if(prior!=null && prior.pending()){
+                    // Invalidate a cancelled panel measurement without extending the move.
+                    lastSeatMove=new SeatMove(position,prior.startedAt);
+                    labels.add("Профиль "+slot+" · Положение совпало сейчас");
+                    return;
+                }
                 SeatMove confirmed=new SeatMove(position);
                 confirmed.observed(position);
                 lastSeatMove=confirmed;

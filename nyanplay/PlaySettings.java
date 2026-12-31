@@ -1352,9 +1352,11 @@ public final class PlaySettings extends PhoneWindowActivity {
         audioCheck();
         row("Микрофон","Проверить  ›",this::checkMic);
         wifiStatus=note("При запуске ГУ · "+LocalWifiService.bootStatus(this));
-        row("Проверить сеть","Обновить  ›",()->{
+        row(phoneHotspotTest(this)?"Сеть iPhone и пароль":"Проверить сеть",
+                phoneHotspotTest(this)?"Открыть  ›":"Обновить  ›",()->{
             if(phoneHotspotTest(this)) {
-                open(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));
+                withReceiver(()->open(new Intent().setClassName("dev.fio.livi","dev.fio.livi.PhoneJoin")
+                        .putExtra("edit_profile",true)));
                 return;
             }
             page=0;

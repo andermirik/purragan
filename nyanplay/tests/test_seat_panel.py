@@ -170,7 +170,7 @@ class VoiceActions {
   measurements++;
   if(!valid.getAsBoolean())return 0;
   if(move!=null && move.pending()){
-   if(move.target!=actual)return 0;
+   if(move.target!=actual)return actual;
    move.observed(actual);
   }
   return actual;
@@ -293,6 +293,12 @@ public class SeatProbe {
   assert VoiceActions.writes==2 && bad.enabled && SeatProfiles.read(files,3)==803;
   active(3);idle(panel,host);
   assert VoiceActions.measurements==2;
+  VoiceActions.SeatMove drift=new VoiceActions.SeatMove(530);
+  drift.moving=true;VoiceActions.lastSeatMove=drift;
+  VoiceActions.actual=802;
+  panel.refresh();host.drain();active(0);
+  assert shown("Код высоты 3 · В профиле 1 — 2");
+  drift.moving=false;VoiceActions.actual=803;
   NyanDialog replace=confirm(edit,one,"Заменить профиль 1?");
   SeatProfiles.store(files,1,900);replace.yes.run();host.drain();
   assert VoiceActions.writes==2 && SeatProfiles.read(files,1)==900 && shown("Профиль изменён");

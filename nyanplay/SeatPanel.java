@@ -21,7 +21,7 @@ final class SeatPanel {
     private final TextView title,status;
     private boolean visible,busy,needsCheck;
     private int activeSlot;
-    private VoiceActions.SeatMove checkedMove;
+    private VoiceActions.SeatMove checkedMove,failedMove;
     private volatile int request;
     private NyanDialog dialog;
 
@@ -156,19 +156,31 @@ final class SeatPanel {
             update();
             return;
         }
-        if(move!=null && move.pending()){
-            if(SeatProfiles.match(positions,move.target)==0)return;
+        boolean tracking=move!=null && move.pending();
+        int slot=tracking?SeatProfiles.match(positions,move.target):0;
+        if(tracking){
+            if(slot==0)return;
         }else if(!SeatProfiles.canMatch(positions))return;
         int id=++request;
         new Thread(()->{
             int measured=VoiceActions.measureSeat(host,move,()->request==id);
             host.runOnUiThread(()->{
                 if(id!=request || move!=VoiceActions.lastSeatMove)return;
-                activeSlot=SeatProfiles.match(positions,measured);
+                boolean missed=tracking && measured!=move.target;
+                activeSlot=missed?0:SeatProfiles.match(positions,measured);
+                if(tracking && move!=failedMove && !edit.isSelected()){
+                    if(measured<=0)status.setText("Нет данных о положении кресла");
+                    else if(missed)status.setText(height(measured)!=height(move.target)?
+                            "Код высоты "+height(measured)+" · В профиле "+slot+" — "+height(move.target):
+                            "Высота "+height(measured)+" · Отличается спинка или сдвиг");
+                    else status.setText("Положение совпало · Код высоты "+height(measured));
+                }
                 update();
             });
         },"purragan-seat-position").start();
     }
+
+    private static int height(int position){return (position>>>8)&255;}
 
     void pause(){
         if(!visible)return;
@@ -239,23 +251,25 @@ final class SeatPanel {
             if(all!=null)for(int i=0;i<COUNT;i++)all[i]=read(i+1);
             boolean refresh=index>=0 && (expected==null || store || message.startsWith("!"));
             Integer current=refresh?read(slot):null;
+            boolean messageFailed=message.startsWith("!");
             boolean saved=store && !message.isEmpty() && !message.startsWith("!");
             host.runOnUiThread(()->{
                 if(id!=request)return;
                 if(all!=null)System.arraycopy(all,0,positions,0,COUNT);
                 else if(refresh)positions[index]=current;
-                needsCheck=expected==null;
+                failedMove=messageFailed?VoiceActions.lastSeatMove:null;
+                needsCheck=expected==null || (before!=null && before.pending() && before==VoiceActions.lastSeatMove);
                 // A successful save has already read and committed the actual
                 // coordinates. Reuse that reading unless another move began.
                 if(saved && before==VoiceActions.lastSeatMove){
                     checkedMove=before;
-                    if(current!=null && before!=null)before.observed(current);
                     // The user may save a position while a previous recall
                     // is still moving. Keep checking that move in this case.
-                    needsCheck=savingInMotion && (current==null || current!=before.target);
+                    needsCheck=savingInMotion;
                     if(!needsCheck && current!=null)activeSlot=SeatProfiles.match(positions,current);
                 }
-                status.setText(result.isEmpty()?hint():result);
+                status.setText(saved && current!=null && current>0?result+" · Код высоты "+height(current):
+                        result.isEmpty()?hint():result);
                 busy=false;
                 update();
                 refresh();

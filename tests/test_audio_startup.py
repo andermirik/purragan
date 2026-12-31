@@ -257,7 +257,7 @@ public class AudioStartupTest {
  static void coldPlayerTest()throws Exception {
   sourceTest();pauseBeforeService();
   int focus=AudioManager.requests;
-  for(String scenario:new String[]{"started","warm","paused","pauseEvent","hidden","focus","channel","call","tts",
+  for(String scenario:new String[]{"lateMusic","started","warm","paused","pauseEvent","hidden","focus","channel","call","tts",
       "route","profile","closed","timeout","denied","lateFocus","switch","null","death","cancel","lateChannel","reconnect",
       "returnToBt","routeDuringRead","cancelFocus","cancelHidden","closeWhileStarting","pauseReturn","pauseAway",
       "resumeAway","pauseServiceRestart","refused","passiveRestart"}) {
@@ -279,6 +279,9 @@ public class AudioStartupTest {
      hu.player.onServiceConnected(null,stock);settleRecovery();
      assert reader.reads==0;hu.player.onBindingDied(null);Handler.drain();Handler.advance(1100);
      assert hu.playerBinds==2;eligible=true;break;
+    case "lateMusic":
+     m.music.active=false;Handler.advance(800);assert hu.wakes==0 && reader.reads==0;
+     m.music.active=true;Handler.advance(500);eligible=true;break;
     case "warm":hu.player.onServiceConnected(null,stock);break;
     case "paused":m.music.active=false;break;
     case "pauseEvent":bus.playback(false);break;
@@ -454,28 +457,28 @@ public class AudioStartupTest {
   assert bus.requests==current:"unexpected OEM parcel";
   stock.malformed=false;stock.empty=true;
   bus.playback(false);bus.playback(true);settleRecovery();
-  assert bus.requests==current+1:"valid empty AudioParcel was not repaired";
+  assert bus.requests==current+2:"valid empty AudioParcel was not repaired";
   stock.empty=false;
   stock.route="01";stock.type=-1;bus.display=null;bus.accepting=false;
   bus.playback(false);bus.playback(true);settleRecovery();
-  assert bus.requests==current+2 && bus.display==null;
+  assert bus.requests==current+3 && bus.display==null;
   assert "Stock metadata result IDLE".equals(android.util.Log.metadata):"idle mistaken for confirmed recovery";
   bus.accepting=true;
   stock.route="26";stock.type=0;
   bus.display="old";bus.playback(false);bus.playback(true);Handler.drain();
   Intent hfp=new Intent("android.bluetooth.headsetclient.profile.action.AUDIO_STATE_CHANGED");hfp.state=2;
   hu.events.onReceive(hu,hfp);settleRecovery();
-  assert bus.requests==current+2 && hu.playerUnbinds==1:"recovery during call";
+  assert bus.requests==current+3 && hu.playerUnbinds==1:"recovery during call";
   hfp.state=0;hu.events.onReceive(hu,hfp);Handler.drain();
   hu.player.onServiceConnected(null,stock);settleRecovery();
-  assert "second".equals(bus.display) && bus.requests==current+3:"return from call";
+  assert "second".equals(bus.display) && bus.requests==current+4:"return from call";
   ServiceConnection dead=hu.player;dead.onBindingDied(null);Handler.drain();
   hu.playerAvailable=false;Handler.advance(1100);hu.playerAvailable=true;Handler.advance(1100);
   assert hu.player!=dead && hu.playerBinds==4;
   int old=stock.queries;
   dead.onServiceConnected(null,stock);settleRecovery();assert stock.queries==old;
   hu.player.onServiceConnected(null,stock);bus.accepting=false;bus.display="old";settleRecovery();
-  assert bus.requests==current+4 && stock.queries==old+4:"unexpected readback or replay count";
+  assert bus.requests==current+6 && stock.queries==old+4:"unexpected readback or replay count";
   assert "Stock metadata result STALE".equals(android.util.Log.metadata);
   assert hu.binds==0 && m.source.switches==0 && m.music.ops==0 && focus==AudioManager.requests:"recovery changed focus/source or playback";
   ServiceConnection stale=hu.player;controls.follow(false);Handler.drain();
@@ -483,6 +486,21 @@ public class AudioStartupTest {
   stale.onServiceConnected(null,stock);settleRecovery();assert stock.queries==end;
  }
  static void missingTitle()throws Exception {
+  for(String initial:new String[]{"26","01",null}){
+   Context hu=new Context();hu.trackAvailable=hu.playerAvailable=true;
+   StockTrack tracks=new StockTrack(hu,new Handler(),()->true,()->true,()->false,new java.util.concurrent.atomic.AtomicLong());
+   tracks.follow(true);
+   MusicBus bus=new MusicBus();bus.accepting=false;
+   Remote stock=new Remote();stock.route=initial;stock.type=-1;stock.music=bus;
+   hu.tracks.onServiceConnected(null,bus);hu.player.onServiceConnected(null,stock);
+   Handler.drain();Handler.advance(1100);
+   assert bus.display==null;
+   stock.route="26";stock.type=0;bus.accepting=true;
+   settleRecovery();
+   assert "first".equals(bus.display) && bus.requests==(initial==null?2:3);
+   int sent=bus.requests;settleRecovery();assert bus.requests==sent;
+   tracks.close();Handler.drain();
+  }
   for(String source:new String[]{"26","01","other"}){
    Context hu=new Context();hu.trackAvailable=hu.playerAvailable=true;
    StockTrack tracks=new StockTrack(hu,new Handler(),()->true,()->true,()->false,new java.util.concurrent.atomic.AtomicLong());
@@ -494,9 +512,9 @@ public class AudioStartupTest {
    hu.player.onServiceConnected(null,stock);Handler.drain();
    tracks.projectionChanged(false);
    bus.silent=false;bus.accepting=false;settleRecovery();
-   assert bus.requests==(source.equals("26")?2:1):bus.requests;
+   assert bus.requests==(source.equals("26")?3:1):bus.requests;
    bus.accepting=true;tracks.projectionChanged(true);settleRecovery();
-   if(source.equals("26"))assert "first".equals(bus.display) && bus.requests==3;
+   if(source.equals("26"))assert "first".equals(bus.display) && bus.requests==4;
    else assert bus.requests==1;
    tracks.close();Handler.drain();
   }

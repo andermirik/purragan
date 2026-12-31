@@ -1,11 +1,12 @@
 package dev.univ.nyanplay;
 
 import android.content.Context;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.view.accessibility.AccessibilityManager;
+import android.provider.Settings;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.util.Log;
-import android.accessibilityservice.AccessibilityServiceInfo;
-import android.view.accessibility.AccessibilityManager;
 import android.os.SystemClock;
 import java.io.IOException;
 import java.util.function.BooleanSupplier;
@@ -16,6 +17,11 @@ final class VoiceStock {
     static final String PACKAGE="com.iflytek.cutefly.speechclient.hmi";
     static final String ORIGINAL="voice_stock_original";
     private static final String PENDING="voice_stock_pending";
+    private static final String SERVICE="voice_stock_service";
+    private static final String DETACHING="voice_stock_detaching";
+    private static final String CLASS=PACKAGE+".MyAccessibilityService";
+    private static final String SHORT=PACKAGE+"/.MyAccessibilityService", FULL=PACKAGE+"/"+CLASS;
+    private static final String LIST=Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES;
     private final Context app;
     private final SharedPreferences prefs;
     private final PackageManager pm;
@@ -39,10 +45,84 @@ final class VoiceStock {
         if(!prefs.edit().remove(PENDING).commit())throw new IOException("Recovery journal unavailable");
     }
 
+    static boolean interrupted(SharedPreferences prefs){
+        return prefs.getBoolean(DETACHING,false) || prefs.getBoolean(PENDING,false);
+    }
+
+    static boolean hasRecovery(SharedPreferences prefs){
+        return prefs.contains(ORIGINAL) || prefs.contains(SERVICE);
+    }
+
+    private int registration(){
+        String value=Settings.Secure.getString(app.getContentResolver(),LIST);
+        if(value!=null)for(String id:value.split(":")){
+            if(SHORT.equals(id))return 1;
+            if(FULL.equals(id))return 2;
+        }
+        return 0;
+    }
+
+    private boolean bound(){
+        AccessibilityManager manager=app.getSystemService(AccessibilityManager.class);
+        for(AccessibilityServiceInfo info:manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)){
+            android.content.pm.ServiceInfo service=info.getResolveInfo().serviceInfo;
+            if(PACKAGE.equals(service.packageName) && CLASS.equals(service.name))return true;
+        }
+        return false;
+    }
+
+    // Only the two spellings of this component. Never persist or send a snapshot of
+    // other services. Re-read inside the shell and abort if the list changed.
+    static String serviceCommand(int user,int restore){
+        String settings="settings --user "+user;
+        String get=settings+" get secure "+LIST;
+        String fail="echo 'VOICE {\"ok\":false}'; exit";
+        return "if [ \"$(id -u)\" != 0 ]; then echo VOICE ROOT_REQUIRED; exit; fi\n"+
+                "old=$("+get+") || { "+fail+"; }\n"+
+                "set -f; IFS=:; next=; found=0\n"+
+                "if [ \"$old\" != null ]; then for id in $old; do\n"+
+                "case \"$id\" in "+SHORT+"|"+FULL+") found=1;; "+
+                "*) next=\"${next}${next:+:}$id\";; esac\ndone; fi\n"+
+                (restore==0?"[ \"$found\" = 1 ] || { "+fail+"; }\n":
+                 "if [ \"$found\" = 1 ]; then echo 'VOICE {\"ok\":true}'; exit; fi\n"+
+                 "next=\"${next}${next:+:}"+(restore==1?SHORT:FULL)+"\"\n")+
+                "now=$("+get+") || { "+fail+"; }\n"+
+                "[ \"$now\" = \"$old\" ] || { "+fail+"; }\n"+
+                settings+" put secure "+LIST+" \"$next\" >/dev/null 2>&1 || exit 0\n"+
+                "echo 'VOICE {\"ok\":true}'\n";
+    }
+
+    private void detach(BooleanSupplier valid)throws Exception{
+        int initial=registration();
+        if(initial!=0){
+            if(!prefs.edit().putInt(SERVICE,prefs.getInt(SERVICE,initial)).putBoolean(DETACHING,true).commit())
+                throw new IOException("Service journal unavailable");
+            String result=DeviceShell.readData(app,serviceCommand(app.getApplicationInfo().uid/100000,0),"VOICE",12,valid);
+            if(!"{\"ok\":true}".equals(result)){
+                if("CANCELLED".equals(result) || "ROOT_REQUIRED".equals(result) || "{\"ok\":false}".equals(result)){
+                    if(!prefs.edit().remove(DETACHING).remove(SERVICE).commit())throw new IOException("Service journal retained");
+                }
+                throw new IOException("ROOT_REQUIRED".equals(result)?"Stock access denied":"Stock service not detached");
+            }
+            if(!prefs.edit().remove(DETACHING).commit())throw new IOException("Service journal retained");
+        }
+        // PackageManager must still expose the component while Android unbinds it.
+        long until=SystemClock.elapsedRealtime()+3000;
+        while(valid.getAsBoolean() && bound()){
+            if(SystemClock.elapsedRealtime()>=until)throw new IOException("Stock service not detached");
+            SystemClock.sleep(150);
+        }
+        if(registration()!=0)throw new IOException("Stock service not detached");
+    }
+
     boolean take(BooleanSupplier valid)throws Exception{
         if(!valid.getAsBoolean())return false;
+        if(prefs.getBoolean(DETACHING,false))throw new IOException("Service operation unresolved");
         int previous=state();
         if(previous<0)return false;
+        detach(valid);
+        if(!valid.getAsBoolean())return false;
+        if(state()!=previous)throw new IOException("Stock state changed");
         boolean disabled=previous==COMPONENT_ENABLED_STATE_DISABLED_USER ||
                 previous==COMPONENT_ENABLED_STATE_DISABLED || previous==COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED;
         String reply;
@@ -64,22 +144,35 @@ final class VoiceStock {
             if(!applied || "FAILED".equals(reply) || "ROOT_REQUIRED".equals(reply))
                 throw new IOException("ROOT_REQUIRED".equals(reply)?"Stock access denied":"Stock disable not confirmed");
         }else reply=change(null,true,valid);
-        // Persistent firmware can keep the process alive even after the package is
-        // disabled. A competing accessibility binding, however, cannot be shared.
-        AccessibilityManager manager=app.getSystemService(AccessibilityManager.class);
-        long until=SystemClock.elapsedRealtime()+3000;
-        while(valid.getAsBoolean()){
-            boolean competitor=false;
-            for(AccessibilityServiceInfo service:manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK))
-                if(PACKAGE.equals(service.getResolveInfo().serviceInfo.packageName))competitor=true;
-            if(!competitor)return !"OK".equals(reply);
-            if(SystemClock.elapsedRealtime()>=until)throw new IOException("Stock key still bound");
-            SystemClock.sleep(150);
-        }
-        return false;
+        if(registration()!=0 || bound())throw new IOException("Stock service not detached");
+        return !"OK".equals(reply);
     }
 
     void restore()throws Exception {
+        restorePackage();
+        restoreService();
+    }
+
+    private void restoreService()throws Exception{
+        int service=prefs.getInt(SERVICE,0);
+        if(service==0)return;
+        if(prefs.getBoolean(DETACHING,false) && registration()!=0){
+            // A timed-out settings write may still arrive after the transport failed.
+            long until=SystemClock.elapsedRealtime()+12000;
+            do{SystemClock.sleep(300);}while(registration()!=0 && SystemClock.elapsedRealtime()<until);
+            if(registration()!=0){
+                if(!prefs.edit().remove(DETACHING).commit())throw new IOException("Service journal retained");
+                throw new IOException("Service operation unresolved");
+            }
+        }
+        if(registration()==0){
+            DeviceShell.readData(app,serviceCommand(app.getApplicationInfo().uid/100000,service),"VOICE",12,()->true);
+            if(registration()==0)throw new IOException("Service restore not confirmed");
+        }
+        if(!prefs.edit().remove(SERVICE).remove(DETACHING).commit())throw new IOException("Service journal retained");
+    }
+
+    private void restorePackage()throws Exception {
         if(!prefs.contains(ORIGINAL))return;
         int previous=prefs.getInt(ORIGINAL,-1);
         int current=state();
@@ -94,6 +187,7 @@ final class VoiceStock {
             if(current==previous){
                 // Keep ORIGINAL until a subsequent explicit recovery or app start.
                 if(!prefs.edit().remove(PENDING).commit())Log.w("Purragan","Voice recovery pending");
+                restoreService();
                 throw new IOException("Package operation unresolved");
             }
         }

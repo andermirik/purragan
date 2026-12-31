@@ -170,6 +170,8 @@ class PlaySettings extends Context {
 }
 class VoiceStock {
  static final String ORIGINAL="original";
+ static boolean hasRecovery(android.content.SharedPreferences prefs){return prefs.contains(ORIGINAL)||prefs.contains("service");}
+ static boolean interrupted(android.content.SharedPreferences prefs){return prefs.contains("service");}
  static int takes,restores;
  static boolean failRestore;
  static Runnable afterTake;
@@ -183,7 +185,7 @@ class VoiceStock {
  void restore()throws IOException{
   restores++;
   if(failRestore)throw new IOException();
-  app.prefs.remove(ORIGINAL);
+  app.prefs.remove(ORIGINAL).remove("service");
  }
 }
 class VoiceFiles {
@@ -597,7 +599,14 @@ public class MemoryTest {
   field.setAccessible(true);
   worker=(ExecutorService)field.get(null);
   Thread.setDefaultUncaughtExceptionHandler((thread,error)->{failure=error;error.printStackTrace();});
-  try{test();}finally{worker.shutdownNow();}
+  try{
+   VoiceService interrupted=new VoiceService();
+   interrupted.prefs.putBoolean(VoiceService.ENABLED,true).putString("voice_key_build",android.os.Build.FINGERPRINT).putBoolean("service",true);
+   VoiceService.sync(interrupted);advance(0);
+   assert !VoiceService.enabled(interrupted) && !interrupted.prefs.contains("service");
+   VoiceStock.restores=0;
+   test();
+  }finally{worker.shutdownNow();}
  }
 }'''
 }

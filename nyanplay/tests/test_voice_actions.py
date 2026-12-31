@@ -305,21 +305,21 @@ public class Probe {
   ok("recall:2",capture,move(2));
   assert CarServiceAdapter.clients==clients;
   VoiceActions.SeatMove move=VoiceActions.lastSeatMove;
-  reset();c.onSeat=()->c.response[1]=(byte)c.writes.size();
-  measure(second,2000L,5000L); // pass slot 1, stop as soon as the target is reached
-  assert c.queries==1 && c.reads==9 && VoiceActions.lastSeatMove==move;
+  reset();c.onSeat=()->c.response[1]=(byte)Math.min(2,c.writes.size());
+  measure(second,2000L,5000L,9000L); // pass slot 1, confirm the second reading
+  assert c.queries==1 && c.reads==13 && VoiceActions.lastSeatMove==move;
   assert !move.pending();
   reset();c.response[1]=1;measure(first,SystemClock.now-move.startedAt); // a subsequent adjustment is visible immediately on re-entry
   VoiceActions.lastSeatMove=move=new VoiceActions.SeatMove(second);
   SystemClock.sleep(6000);
-  reset();c.response[1]=1;measure(0,9000L); // entering late skips past deadlines
+  reset();c.response[1]=1;measure(first,9000L); // entering late skips past deadlines
   reset();c.response[1]=1;measure(first,SystemClock.now-move.startedAt); // old target no longer constrains a fresh reading
   reset();VoiceActions.lastSeatMove=new VoiceActions.SeatMove(second);
   clients=CarServiceAdapter.clients;
   assert VoiceActions.measureSeat(context,move,()->true)==0;
   assert VoiceActions.measureSeat(context,VoiceActions.lastSeatMove,()->false)==0;
   assert c.reads==0 && c.writes.isEmpty() && CarServiceAdapter.clients==clients;
-  c.response[1]=1;measure(0,2000L,5000L,9000L);
+  c.response[1]=1;measure(first,2000L,5000L,9000L);
   assert c.queries==1 && c.reads==13;
   reset();VoiceActions.lastSeatMove=new VoiceActions.SeatMove(second);
   c.response=new byte[]{9};measure(0,2000L); // stop immediately on rejection
@@ -368,6 +368,20 @@ public class Probe {
   ok("wheel:on recall:1",capture,"692073816:0=2");
   c.response[3]=1;
   ok("recall:1",capture,"seat=[9, 1, 0, 0, -117, 0, 0, 0, 0]");
+  VoiceActions.SeatMove original=VoiceActions.lastSeatMove;
+  reset();c.response[1]=1;c.response[3]=0;
+  VoiceActions.Result again=result("recall:1");
+  assert again.packet.equals("seated:1") && again.outcome.contains("совпало сейчас");
+  assert c.writes.equals(Collections.singletonList(capture));
+  assert VoiceActions.lastSeatMove.startedAt==original.startedAt && !VoiceActions.lastSeatMove.reached();
+  reset();c.response[1]=1;
+  c.onSeat=()->c.response[3]=(byte)(c.writes.size()==1?0:1);
+  measure((1<<16)|(1<<8)|139,2000L,5000L,9000L);
+  assert !VoiceActions.lastSeatMove.reached();
+  reset();c.response[1]=1;c.response[3]=0;
+  VoiceActions.lastSeatMove=new VoiceActions.SeatMove(original.target);
+  measure(original.target,2000L,5000L);
+  assert VoiceActions.lastSeatMove.reached();
   populate();
   for(int slot=1;slot<=3;slot++){
    reset();
