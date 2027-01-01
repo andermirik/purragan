@@ -1,0 +1,1388 @@
+{
+  "Включи обогрев руля и водительского сиденья": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "wheel",
+        "arguments": {
+          "state": "on"
+        }
+      },
+      {
+        "name": "seat",
+        "arguments": {
+          "zone": "driver",
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Открой заднее окно": {
+    "status": "ask",
+    "question": "Левое или правое?",
+    "buttons": [
+      [
+        "rear_left",
+        "Левое"
+      ],
+      [
+        "rear_right",
+        "Правое"
+      ],
+      [
+        "rear",
+        "Оба"
+      ]
+    ],
+    "answers": {
+      "rear_left": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_left",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "rear_right": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_right",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "rear": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear",
+              "percent": 100
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Открой правые окна на четверть": {
+    "status": "reject"
+  },
+  "Открой окно на четверть": {
+    "status": "ask",
+    "question": "Какое окно открыть?",
+    "buttons": [
+      [
+        "driver",
+        "У водителя"
+      ],
+      [
+        "passenger",
+        "У пассажира"
+      ],
+      [
+        "rear_left",
+        "Заднее левое"
+      ],
+      [
+        "rear_right",
+        "Заднее правое"
+      ],
+      [
+        "front",
+        "Передние"
+      ],
+      [
+        "rear",
+        "Задние"
+      ],
+      [
+        "left_pair",
+        "Левые"
+      ],
+      [
+        "right_pair",
+        "Правые"
+      ],
+      [
+        "all",
+        "Все"
+      ]
+    ],
+    "answers": {
+      "driver": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "driver",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "passenger": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "passenger",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "rear_left": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_left",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "rear_right": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_right",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "front": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "front",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "rear": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "left_pair": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "driver",
+              "percent": 25
+            }
+          },
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_left",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "right_pair": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "passenger",
+              "percent": 25
+            }
+          },
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_right",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "all": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "all",
+              "percent": 25
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Открой окно на 25%": {
+    "status": "ask",
+    "question": "Какое окно открыть?",
+    "buttons": [
+      [
+        "driver",
+        "У водителя"
+      ],
+      [
+        "passenger",
+        "У пассажира"
+      ],
+      [
+        "rear_left",
+        "Заднее левое"
+      ],
+      [
+        "rear_right",
+        "Заднее правое"
+      ],
+      [
+        "front",
+        "Передние"
+      ],
+      [
+        "rear",
+        "Задние"
+      ],
+      [
+        "left_pair",
+        "Левые"
+      ],
+      [
+        "right_pair",
+        "Правые"
+      ],
+      [
+        "all",
+        "Все"
+      ]
+    ],
+    "answers": {
+      "driver": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "driver",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "passenger": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "passenger",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "rear_left": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_left",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "rear_right": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_right",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "front": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "front",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "rear": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "left_pair": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "driver",
+              "percent": 25
+            }
+          },
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_left",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "right_pair": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "passenger",
+              "percent": 25
+            }
+          },
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_right",
+              "percent": 25
+            }
+          }
+        ]
+      },
+      "all": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "all",
+              "percent": 25
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Включи обогрев стекла": {
+    "status": "ask",
+    "question": "Включить обогрев какого стекла?",
+    "buttons": [
+      [
+        "windshield",
+        "Лобового"
+      ],
+      [
+        "rear_glass",
+        "Заднего"
+      ],
+      [
+        "both",
+        "Оба"
+      ]
+    ],
+    "answers": {
+      "windshield": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "windshield",
+            "arguments": {
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "rear_glass": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "rear_glass",
+            "arguments": {
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "both": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "windshield",
+            "arguments": {
+              "state": "on"
+            }
+          },
+          {
+            "name": "rear_glass",
+            "arguments": {
+              "state": "on"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Согрей руль": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "wheel",
+        "arguments": {
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Включи подогрев сиденья": {
+    "status": "ask",
+    "question": "У какого кресла включить подогрев?",
+    "buttons": [
+      [
+        "driver",
+        "Водительское"
+      ],
+      [
+        "passenger",
+        "Пассажирское"
+      ],
+      [
+        "rear_left",
+        "Заднее левое"
+      ],
+      [
+        "rear_right",
+        "Заднее правое"
+      ],
+      [
+        "seat_front",
+        "Передние"
+      ],
+      [
+        "seat_rear",
+        "Задние"
+      ],
+      [
+        "seat_left_pair",
+        "Левые"
+      ],
+      [
+        "seat_right_pair",
+        "Правые"
+      ],
+      [
+        "seat_all",
+        "Все"
+      ]
+    ],
+    "answers": {
+      "driver": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "driver",
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "passenger": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "passenger",
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "rear_left": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_left",
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "rear_right": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_right",
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "seat_front": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "driver",
+              "state": "on"
+            }
+          },
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "passenger",
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "seat_rear": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_left",
+              "state": "on"
+            }
+          },
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_right",
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "seat_left_pair": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "driver",
+              "state": "on"
+            }
+          },
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_left",
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "seat_right_pair": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "passenger",
+              "state": "on"
+            }
+          },
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_right",
+              "state": "on"
+            }
+          }
+        ]
+      },
+      "seat_all": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "driver",
+              "state": "on"
+            }
+          },
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "passenger",
+              "state": "on"
+            }
+          },
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_left",
+              "state": "on"
+            }
+          },
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_right",
+              "state": "on"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Подогрей одно заднее кресло на максимум": {
+    "status": "ask",
+    "question": "У какого заднего кресла поставить подогрев на максимум?",
+    "buttons": [
+      [
+        "rear_left",
+        "Заднее левое"
+      ],
+      [
+        "rear_right",
+        "Заднее правое"
+      ],
+      [
+        "seat_rear",
+        "Оба"
+      ]
+    ],
+    "answers": {
+      "rear_left": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_left",
+              "state": "2"
+            }
+          }
+        ]
+      },
+      "rear_right": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_right",
+              "state": "2"
+            }
+          }
+        ]
+      },
+      "seat_rear": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_left",
+              "state": "2"
+            }
+          },
+          {
+            "name": "seat",
+            "arguments": {
+              "zone": "rear_right",
+              "state": "2"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Открой окно": {
+    "status": "ask",
+    "question": "Какое окно открыть?",
+    "buttons": [
+      [
+        "driver",
+        "У водителя"
+      ],
+      [
+        "passenger",
+        "У пассажира"
+      ],
+      [
+        "rear_left",
+        "Заднее левое"
+      ],
+      [
+        "rear_right",
+        "Заднее правое"
+      ],
+      [
+        "front",
+        "Передние"
+      ],
+      [
+        "rear",
+        "Задние"
+      ],
+      [
+        "left_pair",
+        "Левые"
+      ],
+      [
+        "right_pair",
+        "Правые"
+      ],
+      [
+        "all",
+        "Все"
+      ]
+    ],
+    "answers": {
+      "driver": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "driver",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "passenger": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "passenger",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "rear_left": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_left",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "rear_right": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_right",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "front": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "front",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "rear": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "left_pair": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "driver",
+              "percent": 100
+            }
+          },
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_left",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "right_pair": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "passenger",
+              "percent": 100
+            }
+          },
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "rear_right",
+              "percent": 100
+            }
+          }
+        ]
+      },
+      "all": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "window",
+            "arguments": {
+              "zone": "all",
+              "percent": 100
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Вызови профиль кресла": {
+    "status": "ask",
+    "question": "Какой профиль кресла вызвать?",
+    "buttons": [
+      [
+        "1",
+        "Профиль 1"
+      ],
+      [
+        "2",
+        "Профиль 2"
+      ],
+      [
+        "3",
+        "Профиль 3"
+      ]
+    ],
+    "answers": {
+      "1": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "recall",
+            "arguments": {
+              "profile": 1
+            }
+          }
+        ]
+      },
+      "2": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "recall",
+            "arguments": {
+              "profile": 2
+            }
+          }
+        ]
+      },
+      "3": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "recall",
+            "arguments": {
+              "profile": 3
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Измени температуру на полтора градуса": {
+    "status": "ask",
+    "question": "На 1,5 °C теплее или прохладнее?",
+    "buttons": [
+      [
+        "warmer",
+        "Теплее"
+      ],
+      [
+        "cooler",
+        "Прохладнее"
+      ]
+    ],
+    "answers": {
+      "warmer": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "delta",
+            "arguments": {
+              "delta": 1.5
+            }
+          }
+        ]
+      },
+      "cooler": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "delta",
+            "arguments": {
+              "delta": -1.5
+            }
+          }
+        ]
+      }
+    }
+  },
+  "На два градуса теплее": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "delta",
+        "arguments": {
+          "delta": 2
+        }
+      }
+    ]
+  },
+  "Открой багажник": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "trunk",
+        "arguments": {
+          "state": "open"
+        }
+      }
+    ]
+  },
+  "Открой CarPlay": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "carplay",
+        "arguments": {}
+      }
+    ]
+  },
+  "Закрой все окна": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "window",
+        "arguments": {
+          "zone": "all",
+          "percent": 0
+        }
+      }
+    ]
+  },
+  "Открой передние окна наполовину": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "window",
+        "arguments": {
+          "zone": "front",
+          "percent": 50
+        }
+      }
+    ]
+  },
+  "Открой шторку крыши": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "shade",
+        "arguments": {
+          "state": "open"
+        }
+      }
+    ]
+  },
+  "Подними спойлер": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "spoiler",
+        "arguments": {
+          "state": "up"
+        }
+      }
+    ]
+  },
+  "Включи круговой обзор": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "camera",
+        "arguments": {}
+      }
+    ]
+  },
+  "Какая температура двигателя?": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "status",
+        "arguments": {
+          "item": "engine"
+        }
+      }
+    ]
+  },
+  "Какой запас хода?": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "status",
+        "arguments": {
+          "item": "range"
+        }
+      }
+    ]
+  },
+  "Включи камеры": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "camera",
+        "arguments": {}
+      }
+    ]
+  },
+  "Включи кар плей": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "carplay",
+        "arguments": {}
+      }
+    ]
+  },
+  "Обзор триста шестьдесят": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "camera",
+        "arguments": {}
+      }
+    ]
+  },
+  "Отпрой багажник": {
+    "status": "ask",
+    "question": "Открыть багажник?",
+    "buttons": [
+      [
+        "yes",
+        "Да"
+      ],
+      [
+        "cancel",
+        "Нет"
+      ]
+    ],
+    "answers": {
+      "yes": {
+        "status": "execute",
+        "calls": [
+          {
+            "name": "trunk",
+            "arguments": {
+              "state": "open"
+            }
+          }
+        ]
+      },
+      "cancel": {
+        "status": "cancel"
+      }
+    }
+  },
+  "Включи обогрев лобового стекла": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "windshield",
+        "arguments": {
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Включи подогрев заднего правого сиденья": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "seat",
+        "arguments": {
+          "zone": "rear_right",
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Подогрев водителя на двойку": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "seat",
+        "arguments": {
+          "zone": "driver",
+          "state": "2"
+        }
+      }
+    ]
+  },
+  "Включи все обогревы": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "wheel",
+        "arguments": {
+          "state": "on"
+        }
+      },
+      {
+        "name": "seat",
+        "arguments": {
+          "zone": "driver",
+          "state": "on"
+        }
+      },
+      {
+        "name": "seat",
+        "arguments": {
+          "zone": "passenger",
+          "state": "on"
+        }
+      },
+      {
+        "name": "seat",
+        "arguments": {
+          "zone": "rear_left",
+          "state": "on"
+        }
+      },
+      {
+        "name": "seat",
+        "arguments": {
+          "zone": "rear_right",
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Включи вентиляцию моего кресла": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "ventilation",
+        "arguments": {
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Включи вентиляцию кресла пассажира": {
+    "status": "unavailable",
+    "reason": "Вентиляция есть только у водителя."
+  },
+  "Вызови второй профиль кресла": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "recall",
+        "arguments": {
+          "profile": 2
+        }
+      }
+    ]
+  },
+  "Поставь 29 градусов": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "climate",
+        "arguments": {
+          "degrees": 29
+        }
+      }
+    ]
+  },
+  "Сделай на шесть градусов менее жарко": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "delta",
+        "arguments": {
+          "delta": -6
+        }
+      }
+    ]
+  },
+  "Сделай прохладнее": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "delta",
+        "arguments": {
+          "delta": -1
+        }
+      }
+    ]
+  },
+  "Выключи климат": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "hvac",
+        "arguments": {
+          "state": "off"
+        }
+      }
+    ]
+  },
+  "Убавь обдув на две ступени": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "fan_delta",
+        "arguments": {
+          "delta": -2
+        }
+      }
+    ]
+  },
+  "Дуй в ноги": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "direction",
+        "arguments": {
+          "mode": "feet"
+        }
+      }
+    ]
+  },
+  "Включи автоматический режим климата": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "auto",
+        "arguments": {
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Включи кондиционер": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "ac",
+        "arguments": {
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Включи рециркуляцию": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "recirc",
+        "arguments": {
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Включи обогрев заднего стекла": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "rear_glass",
+        "arguments": {
+          "state": "on"
+        }
+      }
+    ]
+  },
+  "Включи обдув лобового": {
+    "status": "execute",
+    "calls": [
+      {
+        "name": "defog",
+        "arguments": {
+          "state": "on"
+        }
+      }
+    ]
+  }
+}

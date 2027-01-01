@@ -1,0 +1,84 @@
+/* The glass and the content resize independently. All dimensions are local
+   to the floating overlay, including when the bench is in text mode. */
+svg.icon.island-glyph,#assistantHud svg.icon.island-glyph {
+  flex:none;fill:none;stroke:currentColor;stroke-width:2.75;
+  stroke-linejoin:round;stroke-linecap:round
+}
+#assistantHud::before {
+  border-radius:44px;background-color:#131416;
+  box-shadow:inset 0 0 0 1px #ffffff29,0 12px 32px #0005,0 2px 6px #0003
+}
+@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)) {
+  @media (prefers-reduced-transparency:no-preference) {
+    #assistantHud::before {
+      background-color:rgb(8 9 10 / .73);
+      -webkit-backdrop-filter:grayscale(1) blur(26px);
+      backdrop-filter:grayscale(1) blur(26px)
+    }
+  }
+}
+#assistantHud.floating {width:340px;padding:12px 16px}
+#assistantHud.floating:has(#hudResult:not([hidden])) {
+  padding:13px 15px 13px 24px;max-width:min(560px,100% - 24px)
+}
+#assistantHud.floating #hudResult{gap:18px;min-height:60px}
+#assistantHud #hudIcon:not(:has(.hud-action)) {width:auto;height:auto;gap:9px}
+#assistantHud #hudIcon svg.island-glyph{width:54px;height:54px}
+#assistantHud #hudIcon svg.pane{width:66px}
+#assistantHud #hudIcon svg[data-symbol=trunk]{width:min(48px,12vw)}
+#assistantHud #hudIcon .place-map{width:20px;height:25px;gap:3px}
+#assistantHud.floating #hudMessage{font-size:21px;letter-spacing:-.42px;line-height:1.22;font-weight:550;min-width:0}
+#assistantHud.floating[data-phase=error] #hudMessage{font-size:18px;font-weight:500}
+#assistantHud.floating .hud-close .icon{width:34px;height:34px;padding:6px;stroke-width:3.6;background:#ffffff14}
+#assistantHud.floating .hud-close:hover .icon{background:#ffffff27}
+#assistantHud.floating:has(#hudResult:not([hidden]) .hud-action){padding:15px 12px}
+#assistantHud #hudIcon .hud-action {gap:9px;padding-inline:clamp(10px,2.1vw,24px)}
+#assistantHud #hudIcon .hud-action+.hud-action::before{height:36px;background:#ffffff32}
+#assistantHud.floating[data-phase=listening]:has(#question[hidden]){width:240px;padding:12px 27px 12px 17px}
+#assistantHud.floating #pending {min-height:52px}
+#assistantHud.floating[data-phase=listening]:has(#question[hidden]) #pending{gap:13px}
+#assistantHud.floating[data-phase=listening]:has(#question[hidden]) #meter{height:54px}
+#assistantHud #hudMic svg.island-glyph{width:32px;height:32px;stroke-width:3.3}
+#assistantHud.floating:has(#question:not([hidden])){width:504px;padding:16px 21px 21px}
+#assistantHud.floating:has(#question:not([hidden]))::before{border-radius:34px}
+#assistantHud.floating #question .heading{min-height:52px}
+#assistantHud.floating #ask {font-size:21px}
+#assistantHud.floating #choices button {min-height:54px;font-size:17px;border-radius:26px}
+#assistantHud.floating #choices{margin-top:13px}
+/* The hub is at (24,24) in the 48×48 SVG. Odd blade counts have asymmetric bounds. */
+.island-glyph :is(.seat-fan,.climate-fan){transform-box:view-box;transform-origin:center}
+/* The liquid surface and the colour follow the same animated temperature. */
+@property --temp-level{syntax:"<number>";inherits:true;initial-value:.5}
+[data-symbol=engine] .thermometer,#options[data-tone=coolant]{
+  /* Keep cold starts blue and reserve the last tenth of travel for red. */
+  --coolant-heat:clamp(0,(var(--temp-level) - .3) / .6,1);
+  --coolant-red:max(0%,1000% * var(--temp-level) - 900%)
+}
+.thermometer,#options:is([data-tone=temperature],[data-tone=coolant]){
+  --mix:var(--coolant-heat,var(--temp-level));
+  --cold-side:color-mix(in srgb,var(--tone-cool) max(0%,100% - 200% * var(--mix)),#f5f6f7);
+  --base-tone:color-mix(in srgb,var(--tone-warm) max(0%,200% * var(--mix) - 100%),var(--cold-side));
+  --tone:color-mix(in srgb,#ff4545 var(--coolant-red,0%),var(--base-tone));
+  color:var(--tone)
+}
+.thermometer .mercury{
+  clip-path:inset(calc(var(--bottom) - var(--temp-level) * var(--travel)) 0 0) view-box
+}
+@media (prefers-reduced-motion:no-preference) {
+  #hudIcon .climate-fan{animation:turn calc(5s / (1 + var(--fan-level))) linear infinite}
+  #hudIcon .thermometer.moving{animation:change-temperature .48s cubic-bezier(.2,.8,.25,1) .1s backwards}
+  @keyframes change-temperature{from{--temp-level:var(--from-level)}}
+}
+@media (max-width:560px) {
+  #assistantHud.floating:has(#hudResult:not([hidden])){padding:10px 8px 10px 15px}
+  #assistantHud.floating #hudResult{gap:10px;min-height:54px}
+  #assistantHud.floating #hudMessage,#assistantHud.floating #ask{font-size:18px}
+  #assistantHud #hudIcon svg.island-glyph{width:46px;height:46px}
+  #assistantHud #hudIcon svg.pane{width:48px}
+  #assistantHud #hudIcon .place-map{width:16px;height:20px;gap:2px}
+  #assistantHud.floating:has(#question:not([hidden])){padding:11px 14px 14px}
+  #assistantHud.floating #choices button{font-size:15px;padding-inline:7px}
+}
+#assistantHud #hudIcon svg:is([data-symbol=recirc],[data-symbol=spoiler],[data-symbol=auto]){
+  width:clamp(54px,11vw,74px)
+}

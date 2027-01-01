@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0c11">
+  <title>Purragan · Стенд</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/stand.css">
+  <link rel="stylesheet" href="/stand16.css">
+  <link rel="stylesheet" href="/island.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <span hidden id="health" role="status"></span>
+  <main class="wrap" id="stand" inert>
+    <div class="workspace">
+      <section class="panel voice">
+        <div class="horizon">
+          <div class="heading"><h1>Голосовой помощник</h1><span class="tag" data-version></span></div>
+          <svg class="landscape" viewBox="0 0 640 240" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <radialGradient id="dusk" cx=".5" cy=".65" r=".61">
+                <stop stop-color="#ffe4a0"/><stop offset=".13" stop-color="#ffab5d"/>
+                <stop offset=".29" stop-color="#d5663f"/><stop offset=".51" stop-color="#6e3740"/>
+                <stop offset=".76" stop-color="#272233"/><stop offset="1" stop-color="#16171f"/>
+              </radialGradient>
+              <linearGradient id="asphalt" x2="0" y2="1">
+                <stop stop-color="#f8a066"/><stop offset=".12" stop-color="#874746"/>
+                <stop offset=".46" stop-color="#372635"/><stop offset="1" stop-color="#14151b"/>
+              </linearGradient>
+              <linearGradient id="valley" x2="0" y2="1">
+                <stop stop-color="#f3a570" stop-opacity=".85"/><stop offset="1" stop-color="#c66550" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="roadFade" x2="0" y2="1">
+                <stop stop-color="#17181e" stop-opacity="0"/>
+                <stop offset=".58" stop-color="#17181e" stop-opacity=".85"/>
+                <stop offset=".88" stop-color="#17181e"/>
+              </linearGradient>
+              <path id="rail" d="M317 156 0 204V201Z M305 159 0 208V212Z"/>
+              <path id="lane" d="M316 161 313 168H311Z M308 173 303 184H299Z M292 195 274 230H266Z"/>
+              <g id="roadLights">
+                <path d="M117 185v-65l18 3m75 46v-33l10 2m37 24v-17l6 1m21 13v-9h3m12 7v-4h2" fill="none" stroke="#18131f" stroke-width="1.6"/>
+                <path d="M122 121l13 2m80 14 5 1m40 8h3m22 4h2m12 3h2" stroke="#ffc588" stroke-width="2" stroke-linecap="round"/>
+              </g>
+            </defs>
+            <rect width="640" height="240" fill="url(#dusk)"/>
+            <path fill="#ffc298" opacity=".17" d="M54 98h120l35 2h-84zm94 8h60l55 4h-54zm231-26 39-2h46l-31 2zm14 32 28-2h141l-146 3z"/>
+            <path fill="#b0594c" d="M0 115 131 103 184 125 213 114 255 130 269 126 316 147 355 135 375 137 435 108 475 129 508 114 640 113V201H0Z"/>
+            <path fill="#713747" d="M0 96 87 85 146 117 168 104 233 137 262 134 319 153 367 139 391 140 425 122 447 124 502 89 536 101 640 84V195H0Z"/>
+            <path fill="#3a2333" d="M0 108 92 90 140 123 161 117 197 133 246 143 320 157 385 142 424 141 490 109 531 87 597 101 640 74V210H0Z"/>
+            <path fill="#221d2c" d="M0 73 42 65 80 94 98 99 149 134 195 129 220 144 274 152 310 158H333L445 134 481 136 551 90 601 108 640 85V213H0Z"/>
+            <path fill="#10111b" d="M0 92 26 96 69 127 119 123 175 149 243 154 310 157H334L406 153 482 144 545 117 574 118 640 96V240H0Z"/>
+            <path fill="url(#valley)" d="M284 155H356L640 180H0Z"/>
+            <path fill="url(#asphalt)" d="M318 156H322L499 240H141Z"/>
+            <g fill="#ffc184">
+              <use href="#rail"/><use href="#rail" transform="translate(640 0) scale(-1 1)"/>
+              <path d="M317 157 143 239H126Z M323 157 497 239H514Z"/>
+            </g>
+            <g fill="#ffdec0">
+              <use href="#lane"/><use href="#lane" transform="translate(640 0) scale(-1 1)"/>
+            </g>
+            <use href="#roadLights"/><use href="#roadLights" transform="translate(640 0) scale(-1 1)"/>
+            <path fill="url(#roadFade)" d="M0 167H640V240H0Z"/>
+          </svg>
+          <button type="button" class="plain" id="mic" aria-label="Начать запись" title="Микрофон (пробел)" aria-describedby="micHint"><i data-icon="mic"></i></button>
+          <p id="micHint">Нажмите, чтобы говорить</p>
+        </div>
+        <form id="command">
+          <svg viewBox="0 0 24 24" class="icon keyboard" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></svg>
+          <input id="text" aria-label="Текст команды" placeholder="Введите команду" autocomplete="off">
+          <button class="send" type="submit" aria-label="Отправить команду"><i data-icon="send"></i></button>
+        </form>
+        <div id="assistantHud">
+          <div class="heading split" id="pending" hidden>
+            <div class="voice-visual">
+              <button type="button" class="voice-disc" id="hudMic" aria-label="Завершить запись">
+                <i data-icon="mic"></i>
+              </button>
+            </div>
+            <div class="voice-state" role="status"><span id="prompt"></span><span id="voiceHint"></span></div>
+            <svg id="meter" viewBox="0 0 110 46" preserveAspectRatio="none" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.8"/>
+            </svg>
+            <button type="button" id="abort" class="link hud-close" aria-label="Отменить" title="Отменить (Esc)">
+              <span>Отменить</span><i data-icon="close"></i>
+            </button>
+          </div>
+          <section id="question" aria-label="Уточнение" hidden>
+            <div class="meta" id="request"></div>
+            <div class="split heading"><strong id="ask" aria-live="polite"></strong><span id="seconds"></span></div>
+            <div id="choices" role="group" aria-label="Варианты ответа"></div>
+          </section>
+          <div id="hudResult" hidden>
+            <div class="voice-disc" id="hudIcon" aria-hidden="true"></div>
+            <strong id="hudMessage"></strong>
+            <button type="button" class="hud-close" id="hudDismiss" aria-label="Закрыть окно" title="Закрыть (Esc)"><i data-icon="close"></i></button>
+          </div>
+          <p id="audioError" class="error" role="status" hidden></p>
+        </div>
+        <div id="feedback" aria-live="polite" hidden>
+          <div class="notice">
+            <div class="split"><span class="meta" id="timing"></span>
+              <button class="plain" id="dismiss" aria-label="Скрыть ответ"><i data-icon="close"></i></button>
+            </div>
+            <strong id="message"></strong>
+            <details id="detail"><summary>Разбор команды</summary>
+              <div id="heard" class="heard"></div>
+              <dl><dt>Время</dt><dd id="stages"></dd>
+                <dt>Решение <span data-version></span></dt><dd id="after"></dd>
+                <dt>Исполнено</dt><dd id="executed"></dd></dl>
+              <pre id="raw"></pre>
+            </details>
+          </div>
+        </div>
+        <div class="speed">
+          <label for="speed">Скорость, км/ч</label>
+          <input type="number" id="speed" inputmode="decimal" step="any" min="0" placeholder="—" autocomplete="off" aria-describedby="speedInfo">
+          <div role="group" aria-label="Задать скорость">
+            <button data-speed="0">0</button>
+            <button data-speed="60">60</button>
+            <button data-speed="">Нет данных</button>
+          </div>
+          <p class="meta" id="speedInfo">Открытие багажника доступно только при 0 км/ч.</p>
+        </div>
+        <div class="examples">
+          <div class="heading split"><h2>Быстрые тесты</h2>
+            <select id="examples" aria-label="Группа тестов">
+              <option value="dialog">Голос и сигнал</option>
+              <option value="body">Кузов и экран</option>
+              <option value="comfort">Комфорт</option>
+              <option value="climate">Климат</option>
+            </select>
+          </div>
+          <div class="grid" id="shortcuts"></div>
+        </div>
+      </section>
+      <section class="panel control">
+        <div class="heading split"><h1>Симулятор UNI-V</h1>
+          <button id="reset" class="plain"><i data-icon="reset"></i>Сбросить</button>
+        </div>
+        <div id="readings" class="grid"></div>
+        <div class="sections" role="group" aria-label="Управление симулятором">
+          <button data-group="body">Кузов и экран</button>
+          <button data-group="comfort">Комфорт</button>
+          <button data-group="climate">Климат</button>
+        </div>
+        <div id="controls"></div>
+        <div id="manual" role="status"></div>
+      </section>
+    </div>
+    <footer><span><i data-icon="lab"></i>Симулятор без связи с автомобилем</span>
+      <span class="keys"><kbd>Пробел</kbd> Микрофон <kbd>Esc</kbd> Отмена</span>
+    </footer>
+  </main>
+  <noscript>Для работы стенда включите JavaScript.</noscript>
+</body>
+</html>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101113">
+  <title>Иконки острова · Purragan</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/stand16.css">
+  <link rel="stylesheet" href="/island.css">
+  <link rel="stylesheet" href="/picker.css">
+  <script type="module" src="/picker.js"></script>
+</head>
+<body>
+  <div class="bar">
+    <a href="#assistant" class="back"><svg class="icon" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>К помощнику</a>
+    <h1>Иконки острова</h1>
+    <button id="copy"><svg class="icon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16Q3 16 3 14V6Q3 3 6 3H14Q16 3 16 5"/></svg><span>Скопировать выбор</span></button>
+  </div>
+  <main>
+    <aside aria-label="Иконки по функциям"></aside>
+    <section class="sheet">
+      <div class="title">
+        <h2></h2>
+        <select id="category" aria-label="Функция"></select>
+        <div class="stepper">
+          <button id="prev" aria-label="Предыдущая функция"><svg class="icon" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+          <button id="next" aria-label="Следующая функция"><svg class="icon" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
+      </div>
+      <div id="options" role="group" aria-label="Варианты иконки"></div>
+      <div class="note"><span id="feedback" aria-live="polite">Выбор сохраняется в этом браузере</span></div>
+    </section>
+    <section class="stage" aria-label="Предпросмотр острова">
+      <div class="scene">
+        <div class="model">UNI-V</div>
+        <img src="/univ.webp" alt="Графитовая Changan UNI-V">
+        <div id="assistantHud" class="floating" role="img"></div>
+      </div>
+      <div class="controls">
+        <div class="modes" role="group" aria-label="Пример команды">
+          <button data-mode="on">Вкл.</button><button data-mode="off">Выкл.</button><button data-mode="pair">Вместе</button>
+        </div>
+        <select id="flow" aria-label="Направление обдува" hidden></select>
+        <label id="adjust" hidden><span></span><input type="range"><output></output></label>
+      </div>
+    </section>
+  </main>
+  <dialog><form method="dialog"><strong>Выбранные иконки</strong><button>Закрыть</button></form>
+    <textarea readonly aria-label="Список для копирования"></textarea>
+  </dialog>
+</body>
+</html>

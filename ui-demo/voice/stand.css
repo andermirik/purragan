@@ -1,0 +1,68 @@
+/* Keep the typography, surface colors, controls and responsive grid of the v6 stand. */
+.top{display:flex;justify-content:space-between;height:64px}
+.workspace{align-items:stretch}
+.workspace>.panel{min-height:0}
+#command{margin-top:22px}
+#mic{width:38px;height:38px;color:var(--accent);border-radius:9px;flex-shrink:0}
+#mic:hover{background:#332821}
+#mic.recording{background:var(--red);color:var(--bg);box-shadow:0 0 0 calc(6px * var(--level,0)) #ff897d38}
+#mic .icon{height:22px;width:22px}
+#pending{font-size:14px;color:var(--faint);margin:7px 0}
+.notice{padding-top:6px}
+.notice #heard:empty{margin:0}
+#detail{margin-top:8px}
+#detail dl{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;font-size:14px;margin-top:12px}
+#detail pre{margin-bottom:0}
+.speed{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:20px 0;border-bottom:1px solid var(--line);font-size:14px}
+.speed label{font-weight:550}
+#speed{width:76px;font-size:16px;border:1px solid #383d46;background:#101216;border-radius:10px;padding:7px 8px;text-align:center}
+#speed:focus{border-color:var(--accent)}
+.speed [role=group],.sections{display:flex;align-items:center;gap:4px;padding:4px;border-radius:11px;background:#101216}
+.speed [role=group]{margin-left:auto}
+.speed button,.sections button{color:var(--faint);font-size:14px;border-radius:8px;min-height:30px;padding:3px 11px}
+.speed button:hover,.sections button:hover{color:white}
+.speed button[aria-pressed=true],.sections button[aria-pressed=true]{color:var(--hi);background:#30353d}
+#speedInfo{width:100%}
+.examples{margin-top:0;padding-top:20px}
+#examples{font-size:14px;padding:6px 9px;border-radius:9px}
+#shortcuts{margin-top:6px;grid-auto-rows:1fr}
+#shortcuts button{font-size:14px;text-align:left;justify-content:flex-start;background:#20242a;padding:10px;border:1px solid #30353d;border-radius:12px;min-height:55px;gap:10px}
+#shortcuts button:hover:not(:disabled){background:#302820;border-color:#94522e}
+#shortcuts .icon{color:var(--accent);width:16px;height:16px}
+.sections{margin:16px 0 0}
+.sections button{flex:1;min-height:34px;padding:3px 5px}
+.control .toggle{display:flex;justify-content:space-between;text-align:left;min-height:48px;gap:8px;padding:10px 12px;font-size:14px;overflow-wrap:anywhere}
+.control .toggle b{font-size:13px;font-weight:550;text-align:right;color:var(--faint)}
+.control .toggle[aria-pressed=true] b{color:var(--accent)}
+#readings{margin-top:20px}
+#readings .toggle{align-items:flex-start;flex-direction:column;gap:1px;color:var(--faint);font-size:13px}
+#readings .toggle b{color:var(--hi);font-size:21px}
+#manual{position:static;margin-top:14px;text-align:left;font-size:13px}
+#manual:empty{margin:0}
+#controls .grid>.toggle:last-child:nth-child(odd){grid-column:span 2}
+footer a:hover{color:var(--accent)}
+@media(max-height:805px) and (min-width:916px){
+ .top{height:56px}
+ #command,#readings,.sections{margin-top:13px}
+ .speed{padding:14px 0}
+ .examples{padding-top:13px}
+ #shortcuts button{min-height:46px;padding:7px 10px}
+ .control .toggle{min-height:42px;padding:8px 10px}
+}
+@media(max-width:540px){
+ .top{height:54px}
+ #command,.sections,#readings{margin-top:13px}
+ #command input::placeholder{font-size:13px}
+ .speed{gap:8px;padding:14px 0}
+ .speed [role=group]{margin-left:0;flex-grow:1}
+ .speed button,.sections button{font-size:13px;flex:1 0 auto;padding-inline:5px}
+ #shortcuts button{padding:7px;gap:5px;font-size:13px;overflow-wrap:anywhere}
+ #shortcuts .icon{width:12px}
+ .control .toggle{font-size:13px;padding:7px 9px}
+ #readings .toggle b{font-size:18px}
+}
+@media(max-width:390px){
+ .control .toggle{flex-direction:column;align-items:flex-start;gap:2px}
+ #shortcuts .icon{display:none}
+ .sections button{font-size:12px;flex:1}
+}
