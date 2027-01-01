@@ -337,7 +337,42 @@ async fn keep_on_air(
     loop {
         if on_air().is_some() {
             retry = AP_RETRY_FIRST;
-            OFF_AIR.notified().await;
+            #[cfg(target_os = "android")]
+            if mdns.is_empty() && (carplay || airplay.mirror.is_some())
+                && let Some(ap) = granted()
+                && livi_helper_stack::net::ipv4_of(&ap.iface).is_some_and(|ip| ip.is_private())
+            {
+                // Keep Bluetooth available while the interface finishes IPv6 DAD.
+                // Never acquire another hotspot or announce a retired interface.
+                for _ in 0..30 {
+                    tokio::select! {
+                        biased;
+                        _ = OFF_AIR.notified() => {
+                            if on_air().is_none() {
+                                break;
+                            }
+                            // A notification from before the last acquisition.
+                            continue;
+                        }
+                        _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                    }
+                    if on_air().is_none() {
+                        break;
+                    }
+                    if let Some(address) = livi_helper_stack::net::wlan_link_local(&ap.iface)
+                        .and_then(|a| a.parse().ok())
+                    {
+                        mdns = crate::wired::announce(
+                            crate::wired::Wire::Iface(&ap.iface), address,
+                            &session_cp(&base), &airplay, carplay,
+                        );
+                        break;
+                    }
+                }
+            }
+            if on_air().is_some() {
+                OFF_AIR.notified().await;
+            }
             continue;
         }
         mdns.clear();

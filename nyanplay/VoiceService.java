@@ -20,6 +20,11 @@ public final class VoiceService extends AccessibilityService {
     static final String ENABLED="voice_enabled",SOUND="voice_signal",SPEECH="voice_questions";
     static final String VOLUME="voice_output_percent";
     static int volume(Context c){return Math.max(0,Math.min(100,prefs(c).getInt(VOLUME,100)));}
+    static final String GPT="voice_carplay_chatgpt",DASH="voice_carplay_dashboard";
+    private static final long HOLD_MS=700;
+    private Runnable hold,shortFailure;
+    private long holdDown;
+    private volatile CountDownLatch deciding;
     static final String PAUSE="voice_pause_music";
     static final String KEEP="voice_keep_models";
     static final boolean KEEP_DEFAULT=true;
@@ -292,13 +297,61 @@ public final class VoiceService extends AccessibilityService {
         });
     }
 
+    private boolean chatEnabled(){
+        return active==this && armed && enabled(this) && PhoneWindowService.visible()
+                && prefs(this).getBoolean(GPT,false);
+    }
+
+    private void endHold(){
+        if(hold!=null)ui.removeCallbacks(hold);
+        hold=null;
+        shortFailure=null;
+        CountDownLatch gate=deciding;
+        deciding=null;
+        if(gate!=null)gate.countDown();
+    }
+
+    private void longPress(long ticket){
+        if(hold==null)return;
+        if(!control.valid(ticket)){endHold();return;}
+        boolean launch=chatEnabled() && !MicSession.inCall();
+        cancel();
+        if(!launch)return;
+        long cancelled=control.ticket();
+        // Queue behind session.finally so the phone gets a free microphone.
+        worker.execute(()->ui.post(()->{
+            if(control.ticket()!=cancelled || !chatEnabled() || MicSession.inCall())return;
+            sendBroadcast(new Intent(dev.univ.nyanui.NyanHome.CHATGPT).setPackage("dev.fio.livi")
+                    .putExtra("dashboard",prefs(this).getBoolean(DASH,true)),"dev.fio.livi.NYAN_CONTROL");
+        }));
+    }
+
     @Override protected boolean onKeyEvent(KeyEvent event){
         if(event.getKeyCode()!=VoiceControl.VOICE || active!=this || !enabled(this))return false;
         if(event.isCanceled() && event.getAction()==KeyEvent.ACTION_DOWN)return false;
+        if(hold!=null && event.getAction()==KeyEvent.ACTION_UP && event.getDownTime()==holdDown){
+            if(event.isCanceled())cancel();
+            else if(event.getEventTime()-holdDown>=HOLD_MS)hold.run();
+            else {
+                Runnable failure=shortFailure;
+                endHold();
+                if(failure!=null)failure.run();
+            }
+        }
         switch(control.key(event.getKeyCode(),event.getAction(),event.getRepeatCount(),event.getDownTime())){
             case PASS:return false;
             case VERIFY:activate(revision);break;
-            case START:begin(control.ticket());break;
+            case START:
+                endHold();
+                long ticket=control.ticket();
+                if(chatEnabled()){
+                    holdDown=event.getDownTime();
+                    deciding=new CountDownLatch(1);
+                    hold=()->longPress(ticket);
+                    ui.postDelayed(hold,HOLD_MS);
+                }
+                begin(ticket);
+                break;
             case CANCEL:cancel();break;
             default:break;
         }
@@ -331,6 +384,7 @@ public final class VoiceService extends AccessibilityService {
     }
     private void cancel(){
         control.cancel();
+        endHold();
         ui.removeCallbacks(dismiss);
         island.hide();
         stopForeground(true);
@@ -357,8 +411,16 @@ public final class VoiceService extends AccessibilityService {
         ui.post(()->{if(control.valid(ticket))work.run();});
     }
     private void finish(long ticket,String message){
+        finish(ticket,message,false);
+    }
+    private void finish(long ticket,String message,boolean localFailure){
         post(ticket,()->{
+            if(localFailure && hold!=null){
+                shortFailure=()->finish(ticket,message);
+                return;
+            }
             control.cancel();
+            endHold();
             stopForeground(true);
             if(message!=null)island.message(message);
             ui.postDelayed(dismiss,2600);
@@ -475,7 +537,7 @@ public final class VoiceService extends AccessibilityService {
             }
             if(refusal!=null){
                 android.util.Log.i("Purragan","Voice request refused "+refusal);
-                finish(ticket,refusal);
+                finish(ticket,refusal,VoiceAudio.DENIED.equals(refusal));
                 return;
             }
             session.prepareVoice(connected);
@@ -518,6 +580,17 @@ public final class VoiceService extends AccessibilityService {
                 }
                 if(packet.isEmpty()){finish(ticket,"Не удалось понять команду");return;}
                 if(!connected.getAsBoolean())return;
+                // Capture starts on DOWN, but an undecided gesture must never actuate the car.
+                CountDownLatch gate=deciding;
+                if(gate!=null){
+                    if(!gate.await(HOLD_MS+300,TimeUnit.MILLISECONDS)){
+                        post(ticket,this::cancel);
+                        return;
+                    }
+                    if(!connected.getAsBoolean())return;
+                }
+                String request=packet;
+                post(ticket,()->island.pending(request));
                 VoiceActions.Result action=VoiceActions.dispatch(this,null,packet,connected);
                 if(!connected.getAsBoolean())return;
                 String outcome=action.outcome;
@@ -551,7 +624,7 @@ public final class VoiceService extends AccessibilityService {
         }catch(Exception failure){
             warn("session",failure);
             if(!mic(this))post(ticket,()->off(this,"Нужен доступ к микрофону."));
-            else finish(ticket,"Не удалось выполнить команду");
+            else finish(ticket,"Не удалось выполнить команду",true);
         }finally{
             try{
                 if(engine!=null){

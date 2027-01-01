@@ -868,6 +868,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         stockEq=new StockEqEditor(this,screen);
         bluetoothEq=new BluetoothEqEditor(this,screen);
         spectrum=new SpectrumPanel(this,bluetoothEq,prefs);
+        bluetoothEq.curve.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->soundVisibility());
         add(list,stockEq.body,-1,8);
         add(list,bluetoothEq.body,-1,8);
     }

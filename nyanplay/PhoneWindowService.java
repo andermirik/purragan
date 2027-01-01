@@ -24,6 +24,7 @@ public final class PhoneWindowService extends Service {
     private static volatile boolean projectionVisible;
     static boolean visible(){return projectionVisible;}
     private volatile boolean bluetoothSession;
+    private final PhoneKey phoneKey=new PhoneKey();
     private final Binder stockSource=new StockSourceBinder(this,()->bluetoothSession);
     private volatile boolean ownsBtPriority;
     private volatile String previousBtPriority;
@@ -177,6 +178,8 @@ public final class PhoneWindowService extends Service {
         String action=intent==null?null:intent.getAction();
         if(dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION.equals(action)) {
             bluetoothSession=active;
+            if(active)phoneKey.start(this,priorityWorker);
+            else phoneKey.stop();
             bluetoothPriority();
         } else {
             legacyProjection=action==null;
@@ -203,6 +206,7 @@ public final class PhoneWindowService extends Service {
     }
 
     @Override public void onDestroy() {
+        phoneKey.stop();
         bluetoothSession=false;
         projection(false);
         bluetoothPriority();

@@ -33,7 +33,7 @@ final class SpectrumPlot {
         override=frame.override;
         signal=false;
         for(int i=0;i<db.length;i++){
-            // 8-bit signed FFT, one fixed reference across frames. No auto-normalisation.
+            // 8-bit signed FFT, one fixed reference across frames. Visualizer normalises quiet input before quantisation.
             float power=frame.power[i];
             float target=power<=0?FLOOR:Math.max(FLOOR,(float)(10*Math.log10(power/16384)));
             float diff=target-db[i];

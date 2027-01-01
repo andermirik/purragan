@@ -8,7 +8,8 @@ root = Path(__file__).resolve().parents[1]
 stubs = {
     'android.Manifest': 'public class Manifest {public static class permission {public static final String RECORD_AUDIO="mic";}}',
     'android.content.pm.PackageManager': 'public class PackageManager {public static final int PERMISSION_GRANTED=0;}',
-    'android.content.Intent': 'public class Intent {public Intent(){} public Intent(String action){}}',
+    'dev.univ.nyanui.NyanHome': 'public class NyanHome {public static final String CHATGPT="dev.fio.livi.CHATGPT";}',
+    'android.content.Intent': 'public class Intent {String action;boolean back;public Intent(){} public Intent(String action){this.action=action;} public Intent setPackage(String p){assert p.equals("dev.fio.livi");return this;}public Intent putExtra(String k,boolean b){assert k.equals("dashboard");back=b;return this;}}',
     'android.content.ActivityNotFoundException': 'public class ActivityNotFoundException extends RuntimeException {}',
     'android.provider.Settings': 'public class Settings {public static final String ACTION_ACCESSIBILITY_SETTINGS="access";}',
     'android.view.View': '''public class View {
@@ -29,7 +30,7 @@ stubs = {
     'android.widget.LinearLayout': 'public class LinearLayout extends android.view.View {}',
     'android.widget.Switch': '''public class Switch extends android.view.View {
  public Switch(Object host){}
- public void setChecked(boolean value){}
+ public boolean checked;public void setChecked(boolean value){checked=value;}public void toggle(){checked=!checked;}public boolean isChecked(){return checked;}
 }''',
     'android.widget.TextView': '''public class TextView extends android.view.View {
  public String text="";
@@ -45,6 +46,8 @@ stubs = {
  public void dismiss(){}
 }''',
     'android.content.Context': '''public class Context {
+ public int chats;public boolean back;
+ public void sendBroadcast(Intent i,String p){assert i.action.equals("dev.fio.livi.CHATGPT") && p.equals("dev.fio.livi.NYAN_CONTROL");chats++;back=i.back;}
  public final SharedPreferences prefs=new SharedPreferences();
  public Context getApplicationContext(){return this;}
  public SharedPreferences getSharedPreferences(String name,int mode){return prefs;}
@@ -99,13 +102,14 @@ stubs = {
 }''',
     'android.view.accessibility.AccessibilityEvent': 'public class AccessibilityEvent {}',
     'android.view.KeyEvent': '''public class KeyEvent {
- public static final int ACTION_DOWN=0;
+ public static final int ACTION_DOWN=0,ACTION_UP=1;
+ public long getEventTime(){return down;}
  final int action;
  private static long time;
  private final long down;
  public KeyEvent(int action){this.action=action;down=action==0?++time:time;}
  public long getDownTime(){return down;}
- public boolean isCanceled(){return false;}
+ public boolean canceled; public boolean isCanceled(){return canceled;}
  public int getKeyCode(){return 231;}
  public int getAction(){return action;}
  public int getRepeatCount(){return 0;}
@@ -150,6 +154,7 @@ import java.io.*;
 import java.util.concurrent.*;
 import java.util.function.*;
 
+class PhoneWindowService {static boolean showing;static boolean visible(){return showing;}}
 class PlaySettings extends Context {
  static final String PREFERENCES="test";
  int visits;
@@ -157,7 +162,7 @@ class PlaySettings extends Context {
  final LinearLayout toggle=new LinearLayout();
  final java.util.List<TextView> rows=new java.util.ArrayList<>();
  TextView state;
- LinearLayout switchRow(String title,boolean on,Switch control){return toggle;}
+ LinearLayout switchRow(String title,boolean on,Switch control){return title.startsWith("ChatGPT")?new LinearLayout():toggle;}
  TextView musicHint;
  TextView note(String text){
   TextView v=new TextView();v.setText(text);if(text.isEmpty())musicHint=v;if(!rows.isEmpty() && rows.size()==2)state=v;return v;
@@ -169,8 +174,8 @@ class PlaySettings extends Context {
  void section(String title){}
  boolean pauseShown;
  void voiceVolume(){}
- void toggle(String title,String key,boolean fallback){
-  if(key.equals(VoiceService.PAUSE)){assert !fallback;pauseShown=true;}
+ LinearLayout toggle(String title,String key,boolean fallback){
+  if(key.equals(VoiceService.PAUSE)){assert !fallback;pauseShown=true;}return new LinearLayout();
  }
  void requestPermissions(String[] names,int code){throw new AssertionError();}
  void startActivity(android.content.Intent intent){throw new AssertionError();}
@@ -324,6 +329,8 @@ class VoiceIsland {
  void level(float sample){}
  void listening(){}
  void processing(){}
+ static volatile String preview;
+ void pending(String packet){preview=packet;}
  static int partials;
  void result(String packet,String text,boolean partial){
   if(partial){partials++;assert packet.equals("wheel:on");return;}
@@ -340,6 +347,11 @@ class VoiceActions {
  static String unavailable(String packet){return packet.equals("roof:open")?"Шторка":null;}
  static final class Result {boolean partial;String outcome="OK",packet="wheel:off";}
  static Result dispatch(Context c,CarServiceAdapter car,String packet,BooleanSupplier valid){
+  if(VoiceAudio.tapWhen==8){
+   long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+   while(VoiceIsland.preview==null && System.nanoTime()<until)Thread.yield();
+   assert packet.equals(VoiceIsland.preview):"missing preview before vehicle reply";
+  }
   Result result=new Result();
   if(VoiceAudio.tapWhen==8){
    VoiceAudio.call=true;
@@ -372,7 +384,7 @@ public class MemoryTest {
  }
  static void dialog(VoiceService s,int tap,String... packets)throws Exception{
   VoiceIsland.choice=null;
-  VoiceAudio.tapWhen=tap;
+  VoiceIsland.preview=null;VoiceAudio.tapWhen=tap;
   VoiceEngine.packets.addAll(java.util.Arrays.asList(packets));
   key(s);
   Future<?> done=worker.submit(()->{});
@@ -718,6 +730,35 @@ public class MemoryTest {
    VoiceAudio.call=false;
   }
   assert MicSession.prepared() && !MicSession.inCall();
+  VoiceAudio.tapWhen=0;
+  PhoneWindowService.showing=true;
+  live.prefs.putBoolean(VoiceService.GPT,true);
+  int priorActions=VoiceActions.calls;
+  for(boolean back:new boolean[]{true,false}){
+   live.prefs.putBoolean(VoiceService.DASH,back);
+   VoiceAudio.recording=new CountDownLatch(1);VoiceAudio.resume=new CountDownLatch(1);
+   assert live.onKeyEvent(new KeyEvent(0));
+   assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
+   Handler.now+=700;while(Handler.dispatch()){}
+   assert live.chats==(back?0:1);
+   VoiceAudio.resume.countDown();advance(0);
+   assert live.onKeyEvent(new KeyEvent(1));
+   assert live.chats==(back?1:2) && live.back==back && VoiceActions.calls==priorActions;
+   VoiceAudio.recording=null;
+  }
+  key(live);advance(0);assert live.chats==2 && VoiceActions.calls==priorActions+1;
+  VoiceAudio.denials=2;
+  assert live.onKeyEvent(new KeyEvent(0));advance(0);advance(700);
+  assert live.onKeyEvent(new KeyEvent(1));assert live.chats==3;
+  VoiceAudio.denials=2;
+  assert live.onKeyEvent(new KeyEvent(0));advance(0);
+  KeyEvent canceled=new KeyEvent(1);canceled.canceled=true;
+  live.onKeyEvent(canceled);advance(700);assert live.chats==3;
+  VoiceAudio.denials=2;
+  assert live.onKeyEvent(new KeyEvent(0));advance(0);
+  PhoneWindowService.showing=false;advance(700);live.onKeyEvent(new KeyEvent(1));
+  assert live.chats==3 && VoiceActions.calls==priorActions+1;
+  VoiceAudio.denials=0;
   VoiceService.off(live,"");advance(0);
   assert !MicSession.active();
   accessLoss();

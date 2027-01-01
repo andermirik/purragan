@@ -103,8 +103,8 @@ final class LiviHotspot {
         return true;
     }
 
-    static synchronized void carApLost() {
-        if (!carAp) return;
+    static synchronized void carApLost(String[] lost) {
+        if (!carAp || granted!=lost) return;
         carAp = false;
         granted = null;
         stopped();

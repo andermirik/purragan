@@ -54,7 +54,10 @@ def transform(data, gain_db, limit=False):
 
 
 def originals():
-    captures = Path(__file__).resolve().parents[2] / 'captures'
+    root = Path(__file__).resolve()
+    captures = root.parents[2] / 'captures'
+    if not captures.is_dir() and root.parents[2].name == 'output':
+        captures = root.parents[3] / 'captures'
     candidates = sorted(captures.glob('*/com.incall.apps.vehiclesetting.apk'))
     candidates += sorted(captures.glob('*/IncallVehicleSetting.apk'))
     for apk in candidates:

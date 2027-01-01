@@ -112,6 +112,8 @@ class SpectrumTap {
  static class Frame {boolean cancelled;}
 }
 class BluetoothEqService {
+ static int generation=1;int spectrumGeneration(){return generation;}
+ static void updateSpectrum(){}
  static final BluetoothEqService instance=new BluetoothEqService();
  static boolean bt=true,idle,pending=true,ready,paused;
  static int requests,retries,closed,writes;
@@ -140,7 +142,7 @@ class BluetoothEqService {
   if(on){assert observer==null;observer=listener;}
   else{assert observer==listener;observer=null;}
  }
- static BluetoothEqService spectrumSource(){return confirmed(null) && !paused?instance:null;}
+ static BluetoothEqService activeMusic(){return confirmed(null) && !paused?instance:null;}
  static Consumer<SpectrumTap.Result> callback;
  static void deliver(SpectrumTap.Result result){
   Consumer<SpectrumTap.Result> cb=callback;callback=null;cb.accept(result);
@@ -205,11 +207,16 @@ class PanelTest extends BluetoothEqService {
   assert !button.selected : "spectrum still selected after playback paused";
   assert !c.data && c.jobs.isEmpty() && closed==1;
   paused=false;panel.refresh(true);deliver(FAILED);
+  assert c.jobs.size()==1;c.jobs.remove().run();deliver(DATA);
+  assert c.data;c.jobs.remove().run();deliver(FAILED);c.jobs.remove().run();deliver(FAILED);
   assert button.text.equals("Повторить") && !button.selected && !c.data;
   assert editor.status.text.contains("Спектр недоступен");
   int before=requests;
   for(int n=0;n<1000;n++)panel.refresh(true);
   assert requests==before && c.jobs.isEmpty();
+  generation++;observer.run();c.jobs.remove().run();
+  assert requests==before+1;deliver(FAILED);c.jobs.remove().run();deliver(FAILED);
+  before=requests;
   button.click();assert retries==1 && requests==before+1;deliver(FAILED);
   ready=false;idle=true;panel.refresh(true);
   ready=true;idle=false;panel.refresh(true);

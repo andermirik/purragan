@@ -25,7 +25,7 @@ public final class CarServiceBroker {
     private static final String CAR="android.car.ICar";
     private static final String REGISTRY="dev.univ.nyanplay.CAR_BROKER";
     private static final File TOKEN=new File("/data/local/tmp/nyanplay-hook/control/car-token");
-    private static CarServiceBroker instance;
+    private static volatile CarServiceBroker instance;
     private final Context context;
     private final Handler worker;
     private final Object lock=new Object();
@@ -124,9 +124,19 @@ public final class CarServiceBroker {
         }
     }
 
-    private void notifyRegistry(int code,Generation generation) throws RemoteException {
+    public static int musicSession(){
+        CarServiceBroker broker=instance;
+        if(broker==null)return 0;
+        Generation generation;
+        synchronized(broker.lock){generation=broker.current;}
+        if(generation==null)return 0;
+        try{return broker.notifyRegistry(3,generation);}
+        catch(Exception unavailable){return 0;}
+    }
+
+    private int notifyRegistry(int code,Generation generation) throws RemoteException {
         IBinder target=registry.target;
-        if(target==null)return;
+        if(target==null)return 0;
         Parcel data=Parcel.obtain(),reply=Parcel.obtain();
         try {
             data.writeInterfaceToken(REGISTRY);
@@ -135,6 +145,7 @@ public final class CarServiceBroker {
             data.writeStrongBinder(generation.top);
             if(!target.transact(code,data,reply,0))throw new RemoteException("Registry protocol unavailable");
             reply.readException();
+            return code==3?reply.readInt():0;
         } finally {reply.recycle();data.recycle();}
     }
 
@@ -185,7 +196,7 @@ public final class CarServiceBroker {
         final boolean targetCar;
         boolean bound;
         Connection connection;
-        IBinder target;
+        volatile IBinder target;
         IBinder.DeathRecipient death;
         Binding(boolean targetCar){this.targetCar=targetCar;}
         void bind() {

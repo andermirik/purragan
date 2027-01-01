@@ -166,6 +166,13 @@ final class CarServiceAdapter implements AutoCloseable {
         if(rejected!=null)throw rejected;
     }
 
+    static boolean registered(int protocol,String token,IBinder relay) {
+        synchronized(LOCK){
+            Shared owner=authenticated(protocol,token);
+            return connected(owner) && owner.session.relay.equals(relay);
+        }
+    }
+
     static void invalidate(int protocol,String token,IBinder relay) {
         Shared current;
         synchronized(LOCK){current=authenticated(protocol,token);}
@@ -284,11 +291,11 @@ final class CarServiceAdapter implements AutoCloseable {
             death=()->lost(owner,relay);
         }
         synchronized Object manager(String name)throws Exception {
-            boolean inputName="input".equals(name)||"wt_car_input".equals(name)||"car_inputkey".equals(name);
+            boolean inputName="input".equals(name)||"wt_car_input".equals(name);
             if(inputName && input!=null)return input;
             Object value=car.getCarManager(name);
-            // This OEM server calls the input binder car_inputkey, while its
-            // SDK factory recognizes input/wt_car_input. Preserve both APIs.
+            // car_inputkey has its own SDK factory and callback interface.
+            // Only use the legacy alias fallback for callers of the legacy API.
             if(value==null && inputName) {
                 if(input==null) {
                     IBinder binder=remote.getCarService("car_inputkey");

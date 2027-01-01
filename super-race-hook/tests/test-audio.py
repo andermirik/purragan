@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as temporary:
     original = originals()
     for source, target, gain in [('sai_in.wav', 'race-in.wav', 10),
                                   ('sai_out.wav', 'race-out.wav', 0)]:
+        assert (directory / target).read_bytes() == (Path(__file__).resolve().parents[1] / 'sounds' / target).read_bytes()
         before, samples = read(original[source])
         after, output = read((directory / target).read_bytes())
         assert before.framerate == after.framerate == 48000

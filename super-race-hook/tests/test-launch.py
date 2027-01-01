@@ -27,7 +27,7 @@ class LauncherTest(unittest.TestCase):
         self.events = self.base / 'events'
         self.events.write_text('')
         self.settings = dict(uid=0, pid=4567, hash=EXPECTED, fingerprint='1:2:100:1000',
-                             fail=False, state=True, version=9)
+                             fail=False, state=True, version=10)
         self.config.write_text(json.dumps(self.settings))
         self.boot = '11111111-2222-3333-4444-555555555555'
         boot = self.proc / 'sys/kernel/random/boot_id'

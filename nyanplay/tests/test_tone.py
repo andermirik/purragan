@@ -38,6 +38,7 @@ class BluetoothEqService extends Context implements ProBinding.Host,ProBinding.E
  boolean getBoolean(String key,boolean fallback){assert key.equals(TONE)&&fallback;return option;}
  Object getContentResolver(){return this;}
  final Worker worker=new Worker();
+ static class Tap {int closes;void close(){closes++;}} final Tap spectrum=new Tap();
  final ProBinding binding=new ProBinding();
  boolean on=true,option=true,wifi,legacy,broken,lost;
  int generation=1,reads,writes,opens,closed,retries,reports;
@@ -73,7 +74,7 @@ class BluetoothEqService extends Context implements ProBinding.Host,ProBinding.E
   for(int n=0;n<1000;n++)refreshTone();
   assert first==writes && worker.jobs.size()==1;
   binding.release();worker.finish();
-  assert boundToken<0 && !ramping && worker.jobs.isEmpty();
+  assert spectrum.closes>0 && boundToken<0 && !ramping && worker.jobs.isEmpty();
   reads=opens=closed=0;
   bind();worker.finish();
   assert actual.same(target.compensated(8)) && toneStatus(this).contains("+4 дБ");

@@ -46,11 +46,11 @@ public class Path {
 }''',
 'android.graphics.Canvas': '''
 public class Canvas {
- public int steps,lines,stack,places;public float pane;
+ public int steps,lines,stack,places;public float pane,mid;
  public void save(){stack++;} public void restore(){stack--;}
  public void translate(float... n){} public void scale(float... n){} public void rotate(float... n){}
  public void clipPath(Path path){} public void drawPath(Path p,Paint b){}
- public void drawLine(float a,float b,float c,float d,Paint p){lines++;}
+ public void drawLine(float a,float b,float c,float d,Paint p){lines++;if(a==100)mid=d-b;}
  public void drawCircle(float x,float y,float r,Paint p){if(y==25 && p.color==0xff9edbff)steps++;}
  public void drawRect(float a,float b,float c,float d,Paint p){pane=b;}
  public void drawRoundRect(float a,float b,float c,float d,float r,float s,Paint p){
@@ -120,13 +120,12 @@ public class TextView extends android.view.View {
  public void setTextSize(int n,float size){} public void setTypeface(Object t){}
  public void setIncludeFontPadding(boolean b){} public void setMaxWidth(int n){}
 }''',
-'android.widget.ProgressBar': '''
-public class ProgressBar extends android.view.View {
- public ProgressBar(android.content.Context c){super(c);}
- public void setIndeterminateTintList(Object o){}
-}''',
+'android.view.animation.LinearInterpolator': 'public class LinearInterpolator {}',
 'android.animation.ValueAnimator': '''
 public class ValueAnimator {
+ public static final int INFINITE=-1;
+ public void setInterpolator(Object value){}
+ public void setRepeatCount(int n){assert n==INFINITE;}
  public static ValueAnimator latest;public boolean cancelled;public static boolean enabled=true;
  public static ValueAnimator ofFloat(float... n){return latest=new ValueAnimator();}
  public static boolean areAnimatorsEnabled(){return enabled;}
@@ -171,17 +170,28 @@ public class IslandTest {
   assert island.question("Какое окно открыть?",false,four,selected::add);
   inspect(wm);
   assert (wm.flags&FLAG_NOT_TOUCHABLE)==0 && (wm.flags&FLAG_NOT_TOUCH_MODAL)!=0;
-  assert answers.size()==4 && labels.size()==1 && meter.visibility==View.INVISIBLE;
+  assert answers.size()==4 && labels.size()==1 && meter.visibility==View.VISIBLE;
+  ValueAnimator prompt=ValueAnimator.latest;
+  assert meter.draw().lines==11;
+  float mid=meter.draw().mid;
+  prompt.tick(.5f);assert mid>meter.draw().mid;
+  prompt.tick(1f);assert mid==meter.draw().mid;
   for(int i=0;i<four.length;i++)assert four[i].equals(answers.get(i).text);
   assert answers.get(0).parent==answers.get(1).parent && answers.get(1).parent!=answers.get(2).parent;
   View old=answers.get(0),original=meter;
   island.listening();island.level(.8f);inspect(wm);
-  assert answers.get(0)==old && meter==original && meter.visibility==View.VISIBLE && meter.invalidations==1;
+  assert answers.get(0)==old && meter==original && meter.visibility==View.VISIBLE && prompt.cancelled && meter.draw().lines>20;
   assert wm.changes==2;
   assert island.question("Левое или правое?",true,new String[]{"Левое","Правое"},selected::add);
   inspect(wm);assert answers.size()==2 && labels.size()==2;
   old.performClick();assert selected.isEmpty();
   answers.get(1).performClick();answers.get(0).performClick();assert selected.equals(Arrays.asList(1));
+  island.pending("wheel:on");inspect(wm);assert labels.equals(Arrays.asList("Обогрев руля → вкл…"));
+  island.pending("seat:driver:off");inspect(wm);assert labels.equals(Arrays.asList("Подогрев · Водитель → выкл…"));
+  island.pending("delta:2");inspect(wm);assert labels.equals(Arrays.asList("Температура…"));
+  island.pending("fan_delta:-1 window:driver:open");inspect(wm);
+  assert labels.equals(Arrays.asList("Вентилятор  +1…"));
+  island.pending("window:unknown:invalid");inspect(wm);assert labels.equals(Arrays.asList("Окна…"));
   assert island.message("Готово") && (wm.flags&FLAG_NOT_TOUCHABLE)!=0;
   assert island.question("Какое окно открыть?",false,four,selected::add);
   inspect(wm);answers.get(3).performClick();
@@ -192,7 +202,9 @@ public class IslandTest {
   assert !labels.contains("hidden") && labels.contains("Подогрев 3") && labels.contains("Водитель");
   assert labels.contains("Обогрев руля") && labels.contains("Вентиляция") && labels.contains("Выкл.");
   ValueAnimator a=ValueAnimator.latest;
-  a.tick(.2f);assert row.children.get(0).alpha>row.children.get(3).alpha;
+  assert a.getDuration()==240;
+  for(View child:row.children)assert child.alpha>=.7f;
+  a.tick(.2f);assert row.children.get(0).alpha==row.children.get(3).alpha;
   a.tick(1);for(View v:row.children){assert v.alpha==1;v.draw();}
   island.result("wheel:on","ok",true);inspect(wm);
   assert labels.contains("Частично") && labels.contains("Обогрев руля");
@@ -236,15 +248,20 @@ public class IslandTest {
   }
   ValueAnimator interrupted=ValueAnimator.latest;
   interrupted.tick(.5f);
-  assert row.children.get(0).alpha==.5f;
+  assert row.children.get(0).alpha>.8f && row.children.get(0).alpha<1;
   island.processing();assert interrupted.cancelled && row.children.get(0).alpha==1;
   assert island.question("Выбор",false,new String[]{"А","Б","В"},selected::add);
   inspect(wm);assert answers.size()==3;
   answers.get(2).performClick();assert selected.equals(Arrays.asList(1,3,2));
-  island.hide();answers.get(2).performClick();assert selected.size()==3 && wm.root==null;
+  ValueAnimator lastPrompt=ValueAnimator.latest;
+  island.hide();assert lastPrompt.cancelled;answers.get(2).performClick();assert selected.size()==3 && wm.root==null;
   ValueAnimator.enabled=false;
+  island.processing();inspect(wm);assert meter.draw().lines==11;
+  assert island.question("Без анимации",false,four,selected::add);
+  inspect(wm);assert meter.draw().lines==11;
+  island.listening();assert meter.draw().lines>20;
   island.result("window:all:100","Выполнено действий · 4");inspect(wm);
-  assert ValueAnimator.latest==interrupted && labels.equals(Arrays.asList("Открыто на 100%"));
+  assert ValueAnimator.latest==lastPrompt && labels.equals(Arrays.asList("Открыто на 100%"));
   assert row.children.get(0).alpha==1 && row.children.get(0).draw().pane==36;
   island.processing();wm.fail=true;
   assert !island.question("Какое окно открыть?",false,four,selected::add) && wm.root==null;

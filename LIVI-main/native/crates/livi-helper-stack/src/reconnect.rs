@@ -64,8 +64,11 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
     let mut next_try: HashMap<String, Instant> = HashMap::new();
     let mut stale_since: HashMap<String, Instant> = HashMap::new();
 
+    let mut immediate = cfg!(target_os = "android");
     while radio.alive() {
-        tokio::time::sleep(FAST_INTERVAL).await;
+        if !std::mem::take(&mut immediate) {
+            tokio::time::sleep(FAST_INTERVAL).await;
+        }
         let targets: Vec<_> = state
             .reconnect_targets()
             .into_iter()

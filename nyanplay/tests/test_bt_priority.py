@@ -136,6 +136,7 @@ class DeviceShell {
 }''',
     'dev/univ/nyanplay/PlaySettings.java': '''package dev.univ.nyanplay;
 class VoiceHints {static void attach(Object c){}}
+class PhoneKey {void start(Object c,java.util.concurrent.Executor e){} void stop(){}}
 class VoiceStock {static boolean hintsHeld(Object c){return false;}}
 class LocalWifiService {static int watches;static void watch(Object c){watches++;}}
 class PlaySettings {

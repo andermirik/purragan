@@ -11,7 +11,7 @@ import static dev.univ.nyanui.NyanHome.*;
 /** One contextual action and one outstanding request. Never queue audio. */
 final class SpectrumPanel implements Runnable {
     static final int PERMISSION=72;
-    private static final String KEY="bt_eq_spectrum";
+    static final String KEY="bt_eq_spectrum";
     private final PlaySettings host;
     private final BluetoothEqEditor editor;
     private final SharedPreferences prefs;
@@ -19,8 +19,9 @@ final class SpectrumPanel implements Runnable {
     private final Rect visible=new Rect();
     private BluetoothEqService source;
     private SpectrumTap.Frame frame;
-    private boolean failed,enabled,showing,receiving,denied;
+    private boolean retried,failed,enabled,showing,receiving,denied;
     private Boolean permission;
+    private int generation=-1;
 
     SpectrumPanel(PlaySettings host,BluetoothEqEditor editor,SharedPreferences prefs){
         this.host=host;
@@ -59,8 +60,9 @@ final class SpectrumPanel implements Runnable {
     }
     private void choose(boolean requested){
         enabled=requested;
-        failed=false;
+        retried=failed=false;
         prefs.edit().putBoolean(KEY,enabled).apply();
+        BluetoothEqService.updateSpectrum();
         refresh(showing);
     }
     private boolean visible(){
@@ -84,6 +86,7 @@ final class SpectrumPanel implements Runnable {
         if(!onScreen && !showing)return;
         if(showing!=onScreen){
             permission=null;
+            retried=failed=false;
             showing=onScreen;
             BluetoothEqService.observe(listener,showing);
             editor.curve.removeCallbacks(changed);
@@ -91,9 +94,15 @@ final class SpectrumPanel implements Runnable {
         if(!showing){stop();return;}
         boolean online=BluetoothEqService.confirmed(host);
         if(online && permission==null)allowed();
-        if(BluetoothEqService.idle())failed=false;
+        BluetoothEqService live=online?BluetoothEqService.activeMusic():null;
+        int token=live==null?-1:live.spectrumGeneration();
+        if(generation!=token){
+            generation=token;
+            retried=failed=false;
+            if(source!=null)stop();
+        }
         boolean on=online && permission && enabled && !failed;
-        BluetoothEqService next=on && visible()?BluetoothEqService.spectrumSource():null;
+        BluetoothEqService next=on && visible()?live:null;
         if(next!=source){
             stop();
             if(next!=null){
@@ -133,16 +142,22 @@ final class SpectrumPanel implements Runnable {
     }
 
     @Override public void run(){
-        if(!visible() || source==null || source!=BluetoothEqService.spectrumSource()){stop();return;}
+        if(!visible() || source==null || source!=BluetoothEqService.activeMusic()){stop();return;}
         if(!source.spectrumFrame(frame,this::render))stop();
     }
     private void render(SpectrumTap.Result result){
-        if(!visible() || source==null || source!=BluetoothEqService.spectrumSource()){stop();return;}
+        if(!visible() || source==null || source!=BluetoothEqService.activeMusic()){stop();return;}
         if(result==SpectrumTap.Result.FAILED){
-            failed=allowed();
+            if(allowed() && !retried){
+                retried=true;
+                editor.curve.postDelayed(this,350);
+                return;
+            }
+            failed=permission;
             refresh(true);
             return;
         }
+        if(result==SpectrumTap.Result.DATA)retried=false;
         boolean data=result==SpectrumTap.Result.DATA;
         if(data)editor.curve.spectrum(frame);
         else editor.curve.clearSpectrum();

@@ -22,13 +22,60 @@ public final class LocalWifiService extends Service {
     private static volatile boolean watching;
     private static final String SHUTDOWN_HU="android.intent.action.ACTION_SHUTDOWN_HU";
     private SharedPreferences startupPreferences;
+    // A sticky service can be recreated between the IPO broadcast and display wake.
+    private static final String PENDING="opening_since";
+    static void pending(Context c,long since){
+        SharedPreferences.Editor editor=c.getSharedPreferences(STORE,0).edit();
+        if(since<0)editor.remove(PENDING);
+        else editor.putLong(PENDING,since).putInt("opening_boot",Settings.Global.getInt(c.getContentResolver(),"boot_count",-1));
+        editor.apply();
+    }
+    static long pending(Context c){
+        SharedPreferences prefs=c.getSharedPreferences(STORE,0);
+        long since=prefs.getLong(PENDING,-1);
+        if(since<0)return -1;
+        long age=SystemClock.elapsedRealtime()-since;
+        if(age>=0 && prefs.getInt("opening_boot",-2)==Settings.Global.getInt(c.getContentResolver(),"boot_count",-1))
+            return since;
+        pending(c,-1);
+        return -1;
+    }
+    static boolean pairedBoot(Context c,boolean hu,boolean completed){
+        SharedPreferences prefs=c.getSharedPreferences(STORE,0);
+        int boot=Settings.Global.getInt(c.getContentResolver(),"boot_count",-1);
+        boolean paired=completed && prefs.getInt("hu_completion_boot",-2)==boot;
+        if(hu)prefs.edit().putInt("hu_completion_boot",boot).apply();
+        return paired;
+    }
+    static void clearBootPair(Context c){
+        c.getSharedPreferences(STORE,0).edit().remove("hu_completion_boot").apply();
+    }
+    static boolean interactive(Context c){return c.getSystemService(PowerManager.class).isInteractive();}
+
+    private static final String WAIT_WAKE="waiting_for_hu_wake";
+    static void coldBoot(Context app){
+        app.getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE).edit().remove(WAIT_WAKE).apply();
+    }
+    private final Handler wakeTimer=new Handler(Looper.getMainLooper());
+    private final Runnable screenWake=()->{
+        if(startupPreferences.getBoolean(WAIT_WAKE,false))
+            this.wakeReceiver.onReceive(this,new Intent(BootReceiver.ACTION_BOOT_HU));
+    };
     private final BroadcastReceiver wakeReceiver=new BroadcastReceiver() {
         @Override public void onReceive(Context c,Intent intent) {
             String action=intent.getAction();
-            if(SHUTDOWN_HU.equals(action)) {
+            wakeTimer.removeCallbacks(screenWake);
+            if(Intent.ACTION_SCREEN_ON.equals(action)){
+                BootReceiver.screenOn(LocalWifiService.this);
+                if(startupPreferences.getBoolean(WAIT_WAKE,false))wakeTimer.postDelayed(screenWake,1500);
+            } else if(SHUTDOWN_HU.equals(action)) {
+                startupPreferences.edit().putBoolean(WAIT_WAKE,true).apply();
                 BootReceiver.powerOff();
+                pending(LocalWifiService.this,-1);
+                clearBootPair(LocalWifiService.this);
                 bootNote(LocalWifiService.this,"ГУ выключено, следующего сигнала включения пока нет");
             } else if(BootReceiver.ACTION_BOOT_HU.equals(action)) {
+                startupPreferences.edit().remove(WAIT_WAKE).apply();
                 VoiceHints.attach(LocalWifiService.this);
                 if(PlaySettings.boot(LocalWifiService.this) || InternetSession.active(LocalWifiService.this))
                     new BootReceiver().onReceive(LocalWifiService.this,intent);
@@ -38,8 +85,10 @@ public final class LocalWifiService extends Service {
         }
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener startupListener=(prefs,key)->{
+        if(WAIT_WAKE.equals(key) && !prefs.contains(WAIT_WAKE))wakeTimer.removeCallbacks(screenWake);
         if("boot".equals(key) && !PlaySettings.boot(this)) {
             BootReceiver.cancelOpening();
+            pending(this,-1);
             bootNote(this,"Автооткрытие выключено");
             if(!isBusy())stopIdle(0);
         }
@@ -64,6 +113,7 @@ public final class LocalWifiService extends Service {
         startupPreferences.registerOnSharedPreferenceChangeListener(startupListener);
         IntentFilter filter=new IntentFilter(BootReceiver.ACTION_BOOT_HU);
         filter.addAction(SHUTDOWN_HU);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
         // The OEM sends these only to registered receivers, from system_server.
         registerReceiver(wakeReceiver,filter,android.Manifest.permission.REBOOT,null);
     }
@@ -93,6 +143,7 @@ public final class LocalWifiService extends Service {
         internetGeneration++;
         internetSwitching=false;
         watching=false;
+        wakeTimer.removeCallbacks(screenWake);
         unregisterReceiver(wakeReceiver);
         startupPreferences.unregisterOnSharedPreferenceChangeListener(startupListener);
         super.onDestroy();
@@ -291,7 +342,11 @@ public final class LocalWifiService extends Service {
             return START_STICKY;
         }
         if(watch) {
-            if(intent==null)VoiceHints.attach(this);
+            if(intent==null){
+                VoiceHints.attach(this);
+                if(getSystemService(PowerManager.class).isInteractive())
+                    wakeReceiver.onReceive(this,new Intent(Intent.ACTION_SCREEN_ON));
+            }
             if(!watching && !isBusy())stopIdle(id);
             return watching?START_STICKY:START_NOT_STICKY;
         }

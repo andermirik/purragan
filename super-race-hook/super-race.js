@@ -57,8 +57,11 @@ function createRaceOverlay(Java, context, notify) {
     }
     function failed(player, message) {
         if (!same(player)) return;
+        const retry = current.session > 0 && !current.started;
+        const entering = current.entering;
         stop('error');
-        update('error', message);
+        if (retry) overlayPlayer.start(entering, false);
+        else update('error', message);
     }
     function check(token) {
         Java.perform(function () {
@@ -79,6 +82,7 @@ function createRaceOverlay(Java, context, notify) {
             try {
                 if (!allowed()) { stop('interrupted'); return; }
                 player.start();
+                current.started = true;
                 update('started'); // Android start is not proof of audible hardware mixing.
                 check(epoch);
             } catch (_) { failed(player, 'Cannot start overlay player'); }
@@ -97,53 +101,65 @@ function createRaceOverlay(Java, context, notify) {
             return true;
         }}
     });
-    return {
+    const overlayPlayer = {
         stop: stop,
-        start: function (entering) {
+        start: function (entering, share = true) {
             stop('replaced');
             const token = epoch;
-            Java.scheduleOnMainThread(function () {
+            // Do the optional Binder lookup off the vehicle UI thread.
+            setImmediate(() => Java.perform(function () {
                 if (token !== epoch) return;
-                let fd = null;
-                let player = null;
-                try {
-                    if (!allowed()) { update('skipped'); return; }
-                    player = MediaPlayer.$new();
-                    current = {player: player, prepared: Prepared.$new(),
-                        completed: Completed.$new(), error: ErrorListener.$new()};
-                    // USAGE_MEDIA + CONTENT_TYPE_MUSIC match the existing music bus.
-                    // USAGE_ASSISTANCE_SONIFICATION would select the separate system-sound bus.
-                    const attrs = Attributes.$new().setUsage(1).setContentType(2).build();
-                    player.setAudioAttributes(attrs);
-                    player.setVolume(1.0, 1.0);
-                    player.setLooping(false);
-                    player.setOnPreparedListener(current.prepared);
-                    player.setOnCompletionListener(current.completed);
-                    player.setOnErrorListener(current.error);
-                    // Build-time copies remove OEM leading silence; entry alone has extra gain and soft peak limiting.
-                    const path = '/data/local/tmp/nyanplay-hook/' + (entering ? 'race-in.wav' : 'race-out.wav');
-                    const length = JavaFile.$new(path).length();
-                    fd = Input.$new(path);
-                    player.setDataSource.overload('java.io.FileDescriptor', 'long', 'long')
-                        .call(player, fd.getFD(), 0, length);
-                    player.prepareAsync();
-                    update('preparing');
-                    deadline = setTimeout(function () {
-                        if (token !== epoch) return;
-                        Java.perform(function () { stop('timeout'); });
-                    }, entering ? 7500 : 5000);
-                } catch (_) {
-                    if (player !== null && same(player)) failed(player, 'Cannot prepare overlay player');
-                    else update('error', 'Cannot prepare overlay player');
-                } finally {
-                    if (fd !== null) {
-                        try { fd.close(); }
-                        catch (_) { update('error', 'Cannot close overlay asset'); }
-                    }
+                let session = 0;
+                if (share) {
+                    try { session = Java.use('dev.univ.nyanplay.car.CarServiceBroker').musicSession(); }
+                    catch (_) { /* A standalone overlay has no car broker. */ }
                 }
-            });
+                Java.scheduleOnMainThread(() => prepare(token, entering, session));
+            }));
         }
     };
+    function prepare(token, entering, session) {
+        if (token !== epoch) return;
+        let fd = null;
+        let player = null;
+        try {
+            if (!allowed()) { update('skipped'); return; }
+            player = MediaPlayer.$new();
+            current = {player: player, session, entering, started: false, prepared: Prepared.$new(),
+                completed: Completed.$new(), error: ErrorListener.$new()};
+            // USAGE_MEDIA + CONTENT_TYPE_MUSIC match the existing music bus.
+            // USAGE_ASSISTANCE_SONIFICATION would select the separate system-sound bus.
+            const attrs = Attributes.$new().setUsage(1).setContentType(2).build();
+            if (session > 0) player.setAudioSessionId(session);
+            player.setAudioAttributes(attrs);
+            player.setVolume(1.0, 1.0);
+            player.setLooping(false);
+            player.setOnPreparedListener(current.prepared);
+            player.setOnCompletionListener(current.completed);
+            player.setOnErrorListener(current.error);
+            // Build-time copies remove OEM leading silence; entry alone has extra gain and soft peak limiting.
+            const path = '/data/local/tmp/nyanplay-hook/' + (entering ? 'race-in.wav' : 'race-out.wav');
+            const length = JavaFile.$new(path).length();
+            fd = Input.$new(path);
+            player.setDataSource.overload('java.io.FileDescriptor', 'long', 'long')
+                .call(player, fd.getFD(), 0, length);
+            player.prepareAsync();
+            update('preparing');
+            deadline = setTimeout(function () {
+                if (token !== epoch) return;
+                Java.perform(function () { stop('timeout'); });
+            }, entering ? 7500 : 5000);
+        } catch (_) {
+            if (player !== null && same(player)) failed(player, 'Cannot prepare overlay player');
+            else update('error', 'Cannot prepare overlay player');
+        } finally {
+            if (fd !== null) {
+                try { fd.close(); }
+                catch (_) { update('error', 'Cannot close overlay asset'); }
+            }
+        }
+    }
+    return overlayPlayer;
 }
 // End overlay player.
 
@@ -154,7 +170,7 @@ function saveStatus(error = null) {
     const root = '/data/local/tmp/nyanplay-hook/control/';
     try {
         const status = JSON.stringify({
-            pid: Process.id, hookVersion: 9, ready: ready,
+            pid: Process.id, hookVersion: 10, ready: ready,
             enabled: enabled, transition: ownsTransition, error: error,
             raceSound: raceSound, toneState: toneState, toneError: toneError
         });

@@ -188,7 +188,11 @@ final class RaceAudio {
             if(protect==blocked){followTracks();return;}
             blocked=protect;
             followTracks();
-            if(ready)publishPlayback();
+            if(ready){
+                boolean playing=playingNow();
+                tracks.protection(protect,playing);
+                publish(playing);
+            }
         }
         IBinder source,music;
         BluetoothDevice phone;

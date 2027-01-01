@@ -11,7 +11,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.util.LinkedHashMap;
 import java.util.function.IntConsumer;
@@ -53,8 +52,12 @@ final class VoiceIsland {
 
     private int px(int n){return Math.round(n*scale);}
 
-    private void clear(){
+    private void stopMotion(){
         if(reveal!=null){reveal.cancel();reveal=null;}
+    }
+
+    private void clear(){
+        stopMotion();
         question=null;
         meter=null;
         row.removeAllViews();
@@ -90,7 +93,9 @@ final class VoiceIsland {
 
     void listening(){
         if(question!=null){
-            meter.setVisibility(View.VISIBLE);
+            stopMotion();
+            meter.waiting=false;
+            meter.invalidate();
             return;
         }
         clear();
@@ -105,10 +110,28 @@ final class VoiceIsland {
 
     void processing(){
         clear();
-        ProgressBar spinner=new ProgressBar(row.getContext());
-        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
-        row.addView(spinner,px(40),px(40));
-        show(false);
+        waitingMeter(row);
+        if(show(false))animateWait();
+    }
+
+    private void waitingMeter(LinearLayout parent){
+        meter=new Meter(row.getContext());
+        meter.waiting=true;
+        parent.addView(meter,px(100),px(34));
+    }
+
+    private void animateWait(){
+        if(!ValueAnimator.areAnimatorsEnabled())return;
+        Meter target=meter;
+        reveal=ValueAnimator.ofFloat(0,1);
+        reveal.setDuration(960);
+        reveal.setInterpolator(new android.view.animation.LinearInterpolator());
+        reveal.setRepeatCount(ValueAnimator.INFINITE);
+        reveal.addUpdateListener(animation->{
+            target.phase=animation.getAnimatedFraction();
+            target.invalidate();
+        });
+        reveal.start();
     }
 
     boolean message(String text){
@@ -145,10 +168,8 @@ final class VoiceIsland {
         }
         LinearLayout header=new LinearLayout(context);
         header.setGravity(Gravity.CENTER);
-        // Reserve the meter while the prompt plays. Answers stay under the finger.
-        meter=new Meter(context);
-        meter.setVisibility(View.INVISIBLE);
-        header.addView(meter,px(100),px(34));
+        // Keep the touch targets fixed when the microphone opens.
+        waitingMeter(header);
         TextView prompt=title(text,25);
         prompt.setMaxWidth(px(600));
         prompt.setPadding(px(16),px(8),0,px(8));
@@ -176,7 +197,9 @@ final class VoiceIsland {
         }
         question=panel;
         row.addView(panel);
-        return show(choices.length>0);
+        if(!show(choices.length>0))return false;
+        animateWait();
+        return true;
     }
 
     private void label(String text){
@@ -184,6 +207,50 @@ final class VoiceIsland {
         title.setMaxWidth(px(560));
         if(row.getChildCount()>0)title.setPadding(px(20),0,0,0);
         row.addView(title);
+    }
+
+    // Only the subject is known before dispatch. Relative levels and even
+    // availability are resolved by the adapter against live vehicle state.
+    void pending(String packet){
+        String[] commands=packet.split(" ");
+        String[] parts=commands[0].split(":");
+        String kind=parts[0];
+        String value=parts[parts.length-1];
+        String subject;
+        switch(kind){
+            case "status":subject="Состояние автомобиля";break;
+            case "window":subject="Окна";break;
+            case "seat":
+                int region=parts.length==3?VoiceNluQuestion.region(parts[1]):0;
+                subject=region==0?"Подогрев кресла":"Подогрев · "+VoiceNluQuestion.seatLabel(region);
+                break;
+            case "camera":subject="Камера";break;
+            case "carplay":subject="CarPlay";break;
+            case "spoiler":subject="Спойлер";break;
+            case "shade":subject="Шторка";break;
+            default:
+                if(kind.equals("delta"))kind="climate";
+                if(kind.equals("fan_delta"))kind="fan";
+                Glyph glyph=new Glyph(row.getContext(),kind,parts[parts.length-1]);
+                if(parts.length==3)glyph.places=VoiceNluQuestion.region(parts[1]);
+                glyph.describe();
+                subject=glyph.caption;
+        }
+        if(subject!=null){
+            if(value.equals("on"))subject+=" → вкл";
+            else if(value.equals("off"))subject+=" → выкл";
+            else if(value.equals("up"))subject+=" → поднять";
+            else if(value.equals("down"))subject+=" → опустить";
+            else if(value.equals("open"))subject+=" → открыть";
+            else if(value.equals("close"))subject+=" → закрыть";
+            else if(kind.equals("window") && value.matches("[0-9]+"))subject+=" → "+value+"%";
+            else if(parts[0].equals("climate"))subject+=" → "+value.replace('.',',')+" °C";
+        }
+        String more=commands.length>1?"  +"+(commands.length-1):"";
+        clear();
+        waitingMeter(row);
+        label(subject==null?"Проверяю команду…":subject+more+"…");
+        if(show(false))animateWait();
     }
 
     void result(String packet,String text){result(packet,text,false);}
@@ -246,7 +313,6 @@ final class VoiceIsland {
                 if(glyph.tone==OFF)detail.setTextColor(0xffc7c7cc);
                 copy.addView(caption,WRAP_CONTENT,WRAP_CONTENT);
                 copy.addView(detail,WRAP_CONTENT,WRAP_CONTENT);
-                glyph.copy=copy;
                 row.addView(copy);
             }
         }
@@ -262,21 +328,20 @@ final class VoiceIsland {
         if(!show(false) || icons.isEmpty() || !ValueAnimator.areAnimatorsEnabled())return;
         // One finite animation for the whole packet, independent of the microphone.
         reveal=ValueAnimator.ofFloat(0,1);
-        reveal.setDuration(480+80L*(icons.size()-1));
+        reveal.setDuration(240);
         reveal.addUpdateListener(animation->{
-            float time=animation.getAnimatedFraction()*animation.getDuration();
-            for(Glyph glyph:icons.values()){
-                glyph.enter(Math.min(1,Math.max(0,time/480f)));
-                time-=80;
-            }
+            float fraction=animation.getAnimatedFraction();
+            for(Glyph glyph:icons.values())glyph.enter(fraction);
         });
         reveal.start();
     }
 
-    /** Redraw only on incoming samples, with no background timer. */
+    /** Amber is waiting. The white microphone uses real samples only. */
     private static final class Meter extends View {
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float[] history=new float[27];
+        private boolean waiting;
+        private float phase;
         Meter(Context context){
             super(context);
             p.setColor(Color.WHITE);
@@ -291,6 +356,20 @@ final class VoiceIsland {
         @Override protected void onDraw(Canvas c){
             c.save();
             c.scale(getWidth()/200f,getHeight()/62f);
+            if(waiting){
+                p.setColor(WARM);
+                p.setStrokeWidth(7);
+                for(int i=-5;i<=5;i++){
+                    float x=100+16*i;
+                    float envelope=1-i*i/30f;
+                    float pulse=(float)Math.cos(2*Math.PI*(phase-i*.095));
+                    float dy=3+envelope*(12+9*pulse);
+                    c.drawLine(x,31-dy,x,31+dy,p);
+                }
+                c.restore();
+                return;
+            }
+            p.setColor(Color.WHITE);
             p.setStrokeWidth(3.2f);
             c.drawRoundRect(9,14,23,36,7,7,p);
             c.drawArc(4,17,28,41,0,180,false,p);
@@ -311,7 +390,6 @@ final class VoiceIsland {
         private final Path path=new Path();
         private final int tone;
         private String caption,detail;
-        private View copy;
         private int places;
         private float progress=1;
 
@@ -366,14 +444,12 @@ final class VoiceIsland {
         }
 
         void enter(float amount){
-            if(progress==amount)return;
-            progress=amount;
-            setAlpha(amount);
-            setTranslationY((1-amount)*getHeight()*.12f);
-            if(copy!=null){
-                copy.setAlpha(amount);
-                copy.setTranslationY((1-amount)*getHeight()*.12f);
-            }
+            // Labels are fully visible from frame zero, even in long packets.
+            float next=.72f+.28f*amount;
+            if(progress==next)return;
+            progress=next;
+            setAlpha(progress);
+            setTranslationY((1-amount)*getHeight()*.06f);
             invalidate();
         }
 

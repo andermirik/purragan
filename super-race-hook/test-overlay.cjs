@@ -29,6 +29,7 @@ const context = {
 function player() {
     const p={releases:0,starts:0,attrs:null,loop:null,volume:null,
         equals(other){return this===other;},
+        setAudioSessionId(id){assert(!this.preparing);this.session=id;if(id===99)throw Error('denied');},
         setAudioAttributes(a){this.attrs=a;},
         setVolume(a,b){this.volume=[a,b];},
         setLooping(v){this.loop=v;},
@@ -68,6 +69,7 @@ const Java = {
     scheduleOnMainThread(task){if(queue)queue.push(task);else task();},
     perform(task){task();},
 };
+state.setImmediate = task => task();
 vm.createContext(state);
 vm.runInContext(source.slice(start,end)+'\nthis.factory=createRaceOverlay;',state);
 const overlay=state.factory(Java,context,(...report)=>reports.push(report));
@@ -98,4 +100,13 @@ assert.equal(disabling.releases,1);disabling.prepared.onPrepared(disabling);asse
 queue=[];overlay.start(true);overlay.stop('disabled');const queuedCount=players.length;
 for(const task of queue.splice(0))task();queue=null;assert.equal(players.length,queuedCount);
 assert.equal(timers.size,0);
+let session=42;
+classes['dev.univ.nyanplay.car.CarServiceBroker']={musicSession(){return session;}};
+overlay.start(true);const shared=players.at(-1);assert.equal(shared.session,42);
+shared.error.onError(shared,1,0);assert.equal(shared.releases,1);
+assert.equal(players.at(-1).session,undefined);
+session=99;overlay.start(false);assert.equal(players.at(-2).releases,1);
+const ordinary=players.at(-1);assert.equal(ordinary.session,undefined);
+ordinary.prepared.onPrepared(ordinary);assert.equal(ordinary.starts,1);
+overlay.stop();assert.equal(timers.size,0);
 console.log('OK overlay media attributes, no focus/source changes, enter/exit replacement, stale callbacks, cancellation, calls, TTS, route, error and timeout');

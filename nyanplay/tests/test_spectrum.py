@@ -4,13 +4,13 @@ import tempfile,subprocess
 service=Path('BluetoothEqService.java').read_text()
 bridge=service[service.index('    private final SpectrumTap spectrum='):service.index('    private final HandlerThread thread=')]
 assert service.index('spectrum.close();',service.index('private void check(int token')) < service.index('binding.attach(')
-assert 'finally{service.spectrum.afterInspection();}' in service
+assert 'finally{service.spectrum.afterInspection();updateSpectrum();}' in service
 files={
 'android/util/Log.java':'''package android.util;
 public class Log { public static int w(String tag,String reason){return 0;} }''',
 'android/media/audiofx/Visualizer.java':'''package android.media.audiofx;
 public class Visualizer {
- public static final int SUCCESS=0,SCALING_MODE_AS_PLAYED=1;
+ public static final int SUCCESS=0,SCALING_MODE_NORMALIZED=0;
  public static int opens,closes,reads,session,rate=44100000;
  public static boolean busy,denied,broken;
  public static byte[] signal=new byte[1024];
@@ -18,7 +18,7 @@ public class Visualizer {
  public static int[] getCaptureSizeRange(){return new int[]{128,1024};}
  public int getSamplingRate(){return rate;}
  public int setCaptureSize(int n){assert n==1024;return 0;}
- public int setScalingMode(int mode){assert mode==1;return 0;}
+ public int setScalingMode(int mode){assert mode==0;return 0;}
  public boolean getEnabled(){return busy;}
  public int setEnabled(boolean on){assert on && !busy;return 0;}
  public int getFft(byte[] fft){reads++;System.arraycopy(signal,0,fft,0,signal.length);return broken?-1:0;}
@@ -109,16 +109,26 @@ class BluetoothEqService {
   denied=false;broken=true;assert spectrum.read(99,f)==SpectrumTap.Result.FAILED && opens==closes;
   broken=false;
   int previous=delivered;
+  int preReads=reads;
+  assert musicSession()==key;
+  spectrum.warm(key);
+  int warmOpens=opens;
+  for(int i=0;i<1000;i++)spectrum.warm(key);
+  assert opens==warmOpens && reads==preReads;
+
   spectrumFrame(f,this::accept);worker.run();stopSpectrum(f);results.run();worker.run();
-  assert delivered==previous && opens==closes;
+  assert delivered==previous && opens==warmOpens && opens==closes+1;
+  spectrumFrame(new SpectrumTap.Frame(),this::accept);worker.run();results.run();
+  assert opens==warmOpens && delivered==++previous;
+  spectrum.close();assert opens==closes;
   int before=opens;
   f=new SpectrumTap.Frame();
   spectrumFrame(f,this::accept);stopSpectrum(f);worker.run();results.run();
   assert delivered==previous && opens==before;
   f=new SpectrumTap.Frame();
   spectrumFrame(f,v->{assert v==SpectrumTap.Result.WAIT;});generation++;worker.run();results.run();
-  assert opens==before && spectrumSource()==null;
-  boundToken=generation;playback=2;assert spectrumSource()==null;
+  assert opens==before && activeMusic()==null && musicSession()==0;
+  boundToken=generation;playback=2;assert activeMusic()==null;
   assert plot.clear() && !plot.clear();
   System.out.println("OK spectrum: live bins, 1000 frames, compensation, drag, silence, race, stale, permission, diagnostics and release");
  }

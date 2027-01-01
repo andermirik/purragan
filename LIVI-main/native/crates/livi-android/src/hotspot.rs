@@ -51,7 +51,11 @@ pub fn open(request: &ApRequest) -> Result<ApGranted, String> {
     };
     let [iface, ssid, passphrase, frequency] =
         <[String; 4]>::try_from(granted).map_err(|_| "invalid Android network profile")?;
-    link_local(&iface);
+    // Android 9 can already carry CarPlay over the tether's private IPv4.
+    // The wireless helper waits for IPv6 discovery independently in this case.
+    if !livi_helper_stack::net::ipv4_of(&iface).is_some_and(|ip| ip.is_private()) {
+        link_local(&iface);
+    }
     let mut frequency = frequency.parse().unwrap_or_default();
     if frequency == 0 {
         match radio_frequency(&iface) {

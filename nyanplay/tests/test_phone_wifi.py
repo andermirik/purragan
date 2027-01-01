@@ -51,11 +51,12 @@ public class WifiManager {
     long attempt;
     public Intent putExtra(String key,long id){attempt=id;return this;}
     public long getLongExtra(String key,long def){return attempt==0?def:attempt;}
-    boolean returned;public Intent(String a){action=a;}
-    public boolean getBooleanExtra(String key,boolean def){return key.equals("internet_return")?returned:def;}
+    public int mode;public int getIntExtra(String k,int d){return mode;}
+    boolean returned,visible;public Intent(String a){action=a;}
+    public boolean getBooleanExtra(String key,boolean def){return key.endsWith(".visible")?visible:key.equals("internet_return")?returned:def;}
     public int flags; public String action=ACTION_BOOT_COMPLETED;
     public Intent(Context c,Class<?> k){}
-    public Intent putExtra(String name,boolean value){assert value;returned=name.equals("internet_return");return this;}
+    public Intent putExtra(String name,boolean value){assert value;if(name.endsWith(".visible"))visible=value;returned=name.equals("internet_return");return this;}
     android.os.ResultReceiver result;public Intent putExtra(String key,android.os.ResultReceiver r){result=r;return this;}public android.os.ResultReceiver result(){return result;}
     public boolean hasExtra(String k){return result!=null;}
     public android.os.ResultReceiver getParcelableExtra(String k){return result;}
@@ -82,6 +83,8 @@ public class WifiManager {
 'android/os/Handler':'''public class Handler {public Handler(Looper l){} static java.util.List<Runnable> timers=new java.util.ArrayList<>();
  public void postDelayed(Runnable r,int t){timers.add(r);}
  public void removeCallbacks(Runnable r){timers.remove(r);}
+ public static void newest(){timers.remove(timers.size()-1).run();}
+ public static void tick(){timers.remove(0).run();}
  public static void drain(){while(!timers.isEmpty())timers.remove(0).run();}}''',
 'android/os/Looper':'public class Looper {public static Looper getMainLooper(){return null;}}',
 'android/util/Log':'public class Log {public static void i(String k,String s){}}',
@@ -100,7 +103,14 @@ class VoiceService {static int calls;static void sync(Context c){calls++;}}
 class IsgMemory {static int calls;static void sync(Context c){calls++;}}
 class SuperRaceService {static int calls;static void sync(Context c){calls++;}}
 class MainActivity {static boolean hotspot(){return false;}}
-class LocalWifiService {static String note; static void bootNote(Context c,String status){note=status;} static void boot(Context c){c.services++;if(c.denyService)throw new SecurityException();} static void watch(Context c){c.watches++;}}
+class LocalWifiService {
+ static long since=-1;static boolean screen=true;
+ static boolean paired;static boolean pairedBoot(Context c,boolean hu,boolean completed){boolean result=completed&&paired;if(hu)paired=true;return result;}
+ static void clearBootPair(Context c){paired=false;}
+ static boolean interactive(Context c){return screen;}
+ static long pending(Context c){return since;}
+ static void pending(Context c,long time){since=time;}
+ static void coldBoot(Context c){} static String note; static void bootNote(Context c,String status){note=status;} static void boot(Context c){c.services++;if(c.denyService)throw new SecurityException();} static void watch(Context c){c.watches++;}}
 class PlaySettings {
     static boolean local;
     static boolean localWifi(Context c){return local;}
@@ -123,6 +133,7 @@ public class BootTest {
             assert SuperRaceService.calls==1 && VoiceService.calls==1 && IsgMemory.calls==1 && HfpGainService.refresh;
             boolean adb=local&&!phone&&!wired;
             assert c.services==(adb?1:0);
+            if(!wired && boot && action.equals(BootReceiver.ACTION_BOOT_HU))android.os.Handler.newest();
             assert c.launches==(!wired&&boot?1:0);
             assert c.watches==1;
             assert VoiceHints.calls==(Intent.ACTION_BOOT_COMPLETED.equals(action)?1:0);
@@ -177,7 +188,7 @@ public class BootTest {
              case 0: BootReceiver.splash(test,test.requested,true);break;
              case 1: BootReceiver.handoff(test.requested,launch);assert launch.result().getClass()==android.os.ResultReceiver.class;
                 Intent phone=dev.univ.nyanui.OpeningResult.forward(launch,new Intent(test,MainActivity.class));
-                dev.univ.nyanui.OpeningResult.report(phone,true);assert phone.result()==null;break;
+                dev.univ.nyanui.OpeningResult.report(phone,true);assert phone.result()!=null;break;
              case 2: PlaySettings.boot=false;break;
              case 3: InternetSession.held=true;break;
              case 4: android.provider.Settings.Global.state="active";break;
@@ -208,28 +219,110 @@ public class BootTest {
             if(mode==1)assert BootReceiver.openingStatus(test).contains("приёмника");
         }
         android.os.SystemClock.step=0;
-        BootReceiver.powerOff();Context stale=new Context();
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);
+        Context late=new Context();
+        android.provider.Settings.Global.top="";
+        receiver.onReceive(late,new Intent(late,MainActivity.class));
+        android.os.Handler.tick();assert late.launches==1;
+        android.provider.Settings.Global.top="com.iflytek.autofly.launcher/.recommend.RecommendMainActivity";
+        android.os.Handler.drain();assert late.launches==2;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);
+        Context delayedCable=new Context();
+        android.provider.Settings.Global.state="valid";
+        receiver.onReceive(delayedCable,new Intent(delayedCable,MainActivity.class));
+        android.provider.Settings.Global.state="invalid";
+        android.os.Handler.tick();android.os.Handler.tick();assert delayedCable.launches==1;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);Context stale=new Context();
         android.provider.Settings.Global.state="valid";receiver.onReceive(stale,new Intent(stale,MainActivity.class));
         android.provider.Settings.Global.state="invalid";receiver.onReceive(stale,new Intent(stale,MainActivity.class).setAction(BootReceiver.ACTION_BOOT_HU));
-        assert stale.launches==1;
-        Context wake=new Context(); BootReceiver.powerOff();
+        assert stale.launches==0;
+        android.os.Handler.tick();assert stale.launches==1;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);
+        Context ipo=new Context();Intent restart=new Intent(ipo,MainActivity.class);restart.mode=1;
+        LocalWifiService.screen=false;receiver.onReceive(ipo,restart);
+        assert ipo.launches==0 && LocalWifiService.since>=0;
+        LocalWifiService.screen=true;
+        BootReceiver.screenOn(ipo);receiver.onReceive(ipo,new Intent(BootReceiver.ACTION_BOOT_HU));
+        android.provider.Settings.Global.top="com.incall.welscreen/com.incall.activity.WelcomeActivity";
+        android.os.Handler.tick();assert ipo.launches==0;
+        android.provider.Settings.Global.top="com.iflytek.autofly.launcher/.recommend.RecommendMainActivity";
+        android.os.Handler.tick();assert ipo.launches==1 && LocalWifiService.since<0;
+        Intent phone=new Intent(ipo,MainActivity.class);
+        BootReceiver.handoff(ipo.requested,phone);phone.result().send(1,null);
+        android.os.Handler.tick();assert ipo.launches==2;
+        BootReceiver.handoff(ipo.requested,phone);phone.result().send(1,null);
+        android.provider.Settings.Global.top="dev.fio.livi/.LiviActivity";
+        android.os.Handler.drain();assert ipo.launches==2 && LocalWifiService.note.contains("открыто");
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);receiver.onReceive(ipo,restart);
+        android.provider.Settings.Global.top="other/Menu";android.os.Handler.drain();assert ipo.launches==2;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);receiver.onReceive(ipo,restart);BootReceiver.powerOff();LocalWifiService.clearBootPair(null);
+        android.os.Handler.drain();assert ipo.launches==2 && LocalWifiService.since<0;
+        android.provider.Settings.Global.top="com.iflytek.autofly.launcher/.recommend.RecommendMainActivity";
+        android.provider.Settings.Global.top="com.iflytek.autofly.launcher/.recommend.RecommendMainActivity";
+        receiver.onReceive(ipo,restart);android.os.Handler.tick();
+        Intent leaving=new Intent(ipo,MainActivity.class);
+        BootReceiver.handoff(ipo.requested,leaving);
+        dev.univ.nyanui.OpeningResult.report(leaving,true);
+        dev.univ.nyanui.OpeningResult.report(leaving,false);
+        android.os.Handler.drain();assert leaving.result()==null && ipo.launches==3;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);
+        receiver.onReceive(ipo,new Intent(BootReceiver.ACTION_BOOT_HU));android.os.Handler.tick();
+        BootReceiver.end(ipo.requested,"Home");
+        android.os.SystemClock.now+=7000;
+        receiver.onReceive(ipo,restart);android.os.Handler.drain();
+        assert ipo.launches==4 && LocalWifiService.note.equals("Home");
+        // Simulate process-static state loss, retaining only preferences.
+        BootReceiver.powerOff();receiver.onReceive(ipo,restart);android.os.Handler.drain();
+        assert ipo.launches==4;
+        LocalWifiService.since=android.os.SystemClock.now;LocalWifiService.screen=false;
+        int watching=ipo.watches;
+        receiver.onReceive(ipo,restart);
+        assert ipo.watches==watching+1 && LocalWifiService.since>=0 && ipo.launches==4;
+        LocalWifiService.screen=true;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);receiver.onReceive(ipo,new Intent(BootReceiver.ACTION_BOOT_HU));
+        android.os.Handler.tick();
+        Intent lateWelcome=new Intent(ipo,MainActivity.class);
+        BootReceiver.handoff(ipo.requested,lateWelcome);
+        dev.univ.nyanui.OpeningResult.report(lateWelcome,true);
+        dev.univ.nyanui.OpeningResult.leave(lateWelcome);
+        android.provider.Settings.Global.top="com.incall.welscreen/com.incall.activity.WelcomeActivity";
+        android.os.Handler.tick();
+        android.provider.Settings.Global.top="com.iflytek.autofly.launcher/.recommend.RecommendMainActivity";
+        android.os.Handler.tick();assert ipo.launches==6;
+        BootReceiver.handoff(ipo.requested,lateWelcome);
+        dev.univ.nyanui.OpeningResult.report(lateWelcome,true);
+        dev.univ.nyanui.OpeningResult.report(lateWelcome,false);
+        android.os.Handler.drain();assert ipo.launches==6;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);LocalWifiService.screen=false;
+        receiver.onReceive(ipo,new Intent(BootReceiver.ACTION_BOOT_HU));
+        android.os.SystemClock.now+=120000;LocalWifiService.screen=true;
+        BootReceiver.screenOn(ipo);android.os.Handler.tick();assert ipo.launches==7;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);LocalWifiService.since=123;
+        assert BootReceiver.allowed(ipo,new Intent(ipo,MainActivity.class)) && LocalWifiService.since<0;
+        Context restored=new Context();
+        LocalWifiService.since=android.os.SystemClock.now;
+        BootReceiver.screenOn(restored);android.os.Handler.tick();
+        assert restored.launches==1 && !BootReceiver.servicesPrepared(restored.requested);
+        Context wake=new Context(); BootReceiver.powerOff();LocalWifiService.clearBootPair(null);
         Intent hu=new Intent(wake,MainActivity.class).setAction(BootReceiver.ACTION_BOOT_HU);
         receiver.onReceive(wake,new Intent(wake,MainActivity.class));receiver.onReceive(wake,hu);assert wake.launches==1;
-        android.os.SystemClock.now+=300000;receiver.onReceive(wake,hu);assert wake.launches==2;
-        BootReceiver.powerOff();receiver.onReceive(wake,hu);assert wake.launches==3;
+        android.os.SystemClock.now+=300000;receiver.onReceive(wake,hu);android.os.Handler.tick();assert wake.launches==2;
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);receiver.onReceive(wake,hu);android.os.Handler.tick();assert wake.launches==3;
         Intent automatic=wake.requested;
+        assert BootReceiver.servicesPrepared(automatic);
         assert BootReceiver.allowed(wake,automatic);
         android.provider.Settings.Global.state="valid";
         assert !BootReceiver.allowed(wake,automatic);
         assert BootReceiver.allowed(wake,new Intent(wake,MainActivity.class));
         android.provider.Settings.Global.state="invalid";
-        BootReceiver.powerOff();receiver.onReceive(wake,hu);
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);receiver.onReceive(wake,hu);android.os.Handler.tick();
         BootReceiver.end(automatic,"stale");assert BootReceiver.allowed(wake,wake.requested);
         long ignition=BootReceiver.currentPower();
-        BootReceiver.powerOff();assert !BootReceiver.allowed(wake,wake.requested);
+        BootReceiver.powerOff();LocalWifiService.clearBootPair(null);assert !BootReceiver.allowed(wake,wake.requested);
         LocalWifiService.note="off";BootReceiver.networkFinished(wake,ignition,"late");assert LocalWifiService.note.equals("off");
         BootReceiver.returnFromInternet(wake,ignition);assert wake.launches==4;
-        android.os.SystemClock.now+=1000;receiver.onReceive(wake,hu);assert wake.launches==5;
+        android.os.SystemClock.now+=1000;receiver.onReceive(wake,hu);android.os.Handler.tick();assert wake.launches==5;
         BootReceiver.returnFromInternet(wake,ignition);assert wake.launches==5;
         BootReceiver.returnFromInternet(wake,BootReceiver.currentPower());assert wake.launches==6;
         System.out.println("OK boot: 32 cold/wake combinations, independent 5 GHz launch, denied service and activity");

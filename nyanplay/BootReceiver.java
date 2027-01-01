@@ -18,15 +18,33 @@ public final class BootReceiver extends BroadcastReceiver {
         if ((!Intent.ACTION_BOOT_COMPLETED.equals(action) && !ACTION_BOOT_HU.equals(action) && !updated)
                 || Build.VERSION.SDK_INT!=28) return;
         Context app=c.getApplicationContext();
+        boolean ipo=ACTION_BOOT_HU.equals(action) || intent.getIntExtra("_mode",0)==1;
+        if(!updated)LocalWifiService.coldBoot(app);
+        if(!ipo && Intent.ACTION_BOOT_COMPLETED.equals(action))LocalWifiService.clearBootPair(app);
         long now=android.os.SystemClock.elapsedRealtime();
         boolean power=!updated && !intent.getBooleanExtra("internet_return",false);
-        if(power && lastPower>=0 && now-lastPower<WAIT)return;
+        // IPO sends a separate ordered BOOT_COMPLETED. Its queue may drain
+        // after the normal debounce window, even after the driver pressed Home.
+        boolean paired=power && LocalWifiService.pairedBoot(app,ACTION_BOOT_HU.equals(action),
+                ipo && Intent.ACTION_BOOT_COMPLETED.equals(action));
+        if(paired){
+            // The first wake process may have died before the registered
+            // screen receiver was created. Restore it without reopening.
+            VoiceHints.attach(app);
+            LocalWifiService.watch(app);
+            screenOn(app);
+            return;
+        }
+        if(power && lastPower>=0 && now-lastPower<WAIT){
+            screenOn(app);
+            return;
+        }
         if(updated || Intent.ACTION_BOOT_COMPLETED.equals(action))VoiceHints.attach(app);
         if(power)CarClock.restore(app);
         SuperRaceService.sync(app);
         HfpGainService.sync(app,!updated);
         // An already running EQ service has its own protected HU wake receiver.
-        boolean cold=Intent.ACTION_BOOT_COMPLETED.equals(action);
+        boolean cold=Intent.ACTION_BOOT_COMPLETED.equals(action) && !ipo;
         BluetoothEqService.sync(app,cold,cold?BluetoothEqService.BOOT:updated?"Обновление приложения":
                 intent.getBooleanExtra("internet_return",false)?"Возврат из обновлений":BluetoothEqService.WAKE);
         IsgMemory.sync(app);
@@ -36,7 +54,10 @@ public final class BootReceiver extends BroadcastReceiver {
         // without treating an update as ignition or opening/playing anything.
         if(updated)return;
         cancelOpening();
-        if(power)lastPower=-1;
+        if(power){
+            lastPower=-1;
+            LocalWifiService.pending(app,-1);
+        }
         if(InternetSession.active(app)) {
             // Let the exit callback recheck wired CarPlay and the current preference.
             if(power)lastPower=now;
@@ -45,6 +66,16 @@ public final class BootReceiver extends BroadcastReceiver {
         }
         if (wired(app)) {
             LocalWifiService.bootNote(app,"Пропущено: активен проводной CarPlay");
+            if(power && PlaySettings.boot(app)){
+                // The wired app may clear its previous state after the HU wake.
+                wiredCheck=()->{
+                    wiredCheck=null;
+                    if(!wired(app) && PlaySettings.boot(app) && !InternetSession.active(app)
+                            && startupWindow(app))
+                        onReceive(app,new Intent(ACTION_BOOT_HU));
+                };
+                main.postDelayed(wiredCheck,WAIT);
+            }
             return;
         }
         if(power)lastPower=now;
@@ -54,13 +85,13 @@ public final class BootReceiver extends BroadcastReceiver {
             catch(RuntimeException denied) {
                 networkFinished(app,lastPower,"Android не запустил службу Wi-Fi ("+denied.getClass().getSimpleName()+")");
             }
-            if(PlaySettings.boot(app))requestOpen(app);
+            if(PlaySettings.boot(app))requestOpen(app,ipo && power);
             return;
         }
         LocalWifiService.bootNote(app,PlaySettings.boot(app)?"Запрошено открытие Purragan":
                 PlaySettings.phoneHotspotTest(app)?"Точка iPhone, автозапуск выключен":"Выбран режим 2,4 ГГц");
         if (PlaySettings.boot(app)) {
-            requestOpen(app);
+            requestOpen(app,ipo && power);
             return;
         }
         if (PlaySettings.phoneHotspotTest(app) || MainActivity.hotspot()
@@ -108,24 +139,41 @@ public final class BootReceiver extends BroadcastReceiver {
         cancelOpening();
     }
 
+    private static Runnable wiredCheck;
     static void cancelOpening() {
-        if(opening!=null)main.removeCallbacks(opening);
+        if(wiredCheck!=null){main.removeCallbacks(wiredCheck);wiredCheck=null;}
+        if(opening!=null){
+            main.removeCallbacks(opening);
+            if(opening.deferred)LocalWifiService.pending(opening.app,-1);
+        }
         opening=null;
         windowStatus=null;
         networkStatus=null;
     }
 
     // A user launch never inherits an automatic attempt, even with singleTop.
+    static boolean servicesPrepared(Intent source){
+        return owns(source) && opening.synced;
+    }
+
     private static boolean owns(Intent source) {
         return opening!=null && source.getLongExtra(ATTEMPT,0)==opening.id;
     }
 
     static boolean allowed(Context app,Intent source) {
-        if(source.getLongExtra(ATTEMPT,0)==0)return true;
+        if(source.getLongExtra(ATTEMPT,0)==0){
+            if(opening!=null || wiredCheck!=null)cancelOpening();
+            if(LocalWifiService.pending(app)>=0)LocalWifiService.pending(app,-1);
+            return true;
+        }
         if(!owns(source))return false;
         if(lastPower>=0 && PlaySettings.boot(app) && !InternetSession.active(app) && !wired(app))return true;
         opening.finish("Автооткрытие отменено");
         return false;
+    }
+
+    static void leave(Intent source){
+        if(owns(source))opening.onReceiveResult(2,null);
     }
 
     static void end(Intent source,String status) {
@@ -173,15 +221,57 @@ public final class BootReceiver extends BroadcastReceiver {
                 PlaySettings.boot(app)?"Автооткрытие не подтверждено":"Автооткрытие выключено";
     }
 
-    private static void requestOpen(Context app) {
+    private static void requestOpen(Context app,boolean ipo) {
         opening=new Opening(app);
-        opening.launch();
+        opening.synced=true;
+        if(!ipo && LocalWifiService.interactive(app)){opening.launch();return;}
+        LocalWifiService.pending(app,lastPower);
+        opening.deferred=true;
+        windowStatus="Ждём включения экрана и завершения заставки ГУ";
+        saveStatus(app);
+        screenOn(app);
+    }
+
+    static void screenOn(Context context){
+        Context app=context.getApplicationContext();
+        if(!LocalWifiService.interactive(app))return;
+        if(opening==null){
+            long power=LocalWifiService.pending(app);
+            if(power<0)return;
+            lastPower=power;
+            opening=new Opening(app);
+            opening.deferred=true;
+        }
+        // IPO starts WelcomeActivity after the boot animation (2 s + 500 ms on this HU).
+        if(opening.deferred && !opening.scheduled){
+            opening.initialTop=topWindow(app);
+            opening.scheduled=true;
+            main.postDelayed(opening,3000);
+        }
+    }
+
+    private static boolean startupWindow(Context app){
+        return startupWindow(topWindow(app));
+    }
+
+    private static String topWindow(Context app){
+        return Settings.Global.getString(app.getContentResolver(),"top_app_window_package");
+    }
+
+    private static boolean startupWindow(String top){
+        return "com.iflytek.autofly.launcher/.recommend.RecommendMainActivity".equals(top)
+                || "com.iflytek.autofly.launcher/com.iflytek.autofly.launcher.recommend.RecommendMainActivity".equals(top)
+                || "com.incall.welscreen/com.incall.activity.WelcomeActivity".equals(top)
+                || "com.incall.welscreen/.activity.WelcomeActivity".equals(top);
     }
 
     private static final class Opening extends android.os.ResultReceiver implements Runnable {
         final Context app;
         final long id=++sequence;
-        boolean retried,forwarded,resumed;
+        boolean retried,forwarded,resumed,deferred,scheduled,afterWake;
+        String initialTop;
+        int waiting,leaveChecks;
+        boolean leaving,synced;
         Opening(Context app){super(main);this.app=app;}
 
         void arm() {
@@ -191,18 +281,75 @@ public final class BootReceiver extends BroadcastReceiver {
 
         void finish(String status) {
             main.removeCallbacks(this);
+            if(deferred)LocalWifiService.pending(app,-1);
             opening=null;
             windowStatus=status;
             saveStatus(app);
         }
 
         @Override protected void onReceiveResult(int code,android.os.Bundle data) {
-            if(opening==this && forwarded)
-                finish(code==1?"Окно приёмника открыто":"Выход из приёмника");
+            if(opening!=this || (!forwarded && code!=2))return;
+            if(code==2 && afterWake){
+                leaving=true;
+                leaveChecks=0;
+                main.removeCallbacks(this);
+                main.postDelayed(this,200);
+                return;
+            }
+            if(code==1 && afterWake){
+                main.removeCallbacks(this);
+                main.postDelayed(this,800);
+                return;
+            }
+            finish(code==1?"Окно приёмника открыто":"Выход из приёмника");
         }
 
         @Override public void run() {
             if(opening!=this)return;
+            if(leaving){
+                String visible=topWindow(app);
+                if((visible==null || visible.isEmpty()) && leaveChecks++<1){
+                    main.postDelayed(this,200);
+                    return;
+                }
+                leaving=false;
+                if(visible==null || !visible.startsWith("com.incall.welscreen/")){
+                    finish("Выход из приёмника");
+                    return;
+                }
+                resumed=false;
+            }
+            if(deferred){
+                if(LocalWifiService.pending(app)!=lastPower || !PlaySettings.boot(app)
+                        || InternetSession.active(app) || wired(app)){
+                    finish("Автооткрытие отменено");
+                    return;
+                }
+                if(!LocalWifiService.interactive(app)){scheduled=false;return;}
+                String top=topWindow(app);
+                if(top!=null && top.startsWith("com.incall.welscreen/") && waiting++<6){
+                    main.postDelayed(this,1000);
+                    return;
+                }
+                if(top!=null && !top.isEmpty() && !startupWindow(top)
+                        && (top.startsWith("dev.fio.livi/") || !top.equals(initialTop))){
+                    finish(top.startsWith("dev.fio.livi/")?"Приёмник уже открыт":"На экране другое приложение");
+                    return;
+                }
+                LocalWifiService.pending(app,-1);
+                deferred=false;
+                afterWake=true;
+                waiting=0;
+                launch();
+                return;
+            }
+            String top=topWindow(app);
+            if(afterWake && forwarded){
+                if(top!=null && top.startsWith("dev.fio.livi/")){
+                    finish("Окно приёмника открыто");
+                    return;
+                }
+            }
             if(retried) {
                 if(!resumed)finish("После двух запросов окно не подтверждено");
                 return;
@@ -211,12 +358,14 @@ public final class BootReceiver extends BroadcastReceiver {
                 finish("Повторное открытие отменено");
                 return;
             }
-            String top=Settings.Global.getString(app.getContentResolver(),"top_app_window_package");
             // AppListActivity is in the launcher package too. Only retry
             // over the two actual startup windows seen on this head unit.
-            if(!"com.iflytek.autofly.launcher/.recommend.RecommendMainActivity".equals(top)
-                    && !"com.iflytek.autofly.launcher/com.iflytek.autofly.launcher.recommend.RecommendMainActivity".equals(top)
-                    && !"com.incall.welscreen/com.incall.activity.WelcomeActivity".equals(top)) {
+            if((top==null || top.isEmpty() || top.startsWith("com.incall.welscreen/"))
+                    && waiting++<6){
+                main.postDelayed(this,1000);
+                return;
+            }
+            if(!startupWindow(top)) {
                 // An overlay can take focus without pausing the launcher.
                 if(resumed)return;
                 finish("Окно не подтверждено, повтор пропущен");
@@ -224,6 +373,8 @@ public final class BootReceiver extends BroadcastReceiver {
             }
             // Invalidate the previous receiver callback even within one wake.
             opening=new Opening(app);
+            opening.synced=synced;
+            opening.afterWake=afterWake;
             opening.retried=true;
             opening.launch();
         }

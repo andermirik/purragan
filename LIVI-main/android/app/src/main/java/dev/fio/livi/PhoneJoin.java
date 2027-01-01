@@ -59,7 +59,7 @@ public final class PhoneJoin extends Activity {
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if(!receiverStarted)dev.univ.nyanui.OpeningResult.report(getIntent(),false);
+        if(!receiverStarted)dev.univ.nyanui.OpeningResult.leave(getIntent());
     }
 
     @Override protected void onResume() {
@@ -353,6 +353,7 @@ public final class PhoneJoin extends Activity {
     }
 
     @Override public void onBackPressed(){
+        dev.univ.nyanui.OpeningResult.report(getIntent(),false);
         if(!internet){super.onBackPressed();return;}
         startActivity(NyanHome.settingsIntent().putExtra(NyanHome.INTERNET_ONLY,true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
         finish();

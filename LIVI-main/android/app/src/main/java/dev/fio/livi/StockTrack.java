@@ -121,11 +121,11 @@ final class StockTrack {
 
     private void scheduleCluster(){
         worker.removeCallbacks(publish);
-        if(clusterTrack!=null && !paused && !submitted && attempts<3 && projectionReady.getAsBoolean())worker.postDelayed(publish,1000);
+        if(clusterTrack!=null && (!paused || interruptedPlayback) && !submitted && attempts<3 && projectionReady.getAsBoolean())worker.postDelayed(publish,1000);
     }
 
     private boolean eligible(){
-        return active && !closed && !paused && subscribed && listener!=null && !listener.pauseQueued
+        return active && !closed && (!paused || interruptedPlayback) && subscribed && listener!=null && !listener.pauseQueued
                 && service!=null && service.isBinderAlive();
     }
 
@@ -144,6 +144,12 @@ final class StockTrack {
                         .put("singerName",clusterTrack[1]==null?"":clusterTrack[1]).toString();
                 // Recheck the live BT route and projection after the service lookup.
                 if(canWake.getAsBoolean() && eligible() && listener.pendingTracks.get()==0){
+                    // canWake has rechecked live playback and the current source.
+                    // An HFP pause may have no matching AVRCP start event.
+                    if(paused && interruptedPlayback){
+                        interruptedPlayback=paused=false;
+                        started=true;
+                    }
                     Parcel data=Parcel.obtain(),reply=Parcel.obtain();
                     try{
                         data.writeInterfaceToken(DOUBLE_API);
@@ -190,22 +196,44 @@ final class StockTrack {
         worker.removeCallbacks(refresh);
         failures=0;
         if(!active)return;
+        // The cluster clears its music field for a call. AVRCP need not emit
+        // another event for the same song. A real disconnect clears last.
+        if(last!=null && listener!=null && listener.pendingTracks.get()==0)queueCluster(last);
         if(binding==null)request();
         else if(service!=null && !subscribed)request();
         else if(subscribed && player.canWake())playerChanged();
     }
 
+    private boolean interruptedPlayback;
+
+    void protection(boolean blocked,boolean playingNow){
+        // AVRCP pause can arrive before HFP. Only actual playback on the
+        // current route may clear it, regardless of the notification order.
+        if(blocked)interruptedPlayback=true;
+        else{
+            if(interruptedPlayback && playingNow && paused && listener!=null && !listener.pauseQueued && canWake.getAsBoolean())
+                playback(true);
+            if(!paused)interruptedPlayback=false;
+        }
+    }
+
     void playback(boolean running) {
+        if(running || (active && !paused))interruptedPlayback=false;
         if(closed || (running?started:paused))return;
         started=running;
         paused=!running;
-        if(paused){player.cancelWake();worker.removeCallbacks(publish);}
+        if(paused){
+            // A projected call may pause playback without opening Bluetooth SCO.
+            submitted=false;
+            player.cancelWake();
+            worker.removeCallbacks(publish);
+        }
         else resumeCluster();
         playerChanged();
     }
 
     void disconnected() {
-        started=paused=false;
+        interruptedPlayback=started=paused=false;
         last=null;
         cancelChecks();
     }

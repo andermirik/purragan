@@ -203,8 +203,9 @@ final class CarHotspot {
                 ui.postDelayed(this,750);
             } else {
                 watching = false;
+                String[] lost=session;
                 session = null;
-                LiviHotspot.carApLost();
+                new Thread(()->LiviHotspot.carApLost(lost),"nyan-ap-lost").start();
             }
         }
     };

@@ -32,6 +32,20 @@ final class VoiceSettings {
         host.row("Голосовой пакет","Открыть обновления",host::openVoiceUpdates);
         host.toggle("Держать модели в памяти",VoiceService.KEEP,VoiceService.KEEP_DEFAULT);
         host.note("Пока помощник включён, модели остаются в памяти для быстрого отклика. Выключите эту настройку, чтобы выгружать их через минуту простоя.");
+        host.section("ChatGPT в CarPlay");
+        SharedPreferences options=host.getSharedPreferences(PlaySettings.PREFERENCES,0);
+        Switch enabled=new Switch(host);
+        LinearLayout chat=host.switchRow("ChatGPT при удержании",options.getBoolean(VoiceService.GPT,false),enabled);
+        LinearLayout dash=host.toggle("Возвращать карту и музыку",VoiceService.DASH,true);
+        Runnable visibility=()->dash.setVisibility(options.getBoolean(VoiceService.GPT,false)?View.VISIBLE:View.GONE);
+        visibility.run();
+        chat.setOnClickListener(v->{
+            enabled.toggle();
+            options.edit().putBoolean(VoiceService.GPT,enabled.isChecked()).apply();
+            chat.setContentDescription("ChatGPT при удержании"+(enabled.isChecked()?", включено":", выключено"));
+            visibility.run();
+        });
+        host.note("При открытом CarPlay удерживайте кнопку 0,7 с. Для начала разговора включите автостарт в ChatGPT на iPhone. Экран после возврата выбирает CarPlay.");
         host.section("Музыка во время команды");
         host.toggle("Ставить музыку на паузу",VoiceService.PAUSE,false);
         music=host.note("");

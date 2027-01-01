@@ -77,6 +77,7 @@ public final class BluetoothEqService extends Service {
     private static volatile Status connection=Status.IDLE;
     private static final String PROFILE="Выбор профиля";
     private static volatile Runnable observer;
+    private static int publishedToken=-1;
     static void observe(Runnable listener,boolean showing){
         if(showing)observer=listener;
         else if(observer==listener)observer=null;
@@ -89,10 +90,14 @@ public final class BluetoothEqService extends Service {
         return s!=null && s.racing && s.target!=null && s.target.preset()!=null;
     }
     private static void publish(String message,Status result){
-        boolean changed=connection!=result || !message.equals(status);
+        BluetoothEqService service=instance;
+        int token=result==Status.READY && service!=null?service.boundToken:-1;
+        boolean changed=connection!=result || !message.equals(status) || publishedToken!=token;
+        publishedToken=token;
         status=message;
         connection=result;
         Runnable listener=observer;
+        // The same status can belong to a replacement session or worker generation.
         if(changed && listener!=null)listener.run();
     }
     private static void starting(String reason){
@@ -187,6 +192,7 @@ public final class BluetoothEqService extends Service {
     private boolean automatic,legacyOnly,ramping;
     private void stopTone(){
         boundToken=-1;
+        spectrum.close();
         worker.removeCallbacks(ramp);
         ramping=false;
         correction="";
@@ -264,20 +270,42 @@ public final class BluetoothEqService extends Service {
     }
 
     private final ProBinding binding=new ProBinding();
+    static void updateSpectrum(){
+        BluetoothEqService service=instance;
+        if(service!=null && service.worker!=null)service.worker.post(service::warmSpectrum);
+    }
+
+    private void warmSpectrum(){
+        if(this==activeMusic() && current(boundToken) && prefs(this).getBoolean(SpectrumPanel.KEY,true)
+                && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+            spectrum.warm(binding.sessionId());
+        else spectrum.close();
+    }
+
     private final SpectrumTap spectrum=new SpectrumTap();
 
     // The UI allows only one frame in flight. All effect reads share the EQ worker.
-    static BluetoothEqService spectrumSource(){
+    static BluetoothEqService activeMusic(){
         BluetoothEqService s=instance;
         return s!=null && connection==Status.READY && s.boundToken==s.generation && s.worker!=null
                 && s.playback!=PlaybackState.STATE_PAUSED && s.playback!=PlaybackState.STATE_STOPPED?s:null;
     }
 
+    static int musicSession(){
+        BluetoothEqService s=activeMusic();
+        if(s==null)return 0;
+        int ticket=s.boundToken;
+        int id=s.binding.sessionId();
+        return s==activeMusic() && ticket==s.boundToken?id:0;
+    }
+
+    int spectrumGeneration(){return boundToken;}
+
     boolean spectrumFrame(SpectrumTap.Frame frame,java.util.function.Consumer<SpectrumTap.Result> done){
         int ticket=generation;
         return worker.post(()->{
             SpectrumTap.Result state=SpectrumTap.Result.WAIT;
-            if(!frame.cancelled && this==spectrumSource() && current(ticket)){
+            if(!frame.cancelled && this==activeMusic() && current(ticket)){
                 frame.override=delayedByRace();
                 frame.applied=binding.applied();
                 frame.protectedBands=binding.protectedBands();
@@ -286,20 +314,19 @@ public final class BluetoothEqService extends Service {
                 if(frame.applied!=null)
                     state=spectrum.read(binding.sessionId(),frame);
             }
-            if(frame.cancelled || ticket!=generation || this!=spectrumSource()){
-                spectrum.close(frame);
+            if(frame.cancelled || ticket!=generation || this!=activeMusic()){
                 state=SpectrumTap.Result.WAIT;
             }
             SpectrumTap.Result result=state;
             if(!frame.cancelled)results.post(()->{
-                if(!frame.cancelled)done.accept(ticket==generation && this==spectrumSource()
+                if(!frame.cancelled)done.accept(ticket==generation && this==activeMusic()
                         ?result:SpectrumTap.Result.WAIT);
             });
         });
     }
     void stopSpectrum(SpectrumTap.Frame frame){
         frame.cancelled=true;
-        worker.post(()->spectrum.close(frame));
+        // The worker owns the tap across page changes.
     }
 
     private final HandlerThread thread=new HandlerThread("purragan-bt-eq");
@@ -420,6 +447,7 @@ public final class BluetoothEqService extends Service {
     private void raceChanged(){restoreProfile(null);}
 
     private void restoreProfile(String reason){
+        boolean curveOnly=reason==null && this==activeMusic();
         ProEq normal=saved(this);
         if(instance!=this || !enabled(this) || !bluetooth(this) || normal==null)return;
         ProEq race=inRace()?ProEq.race(raceChoice(this),custom(this)):null;
@@ -436,8 +464,16 @@ public final class BluetoothEqService extends Service {
         // would briefly apply it over an active EQ each time the head unit wakes.
         if(!coordinated)appliedMode=-1;
         if(Boolean.FALSE.equals(supported))supported=null;
-        starting(reason);
-        request(100);
+        // A race preset changes the curve on the live session, not the route.
+        // Keep it available for the simultaneous entry/exit tone.
+        if(curveOnly){
+            int ticket=generation;
+            AudioHistory entry=attempt;
+            main.postDelayed(()->{if(current(ticket) && entry==attempt)worker.post(()->check(ticket,true));},100);
+        }else{
+            starting(reason);
+            request(100);
+        }
     }
 
     private void coordinate(AudioHistory entry,boolean ready){
@@ -474,7 +510,7 @@ public final class BluetoothEqService extends Service {
         if(service==null)return "Служба эквалайзера не запущена";
         service.spectrum.beforeInspection();
         try{return service.inspectActive(c,expected,valid);}
-        finally{service.spectrum.afterInspection();}
+        finally{service.spectrum.afterInspection();updateSpectrum();}
     }
     private String inspectActive(Context c,ProEq expected,java.util.function.BooleanSupplier valid)throws Exception{
         int ticket=generation,attached=boundToken;
@@ -509,7 +545,12 @@ public final class BluetoothEqService extends Service {
         results.post(()->{
             if(!current(token) || entry!=attempt)return;
             boolean first=entry.needsCheck(),ready=result==Status.READY;
+            // READY requires an active Bluetooth MUSIC track in AudioFlinger.
+            // A stale AVRCP pause must not veto that newer evidence.
+            if(ready && (playback==PlaybackState.STATE_PAUSED || playback==PlaybackState.STATE_STOPPED))
+                playback=-1;
             publish(retrying?"Подключаем повторно…":message,retrying?null:result);
+            if(ready)worker.post(this::warmSpectrum);
             boolean initialIdle=result==Status.IDLE && !retrying && appliedMode<0;
             if((ready && (first || !coordinated)) || result.restoreStock(retrying) || initialIdle)
                 coordinate(entry,ready);
@@ -539,7 +580,6 @@ public final class BluetoothEqService extends Service {
                 public MusicProcessor create(int id,int rate,ProEq eq){
                     return MusicProcessor.open(id,rate,eq,legacyOnly,e->worker.post(()->{
                         if(binding.owns(e)){
-                            spectrum.close();
                             stopTone();
                             binding.release();
                             report(generation,attempt,"ГУ отозвало управление эффектом",Status.CONFLICT,false);

@@ -67,7 +67,12 @@ class BluetoothEqService extends Context {
   int edits;
   boolean duck(boolean enabled){if(quiet!=enabled){quiet=enabled;edits++;}return true;}
  }
- static class Handler { void post(Runnable action){action.run();} }
+ static BluetoothEqService activeMusic(){return instance!=null && instance.boundToken==instance.generation?instance:null;}
+ boolean current(int t){return instance==this && generation==t;}
+ final Handler main=new Handler(),worker=new Handler();
+ int liveUpdates;
+ void check(int t,boolean retry){assert current(t);liveUpdates++;requests++;}
+ static class Handler {void postDelayed(Runnable r,int delay){r.run();} void post(Runnable action){action.run();} }
  final Handler results=new Handler();
  final Binding binding=new Binding();
  Boolean supported; String track="no";
@@ -112,9 +117,13 @@ class BluetoothEqService extends Context {
   publish("ok",Status.READY);
   publish("ok",Status.READY);
   assert confirmed(c) && events[0]==2;
+  c.boundToken++;
+  for(int n=0;n<1000;n++)publish("ok",Status.READY);
+  assert events[0]==3;
+  c.boundToken--;
   observe(listener,false);
   publish("idle",Status.IDLE);
-  assert idle() && !confirmed(c) && events[0]==2;
+  assert idle() && !confirmed(c) && events[0]==3;
   ProfileDsp.backup=true;
   int beforeWake=ProfileDsp.calls;
   c.restoreProfile(WAKE);assert ProfileDsp.calls==beforeWake;
@@ -126,7 +135,8 @@ class BluetoothEqService extends Context {
   assert ProEq.Profile.GALLOP.label.equals("Драйв");
   c.modeRegistered=true;chooseRace(c,"GALLOP");
   int writes=c.prefs.writes,requests=c.requests;
-  c.track="yes";c.raceChanged();
+  int updates=c.liveUpdates;
+  c.track="yes";c.raceChanged();assert c.liveUpdates==updates+1;
   c.coordinate(boot,true);assert ProfileDsp.dsp==3;
   c.coordinate(c.attempt,true);
   assert c.target==ProEq.Profile.GALLOP.eq && c.racing && delayedByRace() && ProfileDsp.dsp==4;

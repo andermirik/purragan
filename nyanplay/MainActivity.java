@@ -15,14 +15,16 @@ public final class MainActivity extends Activity {
     private dev.univ.nyanui.NyanHome home;
     @Override protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
-        VoiceHints.attach(this);
-        VoiceService.sync(this);
         dev.univ.nyanui.NyanHome.foreground(this,true);
-        SuperRaceService.sync(this);
-        HfpGainService.sync(this);
-        BluetoothEqService.sync(this,false);
-        IsgMemory.sync(this);
-        LocalWifiService.watch(this);
+        if(!BootReceiver.servicesPrepared(getIntent())){
+            VoiceHints.attach(this);
+            VoiceService.sync(this);
+            SuperRaceService.sync(this);
+            HfpGainService.sync(this);
+            BluetoothEqService.sync(this,false);
+            IsgMemory.sync(this);
+            LocalWifiService.watch(this);
+        }
         home=new dev.univ.nyanui.NyanHome(this,false);
         setContentView(home);
     }
@@ -208,7 +210,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if(!receiverStarted)BootReceiver.end(getIntent(),"Выход с заставки");
+        if(!receiverStarted)BootReceiver.leave(getIntent());
     }
 
     @Override protected void onResume() {

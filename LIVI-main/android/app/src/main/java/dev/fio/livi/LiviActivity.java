@@ -222,9 +222,53 @@ public class LiviActivity extends NativeActivity {
     }
 
     private LiviMedia mediaSession;
-    // Only the signed shell can scope a pause to its own voice session.
+    private long lastEndCall=-1,lastAnswerCall=-1;
+    private void phoneKey(boolean answer,long when) {
+        if (projectionKind!=1 || original || isFinishing() || isDestroyed() || when<0) return;
+        // Reject repeated delivery within the selected input source.
+        long last=answer?lastAnswerCall:lastEndCall;
+        if (last>=0 && when-last<250) return;
+        if(answer)lastAnswerCall=when;
+        else lastEndCall=when;
+        publish(answer?"{\"Vehicle.Cabin.Infotainment.HMI.Key\":\"acceptPhone\"}"
+                :"{\"Vehicle.Cabin.Infotainment.HMI.Key\":\"rejectPhone\"}");
+    }
+
+    private boolean chatWindow(){
+        return resumed && streaming && projectionKind==1 && !original && !cameraVisible
+                && hasWindowFocus() && !isDestroyed() && !isFinishing();
+    }
+    private final Runnable dashboard=()->{
+        if(chatWindow())publish("{\"Vehicle.Cabin.Infotainment.HMI.Key\":\"home\"}");
+    };
+    private void cancelDashboard(){
+        if(stage!=null)stage.removeCallbacks(dashboard);
+    }
+    private void chat(boolean back){
+        cancelDashboard();
+        if(!chatWindow())return;
+        publish("{\"Vehicle.Cabin.Infotainment.HMI.CurrentPage\":\"/projection/chatgpt://\"}");
+        // requestUI has no app-specific acknowledgement. Yield to any user interaction.
+        if(back)stage.postDelayed(dashboard,2500);
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
+        cancelDashboard();
+        return super.dispatchTouchEvent(event);
+    }
+
+    // Only the signed shell can request projection controls.
     private final BroadcastReceiver voicePause = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if(dev.univ.nyanui.NyanHome.CHATGPT.equals(i.getAction())){
+                chat(i.getBooleanExtra("dashboard",true));
+                return;
+            }
+            boolean answer=dev.univ.nyanui.NyanHome.ANSWER_CALL.equals(i.getAction());
+            if (answer || dev.univ.nyanui.NyanHome.END_CALL.equals(i.getAction())) {
+                cancelDashboard();
+                if (externalMusic) phoneKey(answer,i.getLongExtra("when",-1));
+                return;
+            }
             if (mediaSession == null || externalMusic || projectionKind != 1 || original) return;
             mediaSession.voice(i.getBooleanExtra("begin", false), i.getBooleanExtra("resume", false));
         }
@@ -315,7 +359,11 @@ public class LiviActivity extends NativeActivity {
             applyOptions(true, !externalMusic);
         }
         super.onCreate(state);
-        registerReceiver(voicePause, new IntentFilter("dev.fio.livi.VOICE_PAUSE"),
+        IntentFilter controls=new IntentFilter("dev.fio.livi.VOICE_PAUSE");
+        controls.addAction(dev.univ.nyanui.NyanHome.CHATGPT);
+        controls.addAction(dev.univ.nyanui.NyanHome.ANSWER_CALL);
+        controls.addAction(dev.univ.nyanui.NyanHome.END_CALL);
+        registerReceiver(voicePause, controls,
                 "dev.fio.livi.NYAN_CONTROL", null);
         raceAudio = new RaceAudio(this, playing -> runOnUiThread(() -> {
             if (raceAudio == null || !externalMusic || projectionKind != 1 || original) return;
@@ -664,6 +712,7 @@ public class LiviActivity extends NativeActivity {
             projectionKind = kind;
             cameraVisible = camera;
             streaming = kind != 0 && video && !camera;
+            if(changed || !streaming)cancelDashboard();
             connection.projection(kind, video, original);
             if (first) receiverSettings(original);
             if (changed) {
@@ -690,6 +739,7 @@ public class LiviActivity extends NativeActivity {
 
     @Override
     protected void onPause() {
+        cancelDashboard();
         shortPlayback.reset();
         hideAudioHint();
         resumed = false;
@@ -730,12 +780,13 @@ public class LiviActivity extends NativeActivity {
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        dev.univ.nyanui.OpeningResult.report(getIntent(),false);
+        dev.univ.nyanui.OpeningResult.leave(getIntent());
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if(!hasFocus)cancelDashboard();
         if(raceAudio!=null)raceAudio.windowFocus(hasFocus);
         if(!hasFocus && raceAudio!=null)raceAudio.cancelWheel();
         WheelVolume.foreground(hasFocus && resumed && projectionKind == 1);
@@ -974,6 +1025,7 @@ public class LiviActivity extends NativeActivity {
 
     @Override
     public void finish() {
+        dev.univ.nyanui.OpeningResult.report(getIntent(),false);
         moveTaskToBack(true);
     }
 
@@ -986,6 +1038,15 @@ public class LiviActivity extends NativeActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int action = event.getAction();
+        if(action==KeyEvent.ACTION_DOWN)cancelDashboard();
+        boolean answer=event.getKeyCode()==KeyEvent.KEYCODE_CALL;
+        if ((answer || event.getKeyCode()==KeyEvent.KEYCODE_ENDCALL) && !original && projectionKind==1
+                && (action==KeyEvent.ACTION_DOWN || action==KeyEvent.ACTION_UP)) {
+            // Bluetooth keys have one owner in the OEM session listener.
+            // Wi-Fi projection receives its keys through this window.
+            if (!externalMusic && action==KeyEvent.ACTION_UP && !event.isCanceled()) phoneKey(answer,event.getEventTime());
+            return true;
+        }
         if (mediaSession != null && action == KeyEvent.ACTION_DOWN && WheelVolume.stockMediaKey(event.getKeyCode()))
             mediaSession.cancelVoice();
         if (externalMusic && !original && projectionKind == 1

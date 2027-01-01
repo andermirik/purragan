@@ -62,7 +62,7 @@ public class Context {
  final java.util.Map<String,Object> managers=new java.util.HashMap<>();
  public Car(android.content.Context c,ICar r,android.os.Handler h){remote=r;creates++;}
  public Object getCarManager(String s){
-  if(s.equals("input")||s.equals("wt_car_input")||s.equals("car_inputkey"))return null;
+  if(s.equals("input")||s.equals("wt_car_input"))return null;
   if(s.equals("missing"))return null;
   if(!managers.containsKey(s))managers.put(s,s.equals("property")?
    new android.car.hardware.property.CarPropertyManager():new Object());
@@ -88,6 +88,7 @@ public class CarPropertyManager {
  public void onCarDisconnected(){}
 }''',
     'dev/univ/nyanplay/SuperRaceService.java': '''package dev.univ.nyanplay;
+class BluetoothEqService {static int musicSession(){return 42;}}
 class SuperRaceService {static boolean requested,pending;static void carAdapter(android.content.Context c,boolean b,boolean cleanup){requested=b;pending=cleanup;}}
 ''',
     'dev/univ/nyanplay/OptionalTest.java': '''package dev.univ.nyanplay;public class OptionalTest {
@@ -109,9 +110,9 @@ public class AdapterTest {
    assert c==100;p.enforceInterface("android.car.ICar");revoked++;r.writeNoException();return true;
   }
  }
- static void send(IBinder registry,int code,int version,String token,IBinder relay)throws Exception {
+ static int send(IBinder registry,int code,int version,String token,IBinder relay)throws Exception {
   Parcel p=Parcel.obtain(),r=Parcel.obtain();p.writeInterfaceToken("dev.univ.nyanplay.CAR_BROKER");
-  p.writeInt(version);p.writeString(token);p.writeStrongBinder(relay);registry.transact(code,p,r,0);r.readException();
+  p.writeInt(version);p.writeString(token);p.writeStrongBinder(relay);registry.transact(code,p,r,0);r.readException();return code==3?r.readInt():0;
  }
  static String token(Path directory)throws Exception{return new String(Files.readAllBytes(directory.resolve("car-broker.token")),"US-ASCII");}
  static void fails(Class<? extends Throwable> expected,Checked operation)throws Exception {
@@ -136,12 +137,14 @@ public class AdapterTest {
   fails(IllegalArgumentException.class,()->send(registry,1,2,nonce,relay));assert !first.isConnected();
   CarServiceAdapter.transportStatus("ROOT_UNAVAILABLE");assert first.status()==CarServiceAdapter.Status.DENIED;
   send(registry,1,1,nonce,relay);assert first.isConnected() && second.isConnected() && Car.creates==1;
+  assert send(registry,3,1,nonce,relay)==42 && send(registry,3,1,nonce,new Relay())==0;
+  fails(SecurityException.class,()->send(registry,3,1,"wrong",relay));
   long generation=first.generation();send(registry,1,1,nonce,relay);assert first.generation()==generation && Car.creates==1;
   CarServiceAdapter.transportStatus("WRONG_BUILD");assert first.status()==CarServiceAdapter.Status.CONNECTED;
   assert first.manager("audio")==second.manager("audio");assert first.car()==second.car();
   fails(UnsupportedOperationException.class,()->first.manager("missing"));
   assert first.manager("input")==first.manager("wt_car_input");assert android.car.input.CarInputManager.creates==1;
-  assert first.manager("car_inputkey")==first.manager("input");
+  assert first.manager("car_inputkey")!=first.manager("input");
   android.car.hardware.CarPropertyValue<Integer> observed=first.read(Integer.class,557846434,16777216);
   assert observed.getStatus()==1 && observed.getTimestamp()==123456789012345678L && observed.getValue()==2;
   android.car.hardware.property.CarPropertyManager properties=first.manager("property",android.car.hardware.property.CarPropertyManager.class);
