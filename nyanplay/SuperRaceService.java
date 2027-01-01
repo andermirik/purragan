@@ -140,7 +140,7 @@ public final class SuperRaceService extends Service {
             String code;
             String sent=null;
             try {
-                File directory = assets();
+                File directory = assets(SuperRaceService.this);
                 sent=enabled(SuperRaceService.this)?"1":"0";
                 if("1".equals(sent)) {
                     synchronized(SuperRaceService.class) {
@@ -172,15 +172,22 @@ public final class SuperRaceService extends Service {
         }
     };
 
-    private File assets() throws Exception {
-        File directory = new File(getFilesDir(), "race-hook");
+    private static final Object assetLock=new Object();
+    static File assets(Context app) throws Exception {
+        synchronized(assetLock){return unpack(app);}
+    }
+
+    private static File unpack(Context app) throws Exception {
+        File directory = new File(app.getFilesDir(), "race-hook");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IllegalStateException();
-        long updated = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        long updated = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).lastUpdateTime;
         File marker = new File(directory, "installed-" + updated);
         if (marker.isFile()) return directory;
-        for (String name : new String[]{"frida-inject", "hook.js", "car-bridge.dex", "launch.sh", "race-in.wav", "race-out.wav"}) {
+        for (String name : new String[]{"frida-inject", "hook.js", "hint.js", "car-bridge.dex", "launch.sh", "race-in.wav", "race-out.wav"}) {
             File temporary = new File(directory, name + ".tmp");
-            try (InputStream input = getAssets().open("frida/" + name);
+            try (InputStream script = app.getAssets().open("frida/" + name);
+                    InputStream input = name.endsWith(".js")
+                            ? new java.io.SequenceInputStream(app.getAssets().open("frida/java.js"),script) : script;
                     FileOutputStream output = new FileOutputStream(temporary)) {
                 byte[] buffer = new byte[16384];
                 int count;
@@ -193,10 +200,13 @@ public final class SuperRaceService extends Service {
         return directory;
     }
 
-    private String execute(File directory, String desired) throws Exception {
-        String launcher="/system/bin/sh " + DeviceShell.quote(new File(directory,"launch.sh").getAbsolutePath())
+    static String launcher(File directory){
+        return "/system/bin/sh " + DeviceShell.quote(new File(directory,"launch.sh").getAbsolutePath())
                 + " " + DeviceShell.quote(directory.getAbsolutePath());
-        String command = launcher + " " + desired
+    }
+
+    private String execute(File directory, String desired) throws Exception {
+        String command = launcher(directory) + " " + desired
                 + " " + (getSharedPreferences(PlaySettings.PREFERENCES,0).getBoolean("super_race_sound",true)?"1":"0")
                 + " " + ((launchUi||carAdapter)?"1":"0");
         String result=DeviceShell.run(this, command, "NYAN_HOOK", 20, () -> !closed);

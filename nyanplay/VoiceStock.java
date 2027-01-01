@@ -207,8 +207,10 @@ final class VoiceStock {
 
     void restore()throws Exception {
         try{
+            boolean restoring=prefs.contains(ORIGINAL) || prefs.contains(SERVICE);
             restorePackage();
             restoreService();
+            if(restoring && PhoneWindowService.visible())VoiceHints.attach(app);
         }finally{
             try{
                 if(prefs.contains(MIC)){
@@ -219,8 +221,9 @@ final class VoiceStock {
                 if(prefs.contains(HINT) && !prefs.contains(ORIGINAL)){
                     // Visible pages already send background on departure.
                     NyanHome.holdHints(false);
-                    if(!NyanHome.visible() && !PhoneWindowService.visible())
-                        signal("background");
+                    boolean visible=NyanHome.visible() || PhoneWindowService.visible();
+                    if(visible)signal("foreground");
+                    signal(NyanHome.visible() || PhoneWindowService.visible()?"foreground":"background");
                     if(!prefs.edit().remove(HINT).commit())throw new IOException("Hint journal retained");
                 }
             }

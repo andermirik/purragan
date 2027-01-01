@@ -9,6 +9,6 @@ import dev.univ.nyanui.NyanHome;
 public final class VoiceHintReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context app,Intent intent){
         if(!"dev.univ.nyanplay.HINT_BACKGROUND".equals(intent.getAction()))return;
-        if(!NyanHome.visible() && !VoiceStock.hintsHeld(app))NyanHome.notifyHint(app,false);
+        if(!PhoneWindowService.visible() && !NyanHome.visible() && !VoiceStock.hintsHeld(app))NyanHome.notifyHint(app,false);
     }
 }

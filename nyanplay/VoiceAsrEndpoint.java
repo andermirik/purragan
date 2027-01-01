@@ -45,7 +45,9 @@ final class VoiceAsrEndpoint {
         // A button sound or the outgoing audio can trigger Silero. Keep the
         // mic open without discarding early words, including negation.
         if(command){
-            boolean burst=voiced<=10;
+            // A short command and a music transient can have identical
+            // scores. Keep both the original and any later words in one clip.
+            boolean burst=voiced*FRAME<RATE/2;
             if(samples<(burst?WAIT:3*RATE))return false;
         }
         end=last+TAIL;

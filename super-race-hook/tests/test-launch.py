@@ -35,6 +35,7 @@ class LauncherTest(unittest.TestCase):
         boot.write_text(self.boot)
         self.target()
         source = SOURCE.read_text().replace('ROOT=/data/local/tmp/nyanplay-hook', f'ROOT={self.root}')
+        source = source.replace('ROOT=/data/local/tmp/nyanplay-hints', f'ROOT={self.root}')
         source = source.replace('PROC=/proc', f'PROC={self.proc}')
         source = source.replace('APP_FILES1=/data/user/0/dev.univ.nyanplay/files', f'APP_FILES1={self.assets.parent}')
         source = source.replace('self_start=$(start_time "$$")', 'self_start=900000')
@@ -53,6 +54,7 @@ if name=='id': print(cfg['uid'])
 elif name=='pidof': print(cfg['pid'] if cfg['pid'] else '')
 elif name=='chown': pass
 elif name=='cp':
+ if cfg.get('hint_fail') and args[0].endswith('hint.js'): sys.exit(1)
  if cfg.get('audio_fail') and args[0].endswith('race-out.wav'): sys.exit(1)
  os.execv('/bin/cp',['cp']+args)
 elif name=='pm': print('package:/system/priv-app/IncallVehicleSetting/IncallVehicleSetting.apk')
@@ -80,7 +82,7 @@ assert sys.argv[1:]==['-p',str(cfg['pid']),'-s',str(root/'hook.js'),'-e']
 if cfg['fail']: sys.exit(1)
 if cfg['state']:
  value=dict(pid=cfg['pid'],hookVersion=cfg['version'],ready=True,
-            enabled=(control/'command').read_text().strip()=='enabled',error=None)
+            enabled=cfg.get('hint') or (control/'command').read_text().strip()=='enabled',error=None)
  tmp=control/'state.tmp'
  tmp.write_text(json.dumps(value))
  tmp.replace(control/'state.json')
@@ -117,6 +119,31 @@ if cfg['state']:
         value=json.loads((self.root/'control'/'state.json').read_text())
         value.update(kw)
         (self.root/'control'/'state.json').write_text(json.dumps(value))
+
+    def test_hint_scope_and_reconnect(self):
+        (self.assets/'hint.js').write_text('// guide')
+        self.assertEqual(self.run_launcher('hint'),'WAIT_TARGET')
+        self.target(name='com.iflytek.cutefly.speechclient.hmi')
+        self.assertEqual(self.run_launcher('hint'),'WRONG_BUILD')
+        self.assertEqual(self.count('inject'),0)
+        self.change(hash='9d21a5795bda7a1de09cf1ef2ef1973e38da0005d490859b882ab19e8dfbf07e',version=2,hint=True,hint_fail=True)
+        self.assertEqual(self.run_launcher('hint'),'BAD_ASSETS')
+        self.assertEqual(self.count('inject'),0)
+        self.change(hint_fail=False)
+        for _ in range(2):self.assertEqual(self.run_launcher('hint'),'READY_ENABLED')
+        self.assertEqual(self.count('inject'),1)
+        self.assertEqual((self.root/'hook.js').read_text(),'// guide')
+        self.assertEqual({p.name for p in (self.root/'control').iterdir()},{'state.json'})
+        self.target(name='com.iflytek.cutefly.speechclient.hmi',start=8888)
+        self.assertEqual(self.run_launcher('hint'),'READY_ENABLED')
+        self.assertEqual(self.count('inject'),2)
+        def copies():
+            return sum(line.startswith('cp '+str(self.assets/'frida-inject')+' ') for line in self.events.read_text().splitlines())
+        self.assertEqual(copies(),1)
+        with (self.assets/'frida-inject').open('a') as f:f.write('# changed asset')
+        self.target(name='com.iflytek.cutefly.speechclient.hmi',start=9999)
+        self.assertEqual(self.run_launcher('hint'),'READY_ENABLED')
+        self.assertEqual(copies(),2)
 
     def test_sound_is_opt_in_and_does_not_reinject(self):
         self.assertEqual(self.run_launcher(), 'READY_ENABLED')

@@ -15,7 +15,7 @@ final class VoiceSettings {
     private final PlaySettings host;
     private final LinearLayout row;
     private final Switch control;
-    private final TextView state,recover;
+    private final TextView state,recover,music;
     private final VoiceFiles files;
     private boolean waitingForKeyAccess;
     private String detail="";
@@ -32,7 +32,13 @@ final class VoiceSettings {
         host.row("Голосовой пакет","Открыть обновления",host::openVoiceUpdates);
         host.toggle("Держать модели в памяти",VoiceService.KEEP,VoiceService.KEEP_DEFAULT);
         host.note("Пока помощник включён, модели остаются в памяти для быстрого отклика. Выключите эту настройку, чтобы выгружать их через минуту простоя.");
+        host.section("Музыка во время команды");
+        host.toggle("Ставить музыку на паузу",VoiceService.PAUSE,false);
+        music=host.note("");
+        musicHint();
         host.section("Отклик");
+        host.voiceVolume();
+        host.note("Громкость ответов и сигнала в процентах. При 0 остаются только сообщения на экране.");
         host.toggle("Озвучивать уточнения",VoiceService.SPEECH,true);
         host.toggle("Сигнал при выполнении",VoiceService.SOUND,true);
         refresh();
@@ -88,7 +94,16 @@ final class VoiceSettings {
         refresh();
     }
 
+    private void musicHint(){
+        boolean ready=ReceiverInstaller.installed(host);
+        music.setText((ready?"Для паузы по Wi-Fi команда отправляется в CarPlay. ":
+                "Для паузы по Wi-Fi откройте Purragan и дождитесь установки приёмника. ")+
+                "При выключенной паузе активный эквалайзер «10 полос» приглушает музыку на 12 дБ. "+
+                "Без него приглушением управляет ГУ. Пауза по Bluetooth тоже зависит от ГУ.");
+    }
+
     void resume(){
+        musicHint();
         if(waitingForKeyAccess){
             waitingForKeyAccess=false;
             if(VoiceService.connected())VoiceService.enable(host);

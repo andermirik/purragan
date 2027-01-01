@@ -19,6 +19,16 @@ sound=${3:-0}
 bridge=${4:-0}
 case "$bridge" in 0|1) :;; *) finish BAD_ARGS;; esac
 case "$sound" in 0) sound_value=off;; 1) sound_value=overlay;; *) finish BAD_ARGS;; esac
+script=hook.js
+if [ "$desired" = hint ]; then
+    [ "$#" = 2 ] || finish BAD_ARGS
+    ROOT=/data/local/tmp/nyanplay-hints
+    PACKAGE=com.iflytek.cutefly.speechclient.hmi
+    EXPECTED=9d21a5795bda7a1de09cf1ef2ef1973e38da0005d490859b882ab19e8dfbf07e
+    VERSION=2
+    script=hint.js
+    desired=1
+fi
 case "$desired" in 0) command=disabled;; 1) command=enabled;; *) finish BAD_ARGS;; esac
 case "$assets" in "$APP_FILES1"|"$APP_FILES1"/*|"$APP_FILES2"|"$APP_FILES2"/*) :;; *) finish BAD_ASSETS;; esac
 case "$assets" in *'/../'*|*'/..'|*'/./'*|*'
@@ -26,6 +36,7 @@ case "$assets" in *'/../'*|*'/..'|*'/./'*|*'
 '*) finish BAD_ASSETS;; esac
 [ -d "$assets" ] && [ ! -L "$assets" ] || finish BAD_ASSETS
 files="frida-inject hook.js race-in.wav race-out.wav car-bridge.dex"
+[ "$script" = hint.js ] && files="frida-inject hint.js"
 for f in $files; do
     [ -f "$assets/$f" ] && [ ! -L "$assets/$f" ] || finish BAD_ASSETS
 done
@@ -77,14 +88,16 @@ write_sound() {
         chown 1000:1000 "$ROOT/race_sound.$$" && chmod 0640 "$ROOT/race_sound.$$" &&
         mv -f "$ROOT/race_sound.$$" "$CONTROL/race_sound"
 }
-write_sound "$sound_value" || finish BAD_STATE
 write_command() {
+    [ "$script" = hook.js ] || return 0
     [ ! -L "$CONTROL/command" ] || return 1
     if [ -f "$CONTROL/command" ] && [ "$(cat "$CONTROL/command")" = "$1" ]; then return 0; fi
     printf '%s\n' "$1" > "$ROOT/command.$$" &&
         chown 1000:1000 "$ROOT/command.$$" && chmod 0640 "$ROOT/command.$$" &&
         mv -f "$ROOT/command.$$" "$CONTROL/command"
 }
+if [ "$script" = hook.js ]; then
+write_sound "$sound_value" || finish BAD_STATE
 token_source="${assets%/*}/car-broker.token"
 token_target="$CONTROL/car-token"
 [ ! -L "$token_target" ] || finish BAD_STATE
@@ -99,6 +112,7 @@ if [ -e "$token_source" ]; then
     fi
 elif [ -e "$token_target" ]; then
     rm -f "$token_target" || finish BAD_STATE
+fi
 fi
 # Disable immediately. Enable only after verifying the OEM build and resident version.
 if [ "$desired" = 0 ]; then write_command disabled || finish BAD_STATE; fi
@@ -187,14 +201,12 @@ if [ "$new" = 0 ]; then
 fi
 # Disabled on a fresh process requires no injection.
 [ "$desired" = 1 ] || [ "$bridge" = 1 ] || finish DISABLED
-# The attempt marker is committed before running code. A timeout cannot cause a retry.
-mkdir "$marker" && printf '%s\n' "$identity" > "$marker/apk.identity" &&
-    printf '%s\n' "$VERSION" > "$marker/attempted" || finish BAD_STATE
 [ ! -L "$ROOT/resident.key" ] || finish BAD_STATE
 printf '%s\n' "$key" > "$ROOT/resident.key" && chmod 0600 "$ROOT/resident.key" && chown 0:0 "$ROOT/resident.key" || finish BAD_STATE
 # An old status must never acknowledge this new process instance.
 [ ! -L "$state" ] || finish BAD_STATE
 rm -f "$state"
+if [ "$script" = hook.js ]; then
 rm -f "$CONTROL/launch-request.json" "$CONTROL/launch-state.json"
 # Both sounds must be ready before any new hook can run. A partial copy cannot
 # acknowledge readiness or trigger injection; a fresh process retries the pair.
@@ -203,12 +215,28 @@ for f in $audio_files; do
     cp "$assets/$f" "$ROOT/$f.$$" && chmod 0640 "$ROOT/$f.$$" && chown 0:1000 "$ROOT/$f.$$" &&
         mv -f "$ROOT/$f.$$" "$ROOT/$f" || finish BAD_ASSETS
 done
-cp "$assets/frida-inject" "$ROOT/inject.$$" && chmod 0750 "$ROOT/inject.$$" && chown 0:1000 "$ROOT/inject.$$" &&
-    mv -f "$ROOT/inject.$$" "$ROOT/frida-inject" &&
-    cp "$assets/hook.js" "$ROOT/hook.$$" && chmod 0640 "$ROOT/hook.$$" && chown 0:1000 "$ROOT/hook.$$" &&
+fi
+# Only cache the immutable large asset. Both identities must still match.
+binary="$ROOT/frida-inject"
+stamp="$ROOT/binary.identity"
+[ ! -L "$binary" ] && [ ! -L "$stamp" ] || finish BAD_STATE
+src=$(stat -c '%d:%i:%s:%Y:%Z' "$assets/frida-inject") || finish BAD_ASSETS
+dst=
+if [ -f "$binary" ]; then dst=$(stat -c '%d:%i:%s:%Y:%Z' "$binary"); fi
+if [ -z "$dst" ] || [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$src|$dst" ]; then
+    cp "$assets/frida-inject" "$ROOT/inject.$$" && chmod 0750 "$ROOT/inject.$$" &&
+        chown 0:1000 "$ROOT/inject.$$" && mv -f "$ROOT/inject.$$" "$binary" || finish BAD_ASSETS
+    dst=$(stat -c '%d:%i:%s:%Y:%Z' "$binary") || finish BAD_ASSETS
+    printf '%s
+' "$src|$dst" > "$stamp" || finish BAD_STATE
+fi
+cp "$assets/$script" "$ROOT/hook.$$" && chmod 0640 "$ROOT/hook.$$" && chown 0:1000 "$ROOT/hook.$$" &&
     mv -f "$ROOT/hook.$$" "$ROOT/hook.js" || finish BAD_ASSETS
 [ "$(start_time "$pid")" = "$started" ] &&
     [ "$(tr '\000' '\n' < "$PROC/$pid/cmdline" | head -n 1)" = "$PACKAGE" ] || finish PROCESS_CHANGED
+# The attempt marker is committed before running code. A timeout cannot cause a retry.
+mkdir "$marker" && printf '%s\n' "$identity" > "$marker/apk.identity" &&
+    printf '%s\n' "$VERSION" > "$marker/attempted" || finish BAD_STATE
 timeout 10 "$ROOT/frida-inject" -p "$pid" -s "$ROOT/hook.js" -e >/dev/null 2>&1
 [ "$(start_time "$pid")" = "$started" ] || finish PROCESS_CHANGED
 # Give Java.perform and the command watcher a bounded interval to publish readiness.

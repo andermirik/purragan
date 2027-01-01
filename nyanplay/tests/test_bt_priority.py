@@ -16,11 +16,11 @@ sources = {
     'android/os/Looper.java': 'package android.os; public class Looper {public static Looper getMainLooper(){return new Looper();}}',
     'android/os/Handler.java': """package android.os;
 public class Handler {
- public static Runnable pending;
+ public static java.util.List<Runnable> jobs=new java.util.ArrayList<>();
  public Handler(Looper main){}
- public void postDelayed(Runnable r,long ms){assert pending==null;pending=r;}
- public void removeCallbacks(Runnable r){if(pending==r)pending=null;}
- public static void flush(){Runnable r=pending;pending=null;if(r!=null)r.run();}
+ public void postDelayed(Runnable r,long ms){jobs.add(r);}
+ public void removeCallbacks(Runnable r){jobs.removeIf(j->j==r);}
+ public static void flush(){for(Runnable r:new java.util.ArrayList<>(jobs)){jobs.remove(r);r.run();}}
 }""",
     'dev/univ/nyanplay/StockSourceBinder.java': '''package dev.univ.nyanplay;
 class StockSourceBinder extends android.os.Binder {
@@ -105,7 +105,11 @@ public class Settings {
 }''',
     'android/util/Log.java': '''package android.util;
 public class Log {public static int warnings;public static int w(String tag,String message){warnings++;return 0;}}''',
-    'dev/univ/nyanui/NyanHome.java': '''package dev.univ.nyanui; import android.content.Intent; public class NyanHome { '''+phone_windows+''' public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION"; public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
+    'dev/univ/nyanui/NyanHome.java': '''package dev.univ.nyanui; import android.content.Intent; public class NyanHome {
+ public static int hints;
+ public static boolean visible(){return false;}
+ public static void notifyHint(android.content.Context c,boolean v){if(v)hints++;}
+ '''+phone_windows+''' public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION"; public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
     'dev/univ/nyanplay/DeviceShell.java': '''package dev.univ.nyanplay;
 class DeviceShell {
  static boolean available,conflict,queryFailure;static int calls;
@@ -131,6 +135,9 @@ class DeviceShell {
  }
 }''',
     'dev/univ/nyanplay/PlaySettings.java': '''package dev.univ.nyanplay;
+class VoiceHints {static void attach(Object c){}}
+class VoiceStock {static boolean hintsHeld(Object c){return false;}}
+class LocalWifiService {static int watches;static void watch(Object c){watches++;}}
 class PlaySettings {
  static final String PREFERENCES="nyanplay",WIFI_AUDIO="carplay",BLUETOOTH_AUDIO="bluetooth",HYBRID="hybrid";
  static String route=BLUETOOTH_AUDIO;
@@ -169,7 +176,11 @@ public class PriorityTest {
    }
   }
   PhoneWindowService wifi=start("0",PlaySettings.WIFI_AUDIO);
-  visible(wifi);value("0");hidden(wifi);wifi.onDestroy();settle();assert System.writes==0;
+  int hints=dev.univ.nyanui.NyanHome.hints;
+  assert LocalWifiService.watches>0;
+  visible(wifi);value("0");android.os.Handler.flush();
+  assert dev.univ.nyanui.NyanHome.hints==hints+3;
+  hidden(wifi);wifi.onDestroy();settle();assert System.writes==0;
   broadcasts(wifi,"foreground","background");
   PhoneWindowService change=start("0",PlaySettings.BLUETOOTH_AUDIO);visible(change);
   change.storedPreferences.change("dock");assert System.writes==1;
@@ -222,12 +233,12 @@ public class PriorityTest {
   overlay.audio(1);broadcasts(overlay,"foreground");
   overlay.audio(2);android.os.Handler.flush();
   broadcasts(overlay,"foreground","foreground","foreground");
-  overlay.audio(2);overlay.audio(0);assert android.os.Handler.pending==null;
-  overlay.audio(2);overlay.onUnbind(window);assert overlay.watcher==null && android.os.Handler.pending==null;
+  overlay.audio(2);overlay.audio(0);assert android.os.Handler.jobs.isEmpty();
+  overlay.audio(2);overlay.onUnbind(window);assert overlay.watcher==null && android.os.Handler.jobs.isEmpty();
   overlay.audio(2);android.os.Handler.flush();value("1");
   broadcasts(overlay,"foreground","foreground","foreground","foreground","foreground","background");
   overlay.onRebind(window);overlay.audio(2);overlay.onDestroy();value("0");
-  assert overlay.watcher==null && android.os.Handler.pending==null;
+  assert overlay.watcher==null && android.os.Handler.jobs.isEmpty();
   PhoneWindowService actual=start("0",PlaySettings.HYBRID);
   actual.onBind(session);value("1");broadcasts(actual);
   actual.onBind(window);actual.onUnbind(window);value("1");

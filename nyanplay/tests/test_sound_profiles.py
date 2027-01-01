@@ -62,6 +62,14 @@ class ProfileDsp {
  static void schedule(Context c,int mode){dsp=mode;calls++;}
 }
 class BluetoothEqService extends Context {
+ static class Binding {
+  volatile boolean quiet;
+  int edits;
+  boolean duck(boolean enabled){if(quiet!=enabled){quiet=enabled;edits++;}return true;}
+ }
+ static class Handler { void post(Runnable action){action.run();} }
+ final Handler results=new Handler();
+ final Binding binding=new Binding();
  Boolean supported; String track="no";
  int requests,boundToken,generation;
  void request(int ms){requests++;}
@@ -71,6 +79,18 @@ class BluetoothEqService extends Context {
   assert enabled(c) && saved(c)==ProEq.Profile.PURR.eq;
   sync(c,true);assert c.starts==1;
   instance=c;c.restoreProfile(BOOT);
+  synchronized(c.binding){
+   voiceDuck(true);voiceDuck(false);
+   assert !c.binding.quiet;
+  }
+  java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(3,java.util.concurrent.TimeUnit.SECONDS);
+  assert !c.binding.quiet && c.binding.edits==0;
+  voiceDuck(true);
+  java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(3,java.util.concurrent.TimeUnit.SECONDS);
+  assert c.binding.quiet;
+  voiceDuck(false);
+  java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(3,java.util.concurrent.TimeUnit.SECONDS);
+  assert !c.binding.quiet && c.binding.edits==2 && c.prefs.writes==0;
   assert ProfileDsp.calls==0 && c.requests==1;
   AudioHistory boot=c.attempt;
   c.coordinate(boot,true);
@@ -86,6 +106,8 @@ class BluetoothEqService extends Context {
   Runnable listener=()->events[0]++;
   observe(listener,true);
   apply(c,own);assert c.prefs.writes==1 && saved(c).sameChoice(own);
+  BluetoothEqService restarted=new BluetoothEqService();
+  restarted.prefs.map.putAll(c.prefs.map);
   assert pending() && label(c).startsWith("Применяем") && events[0]==1;
   publish("ok",Status.READY);
   publish("ok",Status.READY);
@@ -156,6 +178,10 @@ class BluetoothEqService extends Context {
   apply(c,ProEq.Profile.PURR.eq);assert custom(c).same(own);
   c.prefs.edit().putString(CURVE,"invalid").apply();
   starts=c.starts;sync(c,true);assert saved(c)==null && c.starts==starts;
+  instance=restarted;restarted.restoreProfile(BOOT);
+  assert restarted.target.sameChoice(own) && custom(restarted).sameChoice(own);
+  assert restarted.requests==1 && restarted.prefs.writes==0;
+  instance=c;
   System.out.println("OK profile lifecycle: default, custom slot, BT/Wi-Fi, boot, disabled, migration, corruption");
  }
 }

@@ -7,9 +7,11 @@ import static dev.univ.nyanplay.BtSession.Status;
 final class ProBinding {
     interface Engine {
         boolean controlled();
+        boolean ownsEffect();
         boolean protectedBands();
         int matchedBands(ProEq target);
         void enable();
+        void duck(boolean enabled);
         void update(ProEq previous,ProEq next);
         void close();
     }
@@ -22,6 +24,20 @@ final class ProBinding {
     private BtSession session;
     private ProEq curve;
     private int lift;
+    private boolean ducked;
+    synchronized boolean duck(boolean enabled){
+        if(ducked==enabled)return true;
+        ducked=enabled;
+        try{
+            if(engine!=null)engine.duck(enabled);
+            return true;
+        }catch(RuntimeException | LinkageError failure){
+            // Even a partially applied stereo change must not leave the music quiet.
+            ducked=false;
+            release();
+            return false;
+        }
+    }
 
     synchronized void release(){
         if(engine!=null)engine.close();
@@ -40,10 +56,18 @@ final class ProBinding {
         BtSession candidate=host.read();
         synchronized(this){
             if(!valid.getAsBoolean())return Status.IDLE;
-            if(candidate.same(session)){
+            // The HU may drop the entire effect chain on wake but reuse the
+            // same process and session number. Re-read before creating a replacement.
+            boolean same=candidate.same(session);
+            boolean controlled=same && candidate.effects==1 && engine.controlled();
+            if(same && (candidate.effects==0 ||
+                    candidate.effects==1 && !controlled && engine.ownsEffect())){
+                release();
+                candidate=null;
+            }else if(same){
                 boolean ok=false;
                 try{
-                    if(candidate.effects!=1 || !engine.controlled())return Status.CONFLICT;
+                    if(!controlled)return Status.CONFLICT;
                     if(target==ProEq.Profile.FLAT.eq)lift=0;
                     ProEq applied=target.compensated(lift);
                     if(!applied.same(curve))engine.update(curve,applied);
@@ -74,6 +98,7 @@ final class ProBinding {
             if(after.effects!=1)return after.effects>1?Status.CONFLICT:Status.UNKNOWN;
             synchronized(this){
                 if(!valid.getAsBoolean())return Status.IDLE;
+                if(ducked)pending.duck(true);
                 pending.enable();
                 if(!pending.controlled())return Status.CONFLICT;
                 session=after;

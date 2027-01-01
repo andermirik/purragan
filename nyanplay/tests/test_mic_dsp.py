@@ -70,7 +70,36 @@ public class Challenge extends Context implements IBinder {
   assert c.mode==4 && HfpDsp.pending(c);
   return voice;
  }
+ private static void checkDelayedVoice() throws Exception {
+   Challenge speaker=new Challenge();speaker.p.putInt(HfpDsp.KEY,1);
+   MicSession.assistant(speaker,true,()->true);
+   for(boolean call:new boolean[]{false,true}){
+    java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.CountDownLatch restored=new java.util.concurrent.CountDownLatch(1);
+    speaker.afterMode=()->{started.countDown();
+     try{if(!release.await(3,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError();}
+     catch(InterruptedException e){throw new AssertionError();}
+     speaker.afterMode=restored::countDown;};
+    MicSession request=MicSession.claim(speaker,()->{});
+    request.prepareVoice(()->true);
+    assert started.await(3,java.util.concurrent.TimeUnit.SECONDS);
+    if(call)MicSession.bluetooth(true);
+    request.close();release.countDown();
+    if(call){
+     MicSession.sync(speaker,()->true);
+     assert speaker.mode==4;
+     MicSession.bluetooth(false);
+     MicSession.sync(speaker,()->true);
+    }
+    assert restored.await(3,java.util.concurrent.TimeUnit.SECONDS);
+    assert speaker.mode==6;
+    System.out.println("OK delayed DSP: HFP="+call+" writes="+speaker.writes+" binds="+speaker.binds);
+   }
+   MicSession.assistant(speaker,false,()->true);
+ }
  public static void main(String[] args) throws Exception {
+  checkDelayedVoice();
   Challenge c=new Challenge();
   MicSession voice=start(c);
   c.duringRead=()->MicSession.bluetooth(true);
@@ -128,17 +157,23 @@ public class Challenge extends Context implements IBinder {
   Challenge warm=new Challenge();
   warm.p.putInt(HfpDsp.KEY,1);
   MicSession.assistant(warm,true,()->true);
-  assert warm.binds==1 && warm.unbinds==0 && warm.mode==4;
+  assert warm.binds==1 && warm.unbinds==0 && warm.mode==6;
   int reads=warm.gets;
   for(int n=0;n<1000;n++){
    MicSession command=MicSession.claim(warm,()->{});
    assert command!=null;
    command.close();
   }
-  assert warm.binds==1 && warm.gets==reads && warm.writes.size()==1 && warm.unbinds==0;
+  assert warm.binds==1 && warm.gets==reads && warm.writes.isEmpty() && warm.unbinds==0;
   warm.p.putInt(HfpDsp.KEY,2);
   MicSession.sync(warm,()->true);
-  assert warm.mode==9 && warm.binds==1 && warm.unbinds==0;
+  assert warm.mode==6 && warm.binds==1 && warm.unbinds==0;
+  MicSession prompt=MicSession.claim(warm,()->{});
+  prompt.prepare(()->true);
+  assert warm.mode==9 && warm.binds==1;
+  prompt.close();
+  MicSession.sync(warm,()->true);
+  assert warm.mode==6 && warm.unbinds==0;
   warm.p.putInt(HfpDsp.KEY,0);
   MicSession.sync(warm,()->true);
   assert warm.mode==6 && warm.unbinds==1 && !HfpDsp.pending(warm);
@@ -151,6 +186,7 @@ public class Challenge extends Context implements IBinder {
   Challenge disconnected=new Challenge();
   disconnected.p.putInt(HfpDsp.KEY,1);
   MicSession.assistant(disconnected,true,()->true);
+  MicSession.bluetooth(true);MicSession.sync(disconnected,()->true);MicSession.bluetooth(false);
   disconnected.connection.onServiceDisconnected(null);
   MicSession.assistant(disconnected,false,()->true);
   assert disconnected.binds==2 && disconnected.unbinds==2;
@@ -158,6 +194,7 @@ public class Challenge extends Context implements IBinder {
   Challenge recovery=new Challenge();
   recovery.p.putInt(HfpDsp.KEY,1);
   MicSession.assistant(recovery,true,()->true);
+  MicSession.bluetooth(true);MicSession.sync(recovery,()->true);
   ServiceConnection first=recovery.connection;
   first.onServiceDisconnected(null);
   recovery.mode=6;

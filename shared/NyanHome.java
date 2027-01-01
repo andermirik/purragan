@@ -28,8 +28,9 @@ public final class NyanHome extends FrameLayout {
     // Only the stock hint overlay follows our foreground state. No microphone request.
     public static void foreground(Activity activity,boolean visible) {
         pageVisible=visible;
-        if(!visible && "dev.fio.livi".equals(activity.getPackageName())){
-            // The receiver APK has a separate process and no voice ownership journal.
+        if(!visible){
+            // The shell checks both applications' window bindings, including
+            // transitions that never unbind the shared window service.
             activity.sendBroadcast(new Intent("dev.univ.nyanplay.HINT_BACKGROUND")
                     .setClassName("dev.univ.nyanplay","dev.univ.nyanplay.VoiceHintReceiver"));
             return;

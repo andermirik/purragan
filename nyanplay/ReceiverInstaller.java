@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 
 final class ReceiverInstaller {
     static final String PACKAGE = "dev.fio.livi";
-    static final int VERSION = 110090;
+    static final int VERSION = 110092;
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static volatile boolean verifiedArchive;
@@ -28,13 +28,16 @@ final class ReceiverInstaller {
                 && new HashSet<>(Arrays.asList(first)).equals(new HashSet<>(Arrays.asList(second)));
     }
 
+    // Updated during installation, assistant activation and settings resume.
+    // The steering-wheel callback must not perform package queries.
+    static volatile boolean ready;
     static boolean installed(Context context) {
         try {
             PackageManager manager = context.getPackageManager();
             PackageInfo receiver = manager.getPackageInfo(PACKAGE, PackageManager.GET_SIGNATURES);
             PackageInfo own = manager.getPackageInfo(context.getPackageName(), PackageManager.GET_SIGNATURES);
-            return receiver.versionCode >= VERSION && sameSigner(receiver.signatures, own.signatures);
-        } catch (PackageManager.NameNotFoundException missing) { return false; }
+            return ready=receiver.versionCode >= VERSION && sameSigner(receiver.signatures, own.signatures);
+        } catch (PackageManager.NameNotFoundException missing) { return ready=false; }
     }
 
     // A null error continues startup. Manual installation is offered only for

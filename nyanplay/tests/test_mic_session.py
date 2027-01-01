@@ -9,6 +9,7 @@ with TemporaryDirectory() as work:
 import android.content.Context;
 import java.util.function.BooleanSupplier;
 class HfpDsp {
+ static int choice(android.content.Context c){return 0;} static boolean pending(android.content.Context c){return false;}
  static int writes;
  static boolean on;
  static Runnable during;

@@ -12,7 +12,7 @@ final class HfpDsp {
     static final String KEY="hfp_dsp";
     private static final String PACKAGE="com.iflytek.autofly.platformservice";
     private static final String API="com.iflytek.autofly.audioservice.aidl.IAudioServiceAIDL";
-    private static volatile String status="Профиль действует при включённом помощнике, разговоре или замере.";
+    private static volatile String status="Профиль действует во время команды, разговора или замера.";
     static String label(){return status;}
     static boolean pending(Context c) {
         SharedPreferences prefs=c.getSharedPreferences(PlaySettings.PREFERENCES,0);
@@ -66,7 +66,9 @@ final class HfpDsp {
     static void update(Context context,boolean active,BooleanSupplier valid) {
         Context c=context.getApplicationContext();
         SharedPreferences prefs=c.getSharedPreferences(PlaySettings.PREFERENCES,0);
-        int choice=active?choice(c):0;
+        int selected=choice(c);
+        boolean warm=MicSession.prepared() && selected!=0;
+        int choice=active?selected:0;
         Link previous=held;
         // A disconnected retained link may reconnect later, but restoration
         // needs a usable connection now, before we release the binding.
@@ -76,10 +78,10 @@ final class HfpDsp {
         Link link=bound?previous:new Link(c);
         boolean retain=bound;
         try {
-            if(choice==0 && prefs.getInt("dsp_restore",0)==0)return;
+            if(!warm && choice==0 && prefs.getInt("dsp_restore",0)==0)return;
             int boot=android.provider.Settings.Global.getInt(c.getContentResolver(),"boot_count",-1);
             int saved=boot>=0 && prefs.getInt("dsp_boot",-1)==boot?prefs.getInt("dsp_restore",0):0;
-            if(choice==0 && saved==0)return;
+            if(!warm && choice==0 && saved==0)return;
             if(boot<0)throw new IllegalStateException();
             if(!bound){
                 android.content.res.Resources resources=c.getPackageManager().getResourcesForApplication(PACKAGE);
@@ -99,6 +101,10 @@ final class HfpDsp {
                 if(!valid.getAsBoolean() || (active && choice(c)!=choice))throw new CancellationException();
             };
             check.run();
+            if(warm && !active && saved==0){
+                status="DSP подключён. Профиль включится при записи";
+                return;
+            }
             int target=choice==1?DspProfile.ECHO:choice==2?DspProfile.BEAM_RECORD:0;
             DspProfile.Save store=value->{
                 check.run();

@@ -17,6 +17,16 @@ final class MusicProcessor implements ProBinding.Engine,ProEq.Writer {
     private final float nyquist;
     private final DynamicsProcessing effect;
     private volatile boolean lost;
+    private float postGain;
+    // Apply after compression. User EQ, loudness compensation and input stay intact.
+    public void duck(boolean enabled){
+        float gain=enabled?-12f:0f;
+        if(gain==postGain)return;
+        require(effect.hasControl());
+        effect.setLimiterAllChannelsTo(new Limiter(true,true,0,ATTACK,RELEASE,RATIO,THRESHOLD,gain));
+        for(int ch=0;ch<2;ch++)require(near(effect.getLimiterByChannelIndex(ch).getPostGain(),gain));
+        postGain=gain;
+    }
 
     static boolean available(){
         AudioEffect.Descriptor[] list=AudioEffect.queryEffects();
@@ -118,7 +128,7 @@ final class MusicProcessor implements ProBinding.Engine,ProEq.Writer {
                     || !l.isEnabled() || !l.isInUse() || l.getLinkGroup()!=0
                     || !near(l.getAttackTime(),ATTACK) || !near(l.getReleaseTime(),RELEASE)
                     || !near(l.getRatio(),RATIO) || !near(l.getThreshold(),THRESHOLD)
-                    || !near(l.getPostGain(),0))return -1;
+                    || !near(l.getPostGain(),postGain))return -1;
             for(int i=0;i<ProEq.COUNT;i++){
                 EqBand band=eq.getBand(i);
                 if(!matches(band,i,target.gain(i)))matched&=~(1<<i);
@@ -127,7 +137,8 @@ final class MusicProcessor implements ProBinding.Engine,ProEq.Writer {
         return Integer.bitCount(matched);
     }
     private static boolean near(float actual,float expected){return Math.abs(actual-expected)<.01f;}
-    public boolean controlled(){return !lost && effect.hasControl() && effect.getEnabled();}
+    public boolean ownsEffect(){return !lost && effect.hasControl();}
+    public boolean controlled(){return ownsEffect() && effect.getEnabled();}
     public void enable(){require(!lost && effect.hasControl() && effect.setEnabled(true)==AudioEffect.SUCCESS);}
     public void update(ProEq previous,ProEq next){next.update(previous,this,protectedBands);}
     public void input(float value){

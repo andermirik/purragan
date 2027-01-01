@@ -20,6 +20,20 @@ public final class BluetoothEqService extends Service {
     private static final String OFF="Обработка выключена";
     private static volatile String status=OFF;
     private static volatile BluetoothEqService instance;
+    private static volatile boolean ducked;
+    static void voiceDuck(boolean enabled){
+        ducked=enabled;
+        BluetoothEqService s=instance;
+        if(s==null)return;
+        // Never block AudioRecord on effect readback or on the worker's dumpsys.
+        // Consume the latest value under the binding lock even after a quick cancel.
+        java.util.concurrent.CompletableFuture.runAsync(()->{
+            synchronized(s.binding){
+                if(instance==s && !s.binding.duck(ducked))
+                    s.results.post(()->{if(instance==s)s.request(0);});
+            }
+        });
+    }
 
     private static SharedPreferences prefs(Context c){
         return c.getSharedPreferences(PlaySettings.PREFERENCES,0);
@@ -168,6 +182,7 @@ public final class BluetoothEqService extends Service {
     private volatile int boundToken=-1;
     private final Runnable readTone=this::refreshTone;
     private final Runnable ramp=this::stepTone;
+    private AudioHistory idleRetry;
     private int mediaLevel,goal;
     private boolean automatic,legacyOnly,ramping;
     private void stopTone(){
@@ -345,7 +360,7 @@ public final class BluetoothEqService extends Service {
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public void onCreate(){
         super.onCreate();
-        instance=this;
+        synchronized(binding){instance=this;binding.duck(ducked);}
         thread.start();
         worker=new Handler(thread.getLooper());
         volumeObserver=new android.database.ContentObserver(worker){
@@ -540,8 +555,10 @@ public final class BluetoothEqService extends Service {
                 refreshTone();
                 if(boundToken!=token || !current(token))return;
             }
+            boolean late=playback<0 && entry.needsCheck() && idleRetry!=entry;
             boolean retrying=retry && (result.uncertain()
-                    || (result==Status.IDLE && playback==PlaybackState.STATE_PLAYING));
+                    || (result==Status.IDLE && (playback==PlaybackState.STATE_PLAYING || late)));
+            if(retrying && late)idleRetry=entry;
             report(token,entry,result==Status.READY?"Активен · "+binding.details():result.message,result,retrying);
             if(retrying)worker.postDelayed(()->check(token,false),1200);
         }catch(Exception | LinkageError failure){

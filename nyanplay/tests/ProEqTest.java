@@ -21,7 +21,8 @@ public final class ProEqTest {
             assert id==49 && rate==44100;creates++;return this;
         }
         public void enable(){active=true;}
-        public boolean controlled(){return active;}
+        public void duck(boolean enabled){operations.add("duck"+enabled);}
+        boolean lost; public boolean ownsEffect(){return !lost;} public boolean controlled(){return active && !lost;}
         public int matchedBands(ProEq target){checks++;return failed?9:10;}
         public void input(float value){operations.add("in"+value);}
         public void band(int band,float value){
@@ -34,6 +35,17 @@ public final class ProEqTest {
 
     public static void main(String[] args)throws Exception{
         if(args.length>0){System.out.println(BtSession.COMMAND);return;}
+        for(boolean lost:new boolean[]{false,true}){
+            Fake effect=new Fake(){
+                public BtSession read(){reads++;return creates==closed?before:after;}
+            };
+            ProBinding restored=new ProBinding();
+            assert restored.attach(effect,ProEq.Profile.PURR.eq,()->true)==Status.READY;
+            effect.active=false;effect.lost=lost;
+            Status result=restored.attach(effect,ProEq.Profile.PURR.eq,()->true,true);
+            assert result==(lost?Status.CONFLICT:Status.READY);
+            assert effect.creates==(lost?1:2) && effect.reads==(lost?3:5);
+        }
         ProEq p=ProEq.Profile.PURR.eq,flat=new ProEq(new int[10]);
         for(ProEq.Profile preset:ProEq.Profile.values()){
             assert ProEq.decode(preset.eq.encode()).same(preset.eq);
@@ -119,6 +131,27 @@ public final class ProEqTest {
         reset.failed=true;
         assert wake.attach(reset,flat,()->true,true)==Status.READY;
         assert reset.closed==1 && reset.creates==2 && reset.checks==1 && reset.reads==5;
+        for(boolean replaced:new boolean[]{false,true}){
+            ProBinding restored=new ProBinding();
+            Fake missing=new Fake(){
+                public BtSession read(){
+                    int n=reads++;
+                    return n==0 || n==2 || n==3 && !replaced?before:after;
+                }
+            };
+            assert restored.attach(missing,flat,()->true)==Status.READY;
+            assert restored.attach(missing,flat,()->true,true)==(replaced?Status.CONFLICT:Status.READY);
+            assert missing.closed==1 && missing.creates==(replaced?1:2);
+        }
+        assert wake.duck(true);
+        assert wake.duck(true);
+        assert reset.operations.equals(Arrays.asList("ducktrue"));
+        wake.release();
+        Fake fresh=new Fake();
+        assert wake.attach(fresh,flat,()->true)==Status.READY;
+        assert wake.duck(false) && wake.duck(false);
+        assert fresh.operations.equals(Arrays.asList("ducktrue","duckfalse"));
+        assert fresh.reads==2 && fresh.creates==1;
         int checkpoint=f.reads;
         assert b.inspect(f.after,flat).contains("10 из 10");
         f.failed=true;

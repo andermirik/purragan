@@ -132,7 +132,7 @@ public final class HfpGainService extends Service {
         if(on && running && !restorePending(this) && !dspRecovery(this) && boosting==boost(this) && voiceChoice==HfpDsp.choice(this))return START_STICKY;
         if(on && running && boosting==boost(this) && !restorePending(this)){
             voiceChoice=HfpDsp.choice(this);
-            if(MicSession.active() || HfpDsp.pending(this)){
+            if(MicSession.active() || MicSession.prepared() || HfpDsp.pending(this)){
                 int token=generation;
                 worker.postDelayed(()->MicSession.sync(this,()->token==generation),0);
             }

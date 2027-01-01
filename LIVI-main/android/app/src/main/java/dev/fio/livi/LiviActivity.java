@@ -176,9 +176,12 @@ public class LiviActivity extends NativeActivity {
     };
     private final android.content.ServiceConnection phoneWindows = new android.content.ServiceConnection() {
         @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {phoneWindowsConnected=true;}
-        @Override public void onServiceDisconnected(android.content.ComponentName name) {phoneWindowsConnected=false;}
-        @Override public void onBindingDied(android.content.ComponentName name) {
+        @Override public void onServiceDisconnected(android.content.ComponentName name) {
             phoneWindowsConnected=false;
+            if(mediaSession!=null)mediaSession.cancelVoice();
+        }
+        @Override public void onBindingDied(android.content.ComponentName name) {
+            onServiceDisconnected(name);
             if(phoneWindowsBound){unbindService(this);phoneWindowsBound=false;}
             if(!isDestroyed() && !isFinishing())followPhoneWindows();
         }
@@ -219,6 +222,13 @@ public class LiviActivity extends NativeActivity {
     }
 
     private LiviMedia mediaSession;
+    // Only the signed shell can scope a pause to its own voice session.
+    private final BroadcastReceiver voicePause = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (mediaSession == null || externalMusic || projectionKind != 1 || original) return;
+            mediaSession.voice(i.getBooleanExtra("begin", false), i.getBooleanExtra("resume", false));
+        }
+    };
     private volatile boolean externalMusic;
     private boolean voiceOnly;
 
@@ -305,6 +315,8 @@ public class LiviActivity extends NativeActivity {
             applyOptions(true, !externalMusic);
         }
         super.onCreate(state);
+        registerReceiver(voicePause, new IntentFilter("dev.fio.livi.VOICE_PAUSE"),
+                "dev.fio.livi.NYAN_CONTROL", null);
         raceAudio = new RaceAudio(this, playing -> runOnUiThread(() -> {
             if (raceAudio == null || !externalMusic || projectionKind != 1 || original) return;
             phonePlaying = playing;
@@ -379,6 +391,7 @@ public class LiviActivity extends NativeActivity {
         boolean station = intent.getBooleanExtra("iphone_hotspot_test", false);
         boolean service = intent.getBooleanExtra("original_ui",false);
         if (service != original) {
+            if (mediaSession != null) mediaSession.cancelVoice();
             original = service;
             applyKiosk();
             connection.cancelAttempt();
@@ -407,6 +420,7 @@ public class LiviActivity extends NativeActivity {
     protected void onDestroy() {
         resumed = false;
         projectionKind = 0;
+        unregisterReceiver(voicePause);
         followPhoneWindows();
         if (splash != null) splash.dismiss();
         if (raceAudio != null) raceAudio.follow(false);
@@ -646,6 +660,7 @@ public class LiviActivity extends NativeActivity {
             boolean first = !nativeReady;
             nativeReady = true;
             boolean changed = projectionKind != kind;
+            if (changed && mediaSession != null) mediaSession.cancelVoice();
             projectionKind = kind;
             cameraVisible = camera;
             streaming = kind != 0 && video && !camera;
@@ -971,6 +986,8 @@ public class LiviActivity extends NativeActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int action = event.getAction();
+        if (mediaSession != null && action == KeyEvent.ACTION_DOWN && WheelVolume.stockMediaKey(event.getKeyCode()))
+            mediaSession.cancelVoice();
         if (externalMusic && !original && projectionKind == 1
                 && WheelVolume.stockMediaKey(event.getKeyCode())
                 && (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP)) {

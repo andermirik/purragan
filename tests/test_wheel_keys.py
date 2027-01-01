@@ -46,6 +46,7 @@ files={
 'dev/fio/livi/LiviActivity':'''import android.view.KeyEvent;
 class Parent { public boolean dispatchKeyEvent(KeyEvent e){return false;} }
 class LiviActivity extends Parent {
+ static class Media {void cancelVoice(){}} Media mediaSession;
  class Race { void wheel(KeyEvent e){}void cancelWheel(){} int canceled;void userTransport(){canceled++;} }
  Race raceAudio=new Race();
  boolean externalMusic,original,resumed=true,streaming=true,cameraVisible;boolean hasWindowFocus(){return true;}

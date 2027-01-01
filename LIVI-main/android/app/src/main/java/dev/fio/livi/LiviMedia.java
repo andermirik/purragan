@@ -45,6 +45,34 @@ final class LiviMedia {
     private boolean held;
     private boolean playing;
     private boolean resume;
+    private boolean voiceActive,voicePaused,audible;
+    // The phone may report PLAY after the next key press. Only attribute it
+    // to our own resume during the receiver's transport prediction interval.
+    private long resumeUntil;
+    void cancelVoice() {
+        voiceActive = voicePaused = false;
+        resumeUntil = 0;
+    }
+    private boolean musicAllowed() {
+        return audio.getMode() == AudioManager.MODE_NORMAL && !audio.isBluetoothScoOn();
+    }
+    private void pauseVoice() {
+        voicePaused = true;
+        LiviActivity.media(PAUSE);
+    }
+    void voice(boolean begin, boolean allowResume) {
+        if (released || !carPlay.getAsBoolean() || !musicAllowed()) {cancelVoice();return;}
+        voiceActive = begin;
+        if (begin) {
+            if (!voicePaused && held && playing && audible) pauseVoice();
+        } else if (!allowResume) {
+            cancelVoice();
+        } else if (voicePaused) {
+            voicePaused = false;
+            resumeUntil = SystemClock.uptimeMillis() + 4000;
+            LiviActivity.media(PLAY);
+        }
+    }
 
     private final BooleanSupplier carPlay;
     private boolean released;
@@ -63,26 +91,31 @@ final class LiviMedia {
         session.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
+                cancelVoice();
                 if (!released) LiviActivity.media(PLAY);
             }
 
             @Override
             public void onPause() {
+                cancelVoice();
                 if (!released) LiviActivity.media(PAUSE);
             }
 
             @Override
             public void onStop() {
+                cancelVoice();
                 if (!released) LiviActivity.media(PAUSE);
             }
 
             @Override
             public void onSkipToNext() {
+                cancelVoice();
                 if (!released) LiviActivity.media(NEXT);
             }
 
             @Override
             public void onSkipToPrevious() {
+                cancelVoice();
                 if (!released) LiviActivity.media(PREV);
             }
 
@@ -104,6 +137,7 @@ final class LiviMedia {
                         && event.getRepeatCount() == 0
                         && (event.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                                 || event.getKeyCode() == KeyEvent.KEYCODE_HEADSETHOOK)) {
+                    cancelVoice();
                     if (!released) LiviActivity.media(PLAY_PAUSE);
                     return true;
                 }
@@ -140,8 +174,20 @@ final class LiviMedia {
 
     void setPlaying(boolean playing, boolean audible) {
         if (released) return;
+        // Old playing=true snapshots may precede the PAUSE acknowledgement.
+        // Consume a pending resume only on the next audible transition.
+        boolean started = playing && audible && (!this.playing || !this.audible);
+        if (started && resumeUntil != 0) {
+            boolean ours = SystemClock.uptimeMillis() < resumeUntil;
+            resumeUntil = 0;
+            if (ours && voiceActive && carPlay.getAsBoolean() && musicAllowed()) {
+                if (!voicePaused) pauseVoice();
+            } else cancelVoice();
+        } else if (started && voicePaused) cancelVoice();
+        this.audible = audible;
         this.playing = playing;
         if (audio != null) {
+            if (playing && audible && voicePaused) return;
             if (playing && audible) {
                 resume = false;
                 if (!held) {
@@ -169,6 +215,7 @@ final class LiviMedia {
                 LiviActivity.media(PAUSE);
             }
         } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            cancelVoice();
             audio.abandonAudioFocusRequest(focus);
             held = false;
             resume = false;
@@ -199,6 +246,7 @@ final class LiviMedia {
     }
 
     void release() {
+        cancelVoice();
         released = true;
         handler.removeCallbacks(seek);
         if (audio != null) {

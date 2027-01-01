@@ -18,6 +18,9 @@ import java.util.function.BooleanSupplier;
 /** A key-only accessibility binding. No launcher, voice intent, window access or hotword. */
 public final class VoiceService extends AccessibilityService {
     static final String ENABLED="voice_enabled",SOUND="voice_signal",SPEECH="voice_questions";
+    static final String VOLUME="voice_output_percent";
+    static int volume(Context c){return Math.max(0,Math.min(100,prefs(c).getInt(VOLUME,100)));}
+    static final String PAUSE="voice_pause_music";
     static final String KEEP="voice_keep_models";
     static final boolean KEEP_DEFAULT=true;
     private static final String VERIFIED="voice_key_build";
@@ -267,6 +270,7 @@ public final class VoiceService extends AccessibilityService {
         worker.execute(()->{
             try{
                 if(!currentWithMic(epoch))return;
+                ReceiverInstaller.installed(this);
                 stockResident=new VoiceStock(this).take(()->current(epoch));
                 MicSession.assistant(this,true,()->current(epoch) && mic(this));
                 ui.post(()->{
@@ -446,7 +450,7 @@ public final class VoiceService extends AccessibilityService {
         Runnable lost=()->{
             if(focusLost.compareAndSet(false,true))post(ticket,this::cancel);
         };
-        VoiceAudio audio=new VoiceAudio(this,lost);
+        VoiceAudio audio=new VoiceAudio(this,lost,prefs(this).getBoolean(PAUSE,false));
         audio.pressed=pressed;
         // SCO/mode changes can precede both the HFP broadcast and the focus callback.
         // Keep the high-frequency recorder loop on MicInput.canRead.
@@ -474,6 +478,7 @@ public final class VoiceService extends AccessibilityService {
                 finish(ticket,refusal);
                 return;
             }
+            session.prepareVoice(connected);
             boolean repeatAnswer=false;
             String question=null;
             while(connected.getAsBoolean()){

@@ -158,13 +158,19 @@ public class BootTest {
         assert LocalWifiService.note.contains("Android не открыл Purragan");
         android.os.Handler.drain();
         assert deniedActivity.launches==2 && BootReceiver.openingStatus(deniedActivity).contains("Android не открыл");
-        for(int mode=0;mode<13;mode++) {
+        for(int mode=0;mode<15;mode++) {
             PlaySettings.boot=true; InternetSession.held=false; android.provider.Settings.Global.state="invalid";
             Context test=new Context();
             receiver.onReceive(test,new Intent(test,MainActivity.class));
             assert test.launches==1;
             Intent launch=new Intent(test,MainActivity.class);
             switch(mode) {
+             case 13: case 14:
+                android.provider.Settings.Global.top="dev.univ.nyanplay/.MainActivity";
+                BootReceiver.focus(test,test.requested,true);
+                BootReceiver.focus(test,test.requested,false);
+                if(mode==14)BootReceiver.splash(test,test.requested,false);
+                break;
              case 0: BootReceiver.splash(test,test.requested,true);break;
              case 1: BootReceiver.handoff(test.requested,launch);assert launch.result().getClass()==android.os.ResultReceiver.class;
                 Intent phone=dev.univ.nyanui.OpeningResult.forward(launch,new Intent(test,MainActivity.class));
@@ -183,6 +189,10 @@ public class BootTest {
              case 12: android.provider.Settings.Global.top="com.incall.welscreen/com.incall.activity.WelcomeActivity";break;
             }
             android.os.Handler.drain();
+            if(mode>=13){
+                BootReceiver.focus(test,test.requested,true);
+                assert BootReceiver.allowed(test,test.requested)==(mode==13);
+            }
             assert test.launches==((mode>=6&&mode<10)||mode==12?2:1):mode;
             if(mode==0) {
                 BootReceiver.networkFinished(test,BootReceiver.currentPower(),"Точка готова");

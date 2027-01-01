@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile,subprocess
 root=Path(__file__).resolve().parents[1]
 files={
+'android/os/SystemClock':'''public class SystemClock {public static long now; public static long uptimeMillis(){return now;}}''',
 'android/os/Build':'''public class Build {public static class VERSION_CODES {public static final int TIRAMISU=33;} public static class VERSION {public static final int SDK_INT=28;}}''',
 'android/os/Looper':'''public class Looper {public static Looper getMainLooper(){return null;}}''',
 'android/os/Handler':'''public class Handler {public Handler(Looper l){} public void removeCallbacks(Runnable r){} public boolean postDelayed(Runnable r,long t){return true;}}''',
@@ -26,6 +27,8 @@ files={
  }
 }''',
 'android/media/AudioManager':'''public class AudioManager {
+ public static final int MODE_NORMAL=0;
+ public int getMode(){return 0;} public boolean isBluetoothScoOn(){return false;}
  public static final int AUDIOFOCUS_GAIN=1,AUDIOFOCUS_REQUEST_GRANTED=1,AUDIOFOCUS_LOSS_TRANSIENT=-2,AUDIOFOCUS_LOSS=-1;
  public interface OnAudioFocusChangeListener {void onAudioFocusChange(int change);}
  public static OnAudioFocusChangeListener listener;
@@ -72,15 +75,54 @@ public class FocusTest extends LiviActivity {
   session.setPlaying(true,true);
   for(int i=0;i<1000;i++){focus(-2);session.setPlaying(true,true);focus(1);}
   assert c.audio.requests==1 && actions.isEmpty() && c.audio.abandons==0;
+  session.voice(true,false);session.voice(true,false);
+  session.setPlaying(false,false);session.voice(false,true);
+  assert actions.equals("21") && c.audio.abandons==1;
+  actions="";session.voice(true,false);session.voice(false,true);assert actions.isEmpty();
+  session.setPlaying(true,true);session.voice(true,false);session.voice(false,false);
+  assert actions.equals("2");
+  actions="";session.voice(true,false);MediaSession.callback.onPause();session.voice(false,true);
+  assert actions.equals("22");
+  actions="";session.setPlaying(true,true);
   MediaSession.callback.onPause(); MediaSession.callback.onPlay(); MediaSession.callback.onStop();
   assert actions.equals("212");
-  actions=""; focus(-1); focus(-1); assert actions.equals("2") && c.audio.abandons==1;
+  actions=""; focus(-1); focus(-1); assert actions.equals("2") && c.audio.abandons==2;
   actions=""; car=false; session.setPlaying(true,true); focus(-2); focus(1);
   assert actions.equals("21");
   actions="";focus(-2);car=true;focus(1);assert actions.equals("2");
   session.release();
   actions="";focus(-1);focus(1);MediaSession.callback.onPause();session.setPlaying(true,true);
-  assert actions.isEmpty() && c.audio.requests==2;
+  assert actions.isEmpty() && c.audio.requests==3;
+  Context delayed=new Context();
+  LiviMedia pair=new LiviMedia(delayed,()->true);
+  actions="";pair.setPlaying(true,true);pair.voice(true,false);pair.voice(false,true);
+  pair.voice(true,false);pair.setPlaying(true,true);
+  assert actions.equals("212");
+  pair.setPlaying(false,false);pair.setPlaying(true,false);pair.setPlaying(true,true);pair.setPlaying(false,false);
+  pair.voice(false,true);
+  assert actions.equals("2121") && delayed.audio.requests==1;
+  pair.release();
+  for(String kind:new String[]{"late","manual","expired","lost"}){
+   Context next=new Context();
+   LiviMedia s=new LiviMedia(next,()->true);
+   actions="";s.setPlaying(true,true);s.voice(true,false);
+   s.setPlaying(false,false);s.voice(false,true);
+   assert actions.equals("21");
+   s.voice(true,false);
+   if(kind.equals("manual"))MediaSession.callback.onPlay();
+   if(kind.equals("expired"))android.os.SystemClock.now+=5000;
+   if(kind.equals("lost"))s.cancelVoice();
+   s.setPlaying(true,true);s.setPlaying(true,true);
+   if(kind.equals("late")){
+    assert actions.equals("212") && next.audio.requests==1;
+    s.setPlaying(false,false);s.voice(false,true);
+    assert actions.equals("2121");
+   }else{
+    s.voice(false,true);
+    assert actions.equals(kind.equals("manual")?"211":"21");
+   }
+   s.release();
+  }
   System.out.println("OK focus: 1000 CarPlay interruptions / 1 focus request / 0 transport commands, explicit controls, permanent loss, local music, stale events");
  }
 }'''

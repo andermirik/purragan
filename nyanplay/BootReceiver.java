@@ -131,8 +131,14 @@ public final class BootReceiver extends BroadcastReceiver {
         if(owns(source))opening.finish(status);
     }
 
+    static void focus(Context app,Intent source,boolean focused) {
+        splash(app,source,focused);
+        if(owns(source) && !opening.forwarded)opening.resumed=true;
+    }
+
     static void splash(Context app,Intent source,boolean visible) {
         if(!owns(source) || opening.forwarded)return;
+        opening.resumed=visible;
         if(visible) {
             main.removeCallbacks(opening);
             windowStatus="Открыта заставка, ждём приёмник";
@@ -142,6 +148,7 @@ public final class BootReceiver extends BroadcastReceiver {
 
     static void handoff(Intent source,Intent receiver) {
         if(!owns(source))return;
+        opening.resumed=false;
         opening.forwarded=true;
         dev.univ.nyanui.OpeningResult.attach(receiver,opening);
         windowStatus="Ждём окно приёмника";
@@ -173,7 +180,7 @@ public final class BootReceiver extends BroadcastReceiver {
     private static final class Opening extends android.os.ResultReceiver implements Runnable {
         final Context app;
         final long id=++sequence;
-        boolean retried,forwarded;
+        boolean retried,forwarded,resumed;
         Opening(Context app){super(main);this.app=app;}
 
         void arm() {
@@ -195,7 +202,10 @@ public final class BootReceiver extends BroadcastReceiver {
 
         @Override public void run() {
             if(opening!=this)return;
-            if(retried) {finish("После двух запросов окно не подтверждено");return;}
+            if(retried) {
+                if(!resumed)finish("После двух запросов окно не подтверждено");
+                return;
+            }
             if(!PlaySettings.boot(app) || InternetSession.active(app) || wired(app)) {
                 finish("Повторное открытие отменено");
                 return;
@@ -206,6 +216,8 @@ public final class BootReceiver extends BroadcastReceiver {
             if(!"com.iflytek.autofly.launcher/.recommend.RecommendMainActivity".equals(top)
                     && !"com.iflytek.autofly.launcher/com.iflytek.autofly.launcher.recommend.RecommendMainActivity".equals(top)
                     && !"com.incall.welscreen/com.incall.activity.WelcomeActivity".equals(top)) {
+                // An overlay can take focus without pausing the launcher.
+                if(resumed)return;
                 finish("Окно не подтверждено, повтор пропущен");
                 return;
             }

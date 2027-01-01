@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parents[1]
 s=(root/'SuperRaceService.java').read_text()
 a=s.index('    private static boolean disablingDone(');b=s.index('\n    static void launchUi',a)
 released=s[a:b]
-a=s.index('    private void scheduleNow()');b=s.index('\n    private File assets()',a)
+a=s.index('    private void scheduleNow()');b=s.index('\n    private static final Object assetLock=',a)
 check=s[a:b]
 fixture='''package dev.univ.nyanplay;
 import java.io.File;
@@ -25,7 +25,7 @@ class SuperRaceService extends Context {
  int executions;String raceResult="DISABLED";final Worker worker=new Worker();
  static boolean enabled(SuperRaceService s){return s.enabled;}
 
- File assets(){return new File("/fixture");}
+ static File assets(Context app){return new File("/fixture");}
  String execute(File f,String desired){executions++;if(closeDuringExecution){closeDuringExecution=false;carAdapter(this,false,true);}return raceResult;}
  String describe(String result){return result;}void stopSelf(){stopped=true;}
  static class Worker {int posts;java.util.List<Runnable> queue=new java.util.ArrayList<>();

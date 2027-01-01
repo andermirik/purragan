@@ -18,13 +18,24 @@ final class VoiceAudio {
     private final AudioFocusRequest focus;
     private final AudioAttributes speech=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
-    VoiceAudio(Context app,Runnable lost){
+    private final Context app;
+    private volatile boolean interrupted;
+    private final boolean pause;
+    private boolean granted,pauseSent;
+    VoiceAudio(Context app,Runnable lost,boolean pause){
+        this.pause=pause;
+        this.app=app;
         audio=app.getSystemService(AudioManager.class);
         recorder=new MicInput(audio);
         boost=HfpGainService.boost(app);
-        focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(speech)
-                .setOnAudioFocusChangeListener(change->{if(change<0)lost.run();}).build();
+        // C281 uses the usage, not just the transient flag, to choose
+        // between pausing media and mixing over it. Speech stays on the VR bus.
+        AudioAttributes mix=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+        focus=new AudioFocusRequest.Builder(pause?AudioManager.AUDIOFOCUS_GAIN_TRANSIENT:
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(pause?speech:mix)
+                .setOnAudioFocusChangeListener(change->{if(change<0){interrupted=true;lost.run();}}).build();
     }
 
     boolean available(){
@@ -38,19 +49,40 @@ final class VoiceAudio {
             return "На ГУ активен режим связи";
         }
         if(audio.isBluetoothScoOn())return "Микрофон занят Bluetooth SCO";
-        return audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED?null:DENIED;
+        if(audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED)return DENIED;
+        granted=true;
+        if(pause){
+            pauseSent=ReceiverInstaller.ready;
+            if(pauseSent)carPlay(true);
+        }else BluetoothEqService.voiceDuck(true);
+        return null;
     }
-    void release(){audio.abandonAudioFocusRequest(focus);}
+    private void carPlay(boolean begin){
+        try{
+            app.sendBroadcast(new android.content.Intent("dev.fio.livi.VOICE_PAUSE").setPackage("dev.fio.livi")
+                    .putExtra("begin",begin).putExtra("resume",!begin && !interrupted && available()),
+                    "dev.fio.livi.NYAN_CONTROL");
+        }catch(RuntimeException failure){android.util.Log.w("Purragan","CarPlay voice pause unavailable");}
+    }
+    void release(){
+        if(!granted)return;
+        granted=false;
+        try{if(!pause)BluetoothEqService.voiceDuck(false);}
+        finally{
+            try{audio.abandonAudioFocusRequest(focus);}
+            finally{if(pauseSent)carPlay(false);}
+        }
+    }
 
-    private int input=MediaRecorder.AudioSource.VOICE_RECOGNITION;
+    private int input=MediaRecorder.AudioSource.MIC;
     static final String LIMIT_REACHED="Превышено время записи";
     private String error;
     private int peak;
     private String channel="";
     String inputError(){return error;}
-    String signal(){return (input==MediaRecorder.AudioSource.MIC?"MIC":"VR")+channel+" · "+peak+" дБFS";}
+    String signal(){return (input==MediaRecorder.AudioSource.MIC?"MIC":"VR")+channel+" · "+peak+" дБFS"+(firstMs<0?"":" · первый PCM "+firstSource+" за "+firstMs+" мс");}
     // Only between complete turns. Never splice the tail of a command onto a new input.
-    void retryInput(){input=MediaRecorder.AudioSource.MIC;}
+    void retryInput(){input=MediaRecorder.AudioSource.VOICE_RECOGNITION;}
 
     private final class Channel {
         final VoiceAsrEndpoint endpoint;
@@ -91,6 +123,8 @@ final class VoiceAudio {
     }
 
     long pressed;
+    private long firstMs=-1;
+    private String firstSource="";
     short[] record(java.util.concurrent.Callable<VoiceAsr> decoder,Runnable ready,Consumer<Float> meter,BooleanSupplier valid,
                    boolean command,boolean retryStart)throws Exception{
         if(!valid.getAsBoolean())return null;
@@ -99,16 +133,25 @@ final class VoiceAudio {
         error=null;
         VoiceAsr asr=null;
         AudioRecord mic;
-        try{mic=recorder.open(input,valid);}
-        catch(IOException | IllegalStateException busy){
-            // The stock recorder stops on its own thread. Never restart after a read.
-            if(!retryStart || !valid.getAsBoolean() || !available())throw busy;
-            SystemClock.sleep(200);
-            if(!valid.getAsBoolean())return null;
-            if(!available())throw busy;
-            mic=recorder.open(input,valid);
+        // A resident stock recorder may still be closing. Retry the same source
+        // once, then try VR only before any samples have been consumed.
+        while(true){
+            try{mic=recorder.open(input,valid);break;}
+            catch(IOException | IllegalStateException busy){
+                if(!valid.getAsBoolean())return null;
+                if(!available())throw busy;
+                if(retryStart){
+                    retryStart=false;
+                    SystemClock.sleep(200);
+                    if(!valid.getAsBoolean())return null;
+                    if(!available())throw busy;
+                }else if(recorder.source==MediaRecorder.AudioSource.MIC){
+                    retryInput();
+                }else throw busy;
+            }
         }
         if(mic==null)return null;
+        input=recorder.source;
         int channels=recorder.channels,size=recorder.size;
         int samples=0;
         float maxVad=0;
@@ -139,7 +182,9 @@ final class VoiceAudio {
                         SystemClock.sleep(8);
                     }else{
                         if(pressed!=0){
-                            android.util.Log.i("Purragan","Voice first PCM ms="+(now-pressed));
+                            firstSource=input==MediaRecorder.AudioSource.MIC?"MIC":"VR";
+                            firstMs=now-pressed;
+                            android.util.Log.i("Purragan","Voice first PCM ms="+firstMs+" source="+firstSource);
                             pressed=0;
                         }
                         progress=now;
@@ -223,7 +268,7 @@ final class VoiceAudio {
     }
 
     boolean speak(VoiceEngine source,String text,BooleanSupplier valid)throws Exception{
-        if(!valid.getAsBoolean())return false;
+        if(!valid.getAsBoolean() || VoiceService.volume(app)==0)return false;
         File[] clips=source.feedback(text);
         if(clips==null)return false;
         for(File clip:clips)play(clip,valid);
@@ -232,12 +277,15 @@ final class VoiceAudio {
 
     void play(File file,BooleanSupplier valid)throws Exception{
         if(!valid.getAsBoolean())return;
+        float gain=VoiceService.volume(app)/100f;
+        if(gain==0)return;
         MediaPlayer player=new MediaPlayer();
         try{
             player.setAudioAttributes(speech);
             player.setDataSource(file.getAbsolutePath());
             player.prepare();
             if(!valid.getAsBoolean())return;
+            player.setVolume(gain,gain);
             player.start();
             long until=SystemClock.elapsedRealtime()+player.getDuration()+1000;
             while(valid.getAsBoolean() && player.isPlaying() && SystemClock.elapsedRealtime()<until)

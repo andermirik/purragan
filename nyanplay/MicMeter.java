@@ -12,7 +12,9 @@ final class MicMeter implements Runnable {
     private final Context context;
     private final Listener listener;
     private volatile boolean cancelled;
-    MicMeter(Context context,Listener listener){this.context=context;this.listener=listener;}
+    private final boolean reserve;
+    MicMeter(Context context,boolean reserve,Listener listener){
+        this.reserve=reserve;this.context=context;this.listener=listener;}
     void cancel(){cancelled=true;}
 
     static int level(double energy,int count) {
@@ -36,8 +38,12 @@ final class MicMeter implements Runnable {
         if(cancelled || !input.available())return "Микрофон занят связью";
         session.prepare(()->!cancelled && input.available());
         if(cancelled || !input.available())return "Микрофон занят связью";
-        AudioRecord record=input.open(MediaRecorder.AudioSource.VOICE_RECOGNITION,()->!cancelled);
+        AudioRecord record=input.open(reserve?MediaRecorder.AudioSource.VOICE_RECOGNITION:MediaRecorder.AudioSource.MIC,()->!cancelled);
         if(record==null)return "Замер остановлен";
+        if(!reserve && input.source!=MediaRecorder.AudioSource.MIC){
+            try{record.stop();}finally{record.release();}
+            return "MIC недоступен. Выберите VR";
+        }
         try{
             int frames=0,count=0;
             short[] samples=new short[1600*input.channels];

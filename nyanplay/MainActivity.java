@@ -197,12 +197,12 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         BootReceiver.end(getIntent(),"Заставка открыта повторно");
         setIntent(intent);
-        if(active && hasWindowFocus())BootReceiver.splash(this,getIntent(),true);
+        if(active)BootReceiver.focus(this,getIntent(),hasWindowFocus());
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if(focused && active && !leaving)BootReceiver.splash(this,getIntent(),true);
+        if(active && !leaving)BootReceiver.focus(this,getIntent(),focused);
     }
 
     @Override protected void onUserLeaveHint() {
@@ -214,7 +214,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         dev.univ.nyanui.NyanHome.foreground(this,true);
         active=true;
-        if(hasWindowFocus())BootReceiver.splash(this,getIntent(),true);
+        BootReceiver.focus(this,getIntent(),hasWindowFocus());
         if(!mayContinue() || installingReceiver)return;
         if(!ReceiverInstaller.installed(this)) {
             if(receiverError!=null)receiverFailure();else prepareReceiver();

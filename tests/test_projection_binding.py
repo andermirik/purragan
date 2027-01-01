@@ -17,6 +17,7 @@ files={
 'dev/fio/livi/BindingTest.java': '''package dev.fio.livi;
 import android.content.*;import android.util.Log;
 class LiviActivity {
+ static class Media {void cancelVoice(){}} Media mediaSession;
  static class RaceAudio {android.os.IBinder reader;void sourceReader(android.os.IBinder b){reader=b;}}
  RaceAudio raceAudio=new RaceAudio();
  void musicConnected(){bluetoothPriority.onServiceConnected(null,new android.os.IBinder(){});}

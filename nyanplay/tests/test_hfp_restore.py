@@ -44,7 +44,7 @@ class MicGainMemory {
 class MicSession {
  static boolean held;
  static int restores;
- static boolean active(){return held;}
+ static boolean active(){return held;} static boolean prepared(){return false;}
  static void sync(Context c,BooleanSupplier valid){
   if(valid.getAsBoolean() && !held && HfpDsp.saved){HfpDsp.saved=false;restores++;}
  }

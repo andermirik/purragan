@@ -9,7 +9,7 @@ mkdir -p build/car-helper build/car-helper-dex
 javac --release 8 -encoding UTF-8 -cp "$sdk" -d build/car-helper car-helper/dev/univ/nyanplay/car/*.java
 java -cp "$ANDROID_D8_JAR" com.android.tools.r8.D8 --min-api 28 --lib "$sdk" --output build/car-helper-dex build/car-helper/dev/univ/nyanplay/car/*.class
 "$FRIDA_PYTHON" ../super-race-hook/prepare.py
-cp ../LIVI-UNI-V-test90.apk assets/receiver.apk
+cp ../LIVI-UNI-V-test92.apk assets/receiver.apk
 mkdir -p build/classes build/dex build/api
 # D8 uses a glob. Drop removed EQ screens and obsolete VoiceFiles inner classes.
 rm -f build/classes/dev/univ/nyanplay/{EqualizerActivity,BluetoothEqActivity,VoiceFiles}*.class

@@ -1044,6 +1044,16 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private TextView mcuStatus,mcuRestore,mcuSave,mcuOff;
+    private GainSlider voiceLevel;
+    void voiceVolume(){
+        voiceLevel=new GainSlider(screen,"Голос, %",0,100,true,n->{
+            voiceLevel.show(n,true);
+            if(n!=VoiceService.volume(this))prefs.edit().putInt(VoiceService.VOLUME,n).apply();
+        });
+        voiceLevel.show(VoiceService.volume(this),true);
+        add(list,voiceLevel,84,8);
+    }
+
     private GainSlider mcuSlider;
     private int mcuChoice;
 
@@ -1090,9 +1100,15 @@ public final class PlaySettings extends PhoneWindowActivity {
         if(original!=MicGain.NONE)putText(mcuRestore,"Вернуть "+original);
     }
 
+    private boolean reserveMeter;
     private void mixerControls() {
 
-        note("Вход помощника до усиления. L и R показывают каналы ГУ. Громкость на телефоне может отличаться.");
+        note("Уровень до усиления. MIC используется при первой попытке, VR при повторе без распознанной речи.");
+        slider(new String[]{"Основной · MIC","Резервный · VR"},reserveMeter?1:0,i->{
+            stopMeter();
+            reserveMeter=i==1;
+            micLevel.setText("Нет замера");
+        });
         micLevel=row("Уровень на ГУ","Нет замера",this::toggleMeter);
         micBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         micBar.setMax(72);
@@ -1205,7 +1221,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         int id=++meterId;
         micStart.setText("Остановить");
         micLevel.setText("Слушаем…");
-        meter=new MicMeter(this,(left,right,clip,end)->runOnUiThread(()->{
+        meter=new MicMeter(this,reserveMeter,(left,right,clip,end)->runOnUiThread(()->{
             if(id!=meterId)return;
             if(end!=null) {
                 stopMeter();

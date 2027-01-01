@@ -34,6 +34,7 @@ public final class PhoneWindowService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        LocalWifiService.watch(this);
         preferences=getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE);
         // Wait for the first binding to establish the actual session. Restoring
         // here and immediately reacquiring onBind can pause an active BT stream.
@@ -142,10 +143,24 @@ public final class PhoneWindowService extends Service {
         dev.univ.nyanui.NyanHome.phoneWindows(this,visible);
     }
 
+    private final Runnable repeatHint=()->{
+        if(projecting)dev.univ.nyanui.NyanHome.notifyHint(this,true);
+    };
     private void projection(boolean visible) {
         if(projecting==visible)return;
         projecting=visible;
         projectionVisible=visible;
+        windows.removeCallbacks(repeatHint);
+        if(visible){
+            // SDKLoader can register after the Activity resumes. Its first
+            // foreground also queues GONE before updating the CarPlay flag.
+            repeatHint.run();
+            VoiceHints.attach(this);
+            windows.postDelayed(repeatHint,500);
+            windows.postDelayed(repeatHint,2500);
+        }else if(!dev.univ.nyanui.NyanHome.visible() && !VoiceStock.hintsHeld(this)){
+            dev.univ.nyanui.NyanHome.notifyHint(this,false);
+        }
         if(visible){
             try{
                 registerReceiver(voice,new android.content.IntentFilter(HFP_AUDIO),android.Manifest.permission.BLUETOOTH,null);

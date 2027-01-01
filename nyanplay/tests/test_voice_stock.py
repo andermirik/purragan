@@ -45,7 +45,7 @@ public class Context {
    assert prefs.contains("voice_stock_hint");
    if(registered){
     boolean entering=i.event.equals("foreground");
-    assert entering==dev.univ.nyanui.NyanHome.held;
+    assert entering || !dev.univ.nyanui.NyanHome.held;
     if(pm.state==0 || pm.state==1){if(delayed)pending=true;else hint=!(entering && foreground);}
     foreground=entering;
    }
@@ -123,6 +123,7 @@ public class SystemClock {
 'dev/univ/nyanplay/StockTest.java': '''package dev.univ.nyanplay;
 import android.content.Context;
 import java.io.IOException;
+class VoiceHints {static int calls;static void attach(Object c){calls++;}}
 class PhoneWindowService {static boolean projecting;static boolean visible(){return projecting;}}
 class PlaySettings {static final String PREFERENCES="test";}
 class DeviceShell {
@@ -217,7 +218,7 @@ public class StockTest {
   upgrade.restore();assert !dev.univ.nyanui.NyanHome.held && old.pm.state==0 && old.hint && !old.paused && old.prefs.isEmpty();
   for(boolean page:new boolean[]{true,false}){
    dev.univ.nyanui.NyanHome.page=page;PhoneWindowService.projecting=!page;
-   upgrade.take(()->true);upgrade.restore();assert !old.hint && old.prefs.isEmpty();
+   upgrade.take(()->true);old.hint=true;old.foreground=false;upgrade.restore();assert !old.hint && old.prefs.isEmpty();
   }
   PhoneWindowService.projecting=false;
   old.pm.state=3;old.foreground=false;old.prefs.putBoolean("voice_stock_mic",true);
@@ -234,10 +235,18 @@ public class StockTest {
   dev.univ.nyanui.NyanHome.page=true;
   relay.onReceive(delayed,left);assert dev.univ.nyanui.NyanHome.backgrounds==0;
   dev.univ.nyanui.NyanHome.page=false;
+  PhoneWindowService.projecting=true;
+  relay.onReceive(delayed,left);assert dev.univ.nyanui.NyanHome.backgrounds==0;
+  PhoneWindowService.projecting=false;
   relay.onReceive(delayed,left);assert dev.univ.nyanui.NyanHome.backgrounds==1;
   Context late=new Context();late.delayed=true;late.lateReceiver=true;
   new VoiceStock(late).take(()->true);late.dispatchWindow();assert late.paused && late.foreground && !late.hint;
+  PhoneWindowService.projecting=true;
+  int beforeRestore=VoiceHints.calls;
   new VoiceStock(late).restore();
+  new VoiceStock(late).restore();
+  assert VoiceHints.calls==beforeRestore+1;
+  PhoneWindowService.projecting=false;
   Context interrupted=new Context();interrupted.pm.state=3;
   interrupted.prefs.putInt(VoiceStock.ORIGINAL,0).putBoolean("voice_stock_mic",true);
   VoiceStock migration=new VoiceStock(interrupted);

@@ -14,6 +14,9 @@ final class GainSlider extends LinearLayout {
     private final TextView minus,plus,value;
     private final SeekBar bar;
     GainSlider(NyanHome screen,String title,int min,int max,IntConsumer change){
+        this(screen,title,min,max,false,change);
+    }
+    GainSlider(NyanHome screen,String title,int min,int max,boolean saveOnRelease,IntConsumer change){
         super(screen.getContext());
         this.min=min;
         setGravity(Gravity.CENTER_VERTICAL);
@@ -39,10 +42,13 @@ final class GainSlider extends LinearLayout {
         value=screen.label("",29,Glass.ACCENT);
         addView(value,screen.px(82),-1);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onStartTrackingTouch(SeekBar bar){}
-            public void onStopTrackingTouch(SeekBar bar){change.accept(min+bar.getProgress());}
+            private boolean dragging;
+            public void onStartTrackingTouch(SeekBar bar){dragging=true;}
+            public void onStopTrackingTouch(SeekBar bar){dragging=false;change.accept(min+bar.getProgress());}
             public void onProgressChanged(SeekBar bar,int progress,boolean user){
-                if(user)change.accept(min+progress);
+                if(!user)return;
+                if(saveOnRelease && dragging)show(min+progress,true);
+                else change.accept(min+progress);
             }
         });
     }

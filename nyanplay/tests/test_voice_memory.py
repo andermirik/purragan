@@ -55,6 +55,7 @@ stubs = {
  public <T>T getSystemService(Class<T> type){return type.cast(new android.app.NotificationManager());}
 }''',
     'android.content.SharedPreferences': '''public class SharedPreferences extends java.util.concurrent.ConcurrentHashMap<String,Object>{
+ public int getInt(String key,int fallback){return (Integer)getOrDefault(key,fallback);}
  public SharedPreferences edit(){return this;}
  public SharedPreferences putBoolean(String key,boolean value){put(key,value);return this;}
  public SharedPreferences putString(String key,String value){put(key,value);return this;}
@@ -157,18 +158,24 @@ class PlaySettings extends Context {
  final java.util.List<TextView> rows=new java.util.ArrayList<>();
  TextView state;
  LinearLayout switchRow(String title,boolean on,Switch control){return toggle;}
+ TextView musicHint;
  TextView note(String text){
-  TextView v=new TextView();v.setText(text);if(!rows.isEmpty() && rows.size()==2)state=v;return v;
+  TextView v=new TextView();v.setText(text);if(text.isEmpty())musicHint=v;if(!rows.isEmpty() && rows.size()==2)state=v;return v;
  }
  TextView row(String name,String value,Runnable tap){
   TextView v=new TextView();v.setText(value);v.parent=new LinearLayout();
   v.parent.setOnClickListener(view->tap.run());rows.add(v);return v;
  }
  void section(String title){}
- void toggle(String title,String key,boolean fallback){}
+ boolean pauseShown;
+ void voiceVolume(){}
+ void toggle(String title,String key,boolean fallback){
+  if(key.equals(VoiceService.PAUSE)){assert !fallback;pauseShown=true;}
+ }
  void requestPermissions(String[] names,int code){throw new AssertionError();}
  void startActivity(android.content.Intent intent){throw new AssertionError();}
 }
+class ReceiverInstaller {static boolean ready;static boolean installed(Context c){return ready;}}
 class VoiceStock {
  static int refreshes;
  void refreshMic(){refreshes++;}
@@ -236,6 +243,7 @@ class VoiceEngine {
  File prompt(String text){return new File("prompt");}
 }
 class HfpDsp {
+ static int choice(android.content.Context c){return 0;} static boolean pending(android.content.Context c){return false;}
  static int updates;
  static void update(Context c,boolean active,BooleanSupplier valid){
   updates++;
@@ -257,7 +265,8 @@ class VoiceAudio {
  static boolean failFocus;
  static int denials;
  final Runnable lost;
- VoiceAudio(Context app,Runnable lost){this.lost=lost;}
+ static boolean lastPause;
+ VoiceAudio(Context app,Runnable lost,boolean pause){this.lost=lost;lastPause=pause;}
  static final String DENIED="denied";
  String request(){requests++;if(tapWhen==6)VoiceAudio.call=true;if(failFocus)throw new IllegalStateException();if(denials>0){denials--;return DENIED;}return null;}
  long pressed;
@@ -481,7 +490,11 @@ public class MemoryTest {
   PlaySettings host=new PlaySettings();
   VoicePack.files.bytes=286400000;
   VoiceSettings.Updates updates=new VoiceSettings.Updates(host);
-  VoiceSettings page=new VoiceSettings(host);
+  ReceiverInstaller.ready=false;
+  VoiceSettings page=new VoiceSettings(host);assert host.pauseShown;
+  assert host.musicHint.text.contains("установки приёмника");
+  ReceiverInstaller.ready=true;page.resume();
+  assert host.musicHint.text.contains("отправляется в CarPlay") && host.musicHint.text.contains("12 дБ");
   TextView recover=host.rows.get(2),download=host.rows.get(0),discard=host.rows.get(1);
   host.rows.get(3).parent.tap();host.toggle.tap();
   assert host.visits==2 && VoicePack.downloads==0;
@@ -587,13 +600,15 @@ public class MemoryTest {
   assert cycle.onKeyEvent(verify);advance(0);check(7,6,3,2);
   int warmDsp=HfpDsp.updates,warmTake=VoiceStock.takes;
   key(cycle);advance(0);check(7,6,4,3);
+  assert !VoiceAudio.lastPause;
+  cycle.prefs.edit().putBoolean(VoiceService.PAUSE,true).apply();
   assert HfpDsp.updates==warmDsp && VoiceStock.takes==warmTake && VoiceStock.refreshes==0:"work on key";
   cycle.onUnbind(new android.content.Intent());advance(14999);
   assert VoiceService.enabled(cycle) && !VoiceService.connected();
   check(7,7,4,3);
   cycle.onServiceConnected();advance(1);check(8,7,4,3);
   assert VoiceStock.takes==warmTake+1:"one handoff on rebind";
-  key(cycle);advance(0);check(8,7,5,4);
+  key(cycle);advance(0);check(8,7,5,4);assert VoiceAudio.lastPause;
   cycle.onUnbind(new android.content.Intent());advance(15000);
   assert !VoiceService.enabled(cycle);check(8,8,5,4);
   CountDownLatch blocked=new CountDownLatch(1);
@@ -692,6 +707,12 @@ public class MemoryTest {
   System.out.println("OK voice memory: idle, warm-up, command, cancel, disable, restart, disconnect");
  }
  public static void main(String[] args)throws Exception{
+  Context volumeOwner=new Context();
+  assert VoiceService.volume(volumeOwner)==100;
+  for(int n:new int[]{0,35,100,150,-1}){
+   volumeOwner.prefs.put(VoiceService.VOLUME,n);
+   assert VoiceService.volume(volumeOwner)==Math.max(0,Math.min(100,n));
+  }
   java.lang.reflect.Field field=VoiceService.class.getDeclaredField("worker");
   field.setAccessible(true);
   worker=(ExecutorService)field.get(null);

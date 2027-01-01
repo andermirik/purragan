@@ -12,6 +12,7 @@ package dev.univ.nyanplay;
 import java.util.ArrayDeque;
 import dev.univ.nyanplay.BtSession.Status;
 class Context {}
+class AudioHistory {}
 class Volume {
  static int level=5,calls;
  static int read(Object resolver,String key,int unknown){
@@ -51,9 +52,10 @@ class BluetoothEqService extends Context implements ProBinding.Host,ProBinding.E
   return BtSession.parse("{\\"bt\\":\\"142|"+row+"|142\\"}");
  }
  public ProBinding.Engine create(int id,int rate,ProEq eq){assert id==49 && rate==48000;opens++;actual=eq;return this;}
- public boolean controlled(){return !lost;}
+ public boolean ownsEffect(){return !lost;} public boolean controlled(){return !lost;}
  public boolean protectedBands(){return !legacy;}
  public void enable(){}
+ public void duck(boolean enabled){throw new AssertionError();}
  public void close(){closed++;}
  public int matchedBands(ProEq t){return actual.same(t)?10:0;}
  public void input(float value){throw new AssertionError("Unexpected global gain change");}
