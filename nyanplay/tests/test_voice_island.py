@@ -14,7 +14,7 @@ public class Context {
  public Context getResources(){return this;}
  public android.util.DisplayMetrics getDisplayMetrics(){return new android.util.DisplayMetrics();}
 }''',
-'android.util.DisplayMetrics': 'public class DisplayMetrics {public int widthPixels=1280,heightPixels=640;}',
+'android.util.DisplayMetrics': 'public class DisplayMetrics {public int widthPixels=1920,heightPixels=720;}',
 'android.util.Log': 'public class Log {public static int w(String k,String s){return 0;}}',
 'android.util.TypedValue': 'public class TypedValue {public static final int COMPLEX_UNIT_PX=0;}',
 'android.content.res.ColorStateList': 'public class ColorStateList {public static Object valueOf(int n){return null;}}',
@@ -46,15 +46,15 @@ public class Path {
 }''',
 'android.graphics.Canvas': '''
 public class Canvas {
- public int steps,lines,stack,places;public float pane,mid;
+ public int lines,stack,places,tone;public float pane,mid,angle;
  public void save(){stack++;} public void restore(){stack--;}
- public void translate(float... n){} public void scale(float... n){} public void rotate(float... n){}
+ public void translate(float... n){} public void scale(float... n){} public void rotate(float... n){if(n.length==3 && n[0]!=90)angle=n[0];}
  public void clipPath(Path path){} public void drawPath(Path p,Paint b){}
  public void drawLine(float a,float b,float c,float d,Paint p){lines++;if(a==100)mid=d-b;}
- public void drawCircle(float x,float y,float r,Paint p){if(y==25 && p.color==0xff9edbff)steps++;}
- public void drawRect(float a,float b,float c,float d,Paint p){pane=b;}
+ public void drawCircle(float x,float y,float r,Paint p){tone=p.color;}
+ public void drawRect(float a,float b,float c,float d,Paint p){pane=b;tone=p.color;}
  public void drawRoundRect(float a,float b,float c,float d,float r,float s,Paint p){
-  if(a>=54 && (p.color>>>24)==255)places|=1<<(int)((a-54)/11+2*(b-13)/12);
+  if(a>=54 && (p.color>>>24)==255)places|=1<<(int)((a-(a>=82?82:54))/11+2*(b-13)/12);
  }
  public void drawArc(float a,float b,float c,float d,float x,float y,boolean z,Paint p){}
 }''',
@@ -126,11 +126,11 @@ public class ValueAnimator {
  public static final int INFINITE=-1;
  public void setInterpolator(Object value){}
  public void setRepeatCount(int n){assert n==INFINITE;}
- public static ValueAnimator latest;public boolean cancelled;public static boolean enabled=true;
+ public static ValueAnimator latest,rotor;public boolean cancelled;public static boolean enabled=true;
  public static ValueAnimator ofFloat(float... n){return latest=new ValueAnimator();}
  public static boolean areAnimatorsEnabled(){return enabled;}
  long duration;float fraction;java.util.function.Consumer<ValueAnimator> update;
- public void setDuration(long n){duration=n;}public long getDuration(){return duration;}
+ public void setDuration(long n){duration=n;if(n==5000)rotor=this;}public long getDuration(){return duration;}
  public void addUpdateListener(java.util.function.Consumer<ValueAnimator> c){update=c;}
  public float getAnimatedFraction(){return fraction;}
  public void tick(float f){fraction=f;update.accept(this);}
@@ -162,6 +162,7 @@ public class IslandTest {
   Context c=new Context();WindowManager wm=c.wm;
   VoiceIsland island=new VoiceIsland(c);
   island.listening();inspect(wm);
+  assert meter.height==93 && meter.width==300;
   assert labels.isEmpty() && answers.isEmpty() && (wm.flags&FLAG_NOT_TOUCHABLE)!=0;
   island.level(.7f);assert meter.invalidations==1 && meter.draw().lines>20;
   island.processing();assert wm.changes==1;
@@ -202,18 +203,53 @@ public class IslandTest {
   assert !labels.contains("hidden") && labels.contains("Подогрев 3") && labels.contains("Водитель");
   assert labels.contains("Обогрев руля") && labels.contains("Вентиляция") && labels.contains("Выкл.");
   ValueAnimator a=ValueAnimator.latest;
-  assert a.getDuration()==240;
+  assert a.getDuration()==240 && row.children.get(0).height==87;
   for(View child:row.children)assert child.alpha>=.7f;
   a.tick(.2f);assert row.children.get(0).alpha==row.children.get(3).alpha;
   a.tick(1);for(View v:row.children){assert v.alpha==1;v.draw();}
   island.result("wheel:on","ok",true);inspect(wm);
   assert labels.contains("Частично") && labels.contains("Обогрев руля");
   island.result("ventilation:3","Включено");
-  assert a.cancelled && row.children.get(0).draw().steps==3;
-  island.result("ventilation:1","Включено");assert row.children.get(0).draw().steps==1;
-  island.result("ventilation:off","Выключено");assert row.children.get(0).draw().steps==0;
+  assert a.cancelled;
+  ValueAnimator fan=ValueAnimator.rotor;
+  fan.tick(.1f);
+  assert row.children.get(0).draw().angle==144;
+  island.result("ventilation:1","Включено");
+  assert fan.cancelled;
+  fan=ValueAnimator.rotor;fan.tick(.1f);
+  assert row.children.get(0).draw().angle==72;
+  island.result("ventilation:off","Выключено");
+  assert fan.cancelled && row.children.get(0).draw().angle==0;
+  for(int speed=1;speed<=8;speed++){
+   island.result("fan:"+speed,"ok");
+   ValueAnimator.rotor.tick(.1f);
+   assert row.children.get(0).draw().angle==36*(speed+1);
+  }
+  Map<String,Number> samples=new HashMap<>();
+  samples.put("engine",120);samples.put("climate",18f);samples.put("driver",75);
+  island.result("status:engine climate:32 window:driver:25","120 °C",false,samples);
+  assert row.children.get(0).draw().tone==0xffff4545;
+  assert row.children.get(2).draw().tone==VoiceArt.COOL;
+  assert row.children.get(5).draw().pane==30;
+  ValueAnimator change=ValueAnimator.latest;
+  assert change.getDuration()==480;
+  change.tick(.5f);
+  assert row.children.get(2).draw().tone==0xfff5f6f7;
+  assert row.children.get(5).draw().pane==22;
+  change.tick(1);
+  assert row.children.get(2).draw().tone==VoiceArt.WARM;
+  assert row.children.get(5).draw().pane==14;
+  samples.put("passenger",0);
+  island.result("window:front:25","ok",false,samples);
+  assert row.children.get(0).draw().pane==14;
+  island.result("window:driver:0","ok");
+  assert row.children.get(0).draw().tone==VoiceArt.COOL && row.children.get(0).draw().pane==6;
+  for(int t=-48;t<=143;t++){
+   assert VoiceArt.level(true,t)>=0 && VoiceArt.level(true,t)<=1;
+   assert (VoiceArt.temperature(true,t)==0xffff4545)==(t>=120);
+  }
   island.result("window:driver:25 status:range","Запас хода · 240 км");inspect(wm);
-  assert row.children.get(0).draw().pane==17.25f && labels.equals(Arrays.asList("Запас хода · 240 км"));
+  assert row.children.get(0).draw().pane==14 && labels.equals(Arrays.asList("Запас хода · 240 км"));
   island.result("window:all:25","Выполнено действий · 4");inspect(wm);
   assert row.children.get(0).draw().places==15 && labels.equals(Arrays.asList("Открыто на 25%"));
   island.result("window:front:0","Выполнено действий · 2");inspect(wm);
@@ -243,7 +279,10 @@ public class IslandTest {
   island.listening();inspect(wm);
   assert (wm.flags&FLAG_NOT_TOUCHABLE)!=0 && labels.equals(Arrays.asList("Повторите, пожалуйста?"));
   assert answers.isEmpty() && meter.visibility==View.VISIBLE;
-  for(String kind:new String[]{"auto:on","recirc:on","hvac:off","direction:feet_glass","fan:4","defog:on"}){
+  for(String kind:new String[]{"auto:on","recirc:on","recirc:off","hvac:off","direction:feet_glass",
+     "direction:feet_face","direction:face","direction:feet","fan:4","ac:on","shade:open","shade:close",
+     "spoiler:up","spoiler:down","camera","carplay","status:range","windshield:off","rear_glass:on",
+     "trunk:open","trunk:close","roof:open","roof:close","close","check","audio","info","defog:on"}){
    island.result(kind,"ok");row.children.get(0).draw();
   }
   ValueAnimator interrupted=ValueAnimator.latest;
@@ -262,7 +301,7 @@ public class IslandTest {
   island.listening();assert meter.draw().lines>20;
   island.result("window:all:100","Выполнено действий · 4");inspect(wm);
   assert ValueAnimator.latest==lastPrompt && labels.equals(Arrays.asList("Открыто на 100%"));
-  assert row.children.get(0).alpha==1 && row.children.get(0).draw().pane==36;
+  assert row.children.get(0).alpha==1 && row.children.get(0).draw().pane==38;
   island.processing();wm.fail=true;
   assert !island.question("Какое окно открыть?",false,four,selected::add) && wm.root==null;
   assert !island.message("Повторите") && wm.root==null;
@@ -280,6 +319,6 @@ with TemporaryDirectory() as work:
         path.write_text(f'package {name.rsplit(".", 1)[0]};\n{body}\n', encoding='utf-8')
         files.append(path)
     subprocess.run(['javac', '--release', '8', '-encoding', 'UTF-8', '-d', work,
-                    root / 'VoiceIsland.java', root / 'VoiceNluQuestion.java',
+                    root / 'VoiceIsland.java', root / 'VoiceArt.java', root / 'VoiceNluQuestion.java',
                     root / 'VoiceNluWords.java', root / 'VoiceNluData.java', *files], check=True)
     subprocess.run(['java', '-ea', '-cp', work, 'dev.univ.nyanplay.IslandTest'], check=True)

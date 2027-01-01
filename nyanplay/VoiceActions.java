@@ -69,6 +69,8 @@ final class VoiceActions {
     private boolean ownsSeat,seatAccepted;
     private boolean returnFromInternet;
     private String reading;
+    // Values already sampled during preparation. Only completed plans reach the island.
+    private final Map<String,Number> samples=new LinkedHashMap<>();
 
     private VoiceActions(Context context,CarServiceAdapter car,BooleanSupplier valid){
         this.context=context;
@@ -93,8 +95,10 @@ final class VoiceActions {
     static final class Result {
         final String outcome,packet;
         final boolean partial;
-        Result(String outcome,String packet){this(outcome,packet,false);}
-        Result(String outcome,String packet,boolean partial){
+        final Map<String,Number> samples;
+        Result(String outcome,String packet){this(outcome,packet,false,java.util.Collections.emptyMap());}
+        Result(String outcome,String packet,boolean partial,Map<String,Number> samples){
+            this.samples=samples;
             this.partial=partial;
             this.outcome=outcome;
             this.packet=packet;
@@ -178,6 +182,7 @@ final class VoiceActions {
                     if(failure==null || plan.sent)failure=plan.failure(plan.problem);
                 }else{
                     done.add(plan.display);
+                    owner.samples.putAll(plan.samples);
                     descriptions.addAll(plan.labels);
                     if(plan.reading!=null)readings.add(plan.reading);
                 }
@@ -185,7 +190,7 @@ final class VoiceActions {
             if(done.isEmpty())return new Result(failure,"");
             String outcome=descriptions.size()==1?descriptions.get(0):"Выполнено действий · "+descriptions.size();
             if(!readings.isEmpty())outcome="?"+String.join("\n",readings);
-            return new Result(outcome,String.join(" ",done),failure!=null || new HashSet<>(input).size()!=codes.size());
+            return new Result(outcome,String.join(" ",done),failure!=null || new HashSet<>(input).size()!=codes.size(),owner.samples);
         }catch(Refusal stopped){
             for(VoiceActions plan:plans)if(plan.sent || plan.seatAccepted)
                 return new Result(plan.failure(stopped.getMessage()),"");
@@ -210,7 +215,7 @@ final class VoiceActions {
         VoiceActions plan=new VoiceActions(context,car,valid);
         try {
             String[] display=plan.prepare(packet);
-            return new Result(plan.execute(),String.join(" ",display));
+            return new Result(plan.execute(),String.join(" ",display),false,plan.samples);
         } catch(Refusal refused){
             return new Result(plan.failure(refused.getMessage()),"");
         } catch(Exception | LinkageError failure){
@@ -473,6 +478,7 @@ final class VoiceActions {
                     gauges.accept(SprintTelemetry.TEMP,0,sample.getValue(),sample.getTimestamp(),
                             SystemClock.elapsedRealtimeNanos());
                     require(gauges.coolant!=SprintTelemetry.UNKNOWN,UNAVAILABLE);
+                    samples.put("engine",gauges.coolant);
                     reading="Температура двигателя "+gauges.coolant+" °C";
                     break;
                 default:
@@ -661,7 +667,9 @@ final class VoiceActions {
             case "rear_right":area=1024;label="Окно сзади справа";break;
             default:throw new Refusal(INVALID);
         }
-        integer(WINDOW,area,state(WINDOW,area,0,100),percent);
+        int before=state(WINDOW,area,0,100);
+        samples.put(zone,before);
+        integer(WINDOW,area,before,percent);
         labels.add(label+(percent==0?" закрыто":" · "+percent+"%"));
     }
 
@@ -702,6 +710,7 @@ final class VoiceActions {
                 (relative?n!=0 && Math.abs(n)<=14:n>=18 && n<=32),INVALID);
         float before=read(Float.class,TEMP,1);
         require(before>=17.5f && before<=32.5f && before*2==(int)(before*2),UNAVAILABLE);
+        samples.put("climate",before);
         float target=relative?Math.max(18,Math.min(32,before+n)):n;
         require(!relative || (target-before)*n>=0,"Достигнут предел температуры");
         checks.add(()->read(Float.class,TEMP,1)==target);

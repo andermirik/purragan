@@ -320,7 +320,7 @@ class VoiceIsland {
  static boolean visible=true;
  VoiceIsland(Context c){}
  boolean message(String text){messages++;return visible;}
- boolean question(String text,boolean retry,String[] choices,IntConsumer select){
+ boolean question(String text,boolean retry,String[] choices,IntConsumer select,boolean speech){
   if(retry){
    assert choice!=null;choice.accept(0);
   }
@@ -332,7 +332,7 @@ class VoiceIsland {
  static volatile String preview;
  void pending(String packet){preview=packet;}
  static int partials;
- void result(String packet,String text,boolean partial){
+ void result(String packet,String text,boolean partial,java.util.Map<String,Number> samples){
   if(partial){partials++;assert packet.equals("wheel:on");return;}
   assert (packet.equals("wheel:off") || packet.equals("recall:2")) && text.equals("OK");}
  void hide(){hides++;}
@@ -345,7 +345,7 @@ class CarServiceAdapter implements AutoCloseable {
 class VoiceActions {
  static int calls;
  static String unavailable(String packet){return packet.equals("roof:open")?"Шторка":null;}
- static final class Result {boolean partial;String outcome="OK",packet="wheel:off";}
+ static final class Result {boolean partial;java.util.Map<String,Number> samples;String outcome="OK",packet="wheel:off";}
  static Result dispatch(Context c,CarServiceAdapter car,String packet,BooleanSupplier valid){
   if(VoiceAudio.tapWhen==8){
    long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);

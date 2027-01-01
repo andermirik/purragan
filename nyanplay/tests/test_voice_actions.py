@@ -397,6 +397,15 @@ public class Probe {
   reset();assert dispatch("wheel:on wheel:off").packet.isEmpty() && c.writes.isEmpty();
   reset();assert dispatch("wheel:on wheel:on").packet.equals("wheel:on") && c.writes.size()==1;
   reset();assert dispatch("status:engine status:range").outcome.contains("340 км");
+  reset();
+  VoiceActions.Result overlay=dispatch("window:front:25 delta:-2 status:engine");
+  assert overlay.samples.get("engine").intValue()==85;
+  assert overlay.samples.get("climate").floatValue()==29;
+  assert overlay.samples.get("driver").intValue()==0 && overlay.samples.get("passenger").intValue()==0;
+  assert overlay.packet.contains("climate:27");
+  reset();c.readonly=358614275;
+  overlay=dispatch("climate:22 wheel:on");
+  assert overlay.partial && overlay.samples.isEmpty() && overlay.packet.equals("wheel:on");
   reset();c.connecting=1000;now=SystemClock.now;
   assert dispatch("wheel:on seat:driver:on").packet.isEmpty() && c.writes.isEmpty();
   assert SystemClock.now-now<=8030 && c.reads==0;

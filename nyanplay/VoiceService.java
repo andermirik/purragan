@@ -442,15 +442,16 @@ public final class VoiceService extends AccessibilityService {
         try{
             if(question!=null){
                 String[] choices=engine.nlu.choices();
+                boolean speech=prefs(this).getBoolean(SPEECH,true);
                 FutureTask<Boolean> show=new FutureTask<>(()->valid.getAsBoolean() &&
                         island.question(question,retry,choices,index->{
                             if(control.valid(ticket))choice.compareAndSet(waiting,index);
-                        }));
+                        },speech));
                 boolean visible=false;
                 try{visible=ui.post(show) && show.get();}
                 catch(ExecutionException failure){warn("question view",failure.getCause());}
                 boolean spoken=false;
-                if(prefs(this).getBoolean(SPEECH,true)){
+                if(speech){
                     try{spoken=audio.speak(engine,question,()->listening.getAsBoolean() && connected.getAsBoolean());}
                     catch(Exception failure){warn("question",failure);}
                 }
@@ -598,7 +599,7 @@ public final class VoiceService extends AccessibilityService {
                 boolean reading=outcome.startsWith("?");
                 String result=reading?outcome.substring(1):outcome;
                 boolean partial=action.partial || engine.nlu.skipped();
-                post(ticket,()->island.result(action.packet,result,partial));
+                post(ticket,()->island.result(action.packet,result,partial,action.samples));
                 try{
                     boolean spoken=false;
                     if(reading)for(String line:result.split("\n")){

@@ -13,12 +13,13 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.IntConsumer;
+import static dev.univ.nyanplay.VoiceArt.*;
 import static android.view.WindowManager.LayoutParams.*;
 
 /** Only a clarification in an existing wheel-key session accepts touch. */
 final class VoiceIsland {
-    private static final int WARM=0xffffb568, COOL=0xff9edbff, OFF=0xff999999;
     private static final Typeface MEDIUM=Typeface.create("sans-serif-medium",Typeface.NORMAL);
     private final WindowManager windows;
     private final LinearLayout row;
@@ -26,20 +27,21 @@ final class VoiceIsland {
     private final int resultWidth;
     private final WindowManager.LayoutParams layout;
     private LinearLayout question;
-    private ValueAnimator reveal;
+    private ValueAnimator reveal, rotation;
     private Meter meter;
 
     VoiceIsland(Context context){
         windows=context.getSystemService(WindowManager.class);
         DisplayMetrics m=context.getResources().getDisplayMetrics();
-        scale=Math.min(m.widthPixels/1280f,m.heightPixels/640f);
+        // 1920 x 720: 129 px high, 87 px artwork. Keep the climate strip independent.
+        scale=Math.min(m.widthPixels/1280f,m.heightPixels/480f);
         resultWidth=m.widthPixels-px(130);
         row=new LinearLayout(context);
         row.setGravity(Gravity.CENTER);
         row.setMinimumHeight(px(86));
         row.setPadding(px(32),px(12),px(32),px(12));
         GradientDrawable face=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xe6202020,0xf0090909});
+                new int[]{0xeb1a1b1e,0xf00e0f11});
         face.setCornerRadius(px(43));
         face.setStroke(Math.max(1,px(1)),0x38ffffff);
         row.setBackground(face);
@@ -47,13 +49,14 @@ final class VoiceIsland {
                 TYPE_ACCESSIBILITY_OVERLAY,FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE,PixelFormat.TRANSLUCENT);
         layout.gravity=Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         // Leave the OEM climate controls (bottom 105 px at 1920 × 720) visible.
-        layout.y=px(106);
+        layout.y=Math.round(m.heightPixels*119f/720);
     }
 
     private int px(int n){return Math.round(n*scale);}
 
     private void stopMotion(){
         if(reveal!=null){reveal.cancel();reveal=null;}
+        if(rotation!=null){rotation.cancel();rotation=null;}
     }
 
     private void clear(){
@@ -136,6 +139,7 @@ final class VoiceIsland {
 
     boolean message(String text){
         clear();
+        row.addView(new Glyph(row.getContext(),"info",""),px(46),px(46));
         label(text);
         return show(false);
     }
@@ -156,6 +160,10 @@ final class VoiceIsland {
     }
 
     boolean question(String text,boolean retry,String[] choices,IntConsumer select){
+        return question(text,retry,choices,select,false);
+    }
+
+    boolean question(String text,boolean retry,String[] choices,IntConsumer select,boolean speech){
         clear();
         Context context=row.getContext();
         LinearLayout panel=new LinearLayout(context);
@@ -170,6 +178,7 @@ final class VoiceIsland {
         header.setGravity(Gravity.CENTER);
         // Keep the touch targets fixed when the microphone opens.
         waitingMeter(header);
+        meter.speaking=speech;
         TextView prompt=title(text,25);
         prompt.setMaxWidth(px(600));
         prompt.setPadding(px(16),px(8),0,px(8));
@@ -256,6 +265,10 @@ final class VoiceIsland {
     void result(String packet,String text){result(packet,text,false);}
 
     void result(String packet,String text,boolean partial){
+        result(packet,text,partial,java.util.Collections.emptyMap());
+    }
+
+    void result(String packet,String text,boolean partial,Map<String,Number> samples){
         clear();
         LinkedHashMap<String,Glyph> icons=new LinkedHashMap<>();
         boolean reading=false;
@@ -263,7 +276,7 @@ final class VoiceIsland {
             if(action.isEmpty())continue;
             String[] parts=action.split(":");
             String kind=parts[0],value=parts[parts.length-1];
-            if(kind.equals("status"))reading=true;
+            if(kind.equals("status")){reading=true;kind=value;}
             String place=parts.length==3?parts[1]:"";
             if(kind.equals("ventilation"))place="driver";
             String key=kind+":"+value;
@@ -275,7 +288,11 @@ final class VoiceIsland {
             glyph.places|=VoiceNluQuestion.region(place);
         }
         int width=0;
+        boolean spins=false,travel=false;
         for(Glyph glyph:icons.values()){
+            glyph.bind(samples);
+            spins|=glyph.turns>0;
+            travel|=glyph.start!=glyph.target;
             if(width>0)width+=42;
             width+=glyph.width()+glyph.describe();
         }
@@ -293,7 +310,7 @@ final class VoiceIsland {
             paint.setTextSize(25*scale);
             available-=Math.min(px(560),px(22)+(int)Math.ceil(paint.measureText(text)));
         }
-        float size=Math.min(scale,available/(float)Math.max(width,1));
+        float size=Math.min(scale,Math.max(1,available)/(float)Math.max(width,1));
         for(Glyph glyph:icons.values()){
             if(row.getChildCount()>(partial?1:0)){
                 View divider=new View(row.getContext());
@@ -326,9 +343,22 @@ final class VoiceIsland {
             }
         }
         if(!show(false) || icons.isEmpty() || !ValueAnimator.areAnimatorsEnabled())return;
-        // One finite animation for the whole packet, independent of the microphone.
+        // One clock for every visible fan. Whole turns keep the loop seamless.
+        if(spins){
+            rotation=ValueAnimator.ofFloat(0,1);
+            rotation.setDuration(5000);
+            rotation.setRepeatCount(ValueAnimator.INFINITE);
+            rotation.setInterpolator(new android.view.animation.LinearInterpolator());
+            rotation.addUpdateListener(animation->{
+                for(Glyph glyph:icons.values())if(glyph.turns>0){
+                    glyph.angle=360*glyph.turns*animation.getAnimatedFraction();
+                    glyph.invalidate();
+                }
+            });
+            rotation.start();
+        }
         reveal=ValueAnimator.ofFloat(0,1);
-        reveal.setDuration(240);
+        reveal.setDuration(travel?480:240);
         reveal.addUpdateListener(animation->{
             float fraction=animation.getAnimatedFraction();
             for(Glyph glyph:icons.values())glyph.enter(fraction);
@@ -339,8 +369,9 @@ final class VoiceIsland {
     /** Amber is waiting. The white microphone uses real samples only. */
     private static final class Meter extends View {
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final VoiceArt art=new VoiceArt();
         private final float[] history=new float[27];
-        private boolean waiting;
+        private boolean waiting, speaking;
         private float phase;
         Meter(Context context){
             super(context);
@@ -357,6 +388,11 @@ final class VoiceIsland {
             c.save();
             c.scale(getWidth()/200f,getHeight()/62f);
             if(waiting){
+                if(speaking){
+                    c.save();c.translate(-4,7);
+                    art.draw(c,"audio","",Color.WHITE,0,0,0,1);
+                    c.restore();c.translate(49,0);c.scale(.75f,1);
+                }
                 p.setColor(WARM);
                 p.setStrokeWidth(7);
                 for(int i=-5;i<=5;i++){
@@ -369,12 +405,10 @@ final class VoiceIsland {
                 c.restore();
                 return;
             }
+            c.save();c.translate(-4,10);c.scale(.88f,.88f);
+            art.draw(c,"mic","",Color.WHITE,0,0,0,1);
+            c.restore();
             p.setColor(Color.WHITE);
-            p.setStrokeWidth(3.2f);
-            c.drawRoundRect(9,14,23,36,7,7,p);
-            c.drawArc(4,17,28,41,0,180,false,p);
-            c.drawLine(16,41,16,48,p);
-            c.drawLine(11,48,21,48,p);
             p.setStrokeWidth(3.8f);
             for(int i=0;i<history.length;i++){
                 float x=48+5.7f*i,dy=27*history[i]+.1f;
@@ -387,8 +421,9 @@ final class VoiceIsland {
     private static final class Glyph extends View {
         private final String kind,value;
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path=new Path();
-        private final int tone;
+        private final VoiceArt art=new VoiceArt();
+        private int tone,turns;
+        private float start,target,angle;
         private String caption,detail;
         private int places;
         private float progress=1;
@@ -398,15 +433,47 @@ final class VoiceIsland {
             this.kind=kind;
             this.value=value;
             boolean off=value.equals("off") || value.equals("close") || value.equals("down") || value.equals("0");
-            boolean cool=kind.equals("ventilation") || kind.equals("window") || kind.equals("ac")
+            boolean cool=kind.equals("ventilation") || kind.equals("ac")
                     || kind.equals("fan") || kind.equals("direction") || kind.equals("defog");
-            tone=off?OFF:cool?COOL:WARM;
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeJoin(Paint.Join.ROUND);
-            p.setStrokeWidth(3.3f);
+            tone=kind.equals("window")?COOL:off?OFF:cool?COOL:WARM;
+            if(kind.equals("info"))tone=0xffc7c7cc;
         }
 
-        int width(){return kind.equals("seat") || kind.equals("ventilation") || kind.equals("window")?90:58;}
+        void bind(Map<String,Number> samples){
+            switch(kind){
+                case "seat":case "ventilation":case "fan":
+                    target=tone==OFF?0:Integer.parseInt(value);
+                    if(!kind.equals("seat") && target>0)turns=1+(int)target;
+                    break;
+                case "engine":
+                    Number coolant=samples.get("engine");
+                    if(coolant==null){tone=OFF;return;}
+                    target=coolant.floatValue();
+                    break;
+                case "window":case "climate":target=Float.parseFloat(value);break;
+                default:return;
+            }
+            start=target;
+            if(kind.equals("climate") && samples.containsKey("climate"))start=samples.get("climate").floatValue();
+            if(kind.equals("window")){
+                // A shared icon cannot truthfully animate from different initial positions.
+                Number from=null;
+                int matched=0;
+                for(Map.Entry<String,Number> entry:samples.entrySet()){
+                    int mask=VoiceNluQuestion.region(entry.getKey());
+                    if((places&mask)==0)continue;
+                    if(from!=null && !entry.getValue().equals(from))return;
+                    matched|=mask;
+                    from=entry.getValue();
+                }
+                if(from!=null && matched==places)start=from.floatValue();
+            }
+        }
+
+        int width(){
+            int units=VoiceArt.width(kind)+(places!=0?28:0);
+            return (int)Math.ceil(units*58/48f);
+        }
 
         // The adapter has resolved relative requests and per-seat maxima before this point.
         int describe(){
@@ -445,10 +512,9 @@ final class VoiceIsland {
 
         void enter(float amount){
             // Labels are fully visible from frame zero, even in long packets.
-            float next=.72f+.28f*amount;
-            if(progress==next)return;
-            progress=next;
-            setAlpha(progress);
+            if(progress==amount)return;
+            progress=amount;
+            setAlpha(.72f+.28f*amount);
             setTranslationY((1-amount)*getHeight()*.06f);
             invalidate();
         }
@@ -456,189 +522,19 @@ final class VoiceIsland {
         @Override protected void onDraw(Canvas c){
             c.save();
             c.scale(getHeight()/48f,getHeight()/48f);
-            p.setColor(tone);
-            p.setStyle(Paint.Style.STROKE);
-            path.rewind();
-            switch(kind){
-                case "wheel":
-                    c.drawArc(5,5,43,43,-90,360*progress,false,p);
-                    c.drawCircle(24,24,5,p);
-                    path.moveTo(6,21);path.quadTo(24,15,42,21);
-                    path.moveTo(5,24);path.quadTo(21,24,21,43);
-                    path.moveTo(43,24);path.quadTo(27,24,27,43);
-                    c.drawPath(path,p);
-                    break;
-                case "seat":case "ventilation":
-                    chair(c);
-                    break;
-                case "recall":
-                    chair(c);
-                    p.setStyle(Paint.Style.STROKE);
-                    arrow(c,23,15,42,15);
-                    arrow(c,42,15,23,15);
-                    break;
-                case "windshield":case "defog":case "rear_glass":
-                    if(kind.equals("rear_glass"))c.drawRoundRect(4,10,44,38,3,3,p);
-                    else{
-                        path.moveTo(4,12);path.quadTo(24,2,44,12);path.lineTo(38,40);
-                        path.quadTo(24,36,10,40);path.close();c.drawPath(path,p);
-                    }
-                    if(kind.equals("defog")){
-                        for(int x=17;x<=31;x+=7)arrow(c,x,31,x,17);
-                    }else waves(c,24,16,3);
-                    break;
-                case "window":
-                    pane(c);
-                    break;
-                case "shade":
-                    c.drawRoundRect(6,5,42,43,5,5,p);
-                    c.drawLine(6,17,42,17,p);
-                    c.drawLine(18,25,24,31,p);c.drawLine(24,31,30,25,p);
-                    break;
-                case "spoiler":
-                    path.moveTo(4,8);path.lineTo(44,8);path.lineTo(40,14);path.lineTo(8,14);path.close();
-                    c.drawPath(path,p);
-                    c.drawLine(14,14,14,26,p);c.drawLine(34,14,34,26,p);
-                    c.drawRoundRect(5,26,43,38,4,4,p);
-                    break;
-                case "status":
-                    if(value.equals("range")){
-                        c.drawRoundRect(6,6,26,41,3,3,p);
-                        c.drawLine(6,20,26,20,p);c.drawLine(3,41,29,41,p);
-                        path.moveTo(26,25);path.quadTo(33,25,33,32);
-                        path.cubicTo(33,40,42,40,42,32);path.lineTo(42,16);
-                        path.lineTo(34,8);c.drawPath(path,p);
-                        break;
-                    }
-                    // Engine temperature uses the same thermometer as climate.
-                case "climate":
-                    c.drawRoundRect(16,5,28,34,6,6,p);
-                    c.drawLine(22,16,22,32,p);c.drawLine(34,10,39,10,p);c.drawLine(34,18,37,18,p);
-                    p.setStyle(Paint.Style.FILL);c.drawCircle(22,34,9,p);
-                    break;
-                case "auto":
-                    c.drawCircle(24,24,20,p);
-                    path.moveTo(15,34);path.lineTo(24,13);path.lineTo(33,34);
-                    path.moveTo(18,28);path.lineTo(30,28);c.drawPath(path,p);
-                    break;
-                case "recirc":
-                    c.drawArc(5,10,43,38,0,180,false,p);
-                    c.drawArc(5,10,43,38,180,180,false,p);
-                    arrow(c,16,10,30,10);arrow(c,32,38,18,38);
-                    break;
-                case "hvac":
-                    c.drawArc(6,7,42,43,-55,290,false,p);
-                    c.drawLine(24,4,24,23,p);
-                    break;
-                case "direction":
-                    c.drawCircle(36,9,5,p);
-                    path.moveTo(36,19);path.lineTo(33,30);path.lineTo(20,30);path.lineTo(16,43);
-                    c.drawPath(path,p);
-                    if(value.contains("face"))arrow(c,5,14,24,14);
-                    if(value.contains("feet"))arrow(c,5,22,12,34);
-                    if(value.equals("feet_glass"))arrow(c,14,16,7,6);
-                    break;
-                case "fan":
-                    fan(c,24,24,1.9f);
-                    break;
-                case "ac":
-                    for(int i=0;i<6;i++){
-                        c.drawLine(24,24,24,5,p);c.drawLine(24,14,18,9,p);c.drawLine(24,14,30,9,p);
-                        c.rotate(60,24,24);
-                    }
-                    break;
-                case "camera":
-                    c.drawRoundRect(4,12,44,39,5,5,p);c.drawCircle(24,25,8,p);
-                    c.drawLine(16,7,32,7,p);
-                    break;
-                case "carplay":
-                    c.drawRoundRect(3,8,45,40,5,5,p);
-                    path.moveTo(20,16);path.lineTo(32,24);path.lineTo(20,32);path.close();
-                    p.setStyle(Paint.Style.FILL);c.drawPath(path,p);
-                    break;
-                default:
-                    c.drawCircle(24,24,19,p);
-                    path.moveTo(14,24);path.lineTo(21,31);path.lineTo(34,17);c.drawPath(path,p);
-            }
+            float amount=start+(target-start)*progress;
+            int color=tone;
+            if(kind.equals("climate") || kind.equals("engine") && tone!=OFF)
+                color=VoiceArt.temperature(kind.equals("engine"),amount);
+            art.draw(c,kind,value,color,places,amount,angle,progress);
             if(places!=0){
                 p.setStyle(Paint.Style.FILL);
                 for(int i=0;i<4;i++){
-                    int x=54+11*(i%2),y=13+12*(i/2);
+                    int x=VoiceArt.width(kind)+6+11*(i%2),y=13+12*(i/2);
                     p.setColor((places&(1<<i))!=0?tone:0x35ffffff);
                     c.drawRoundRect(x,y,x+9,y+10,2.5f,2.5f,p);
                 }
             }
-            c.restore();
-        }
-
-        private void arrow(Canvas c,float x,float y,float endX,float endY){
-            c.save();
-            c.translate(endX,endY);
-            c.rotate((float)Math.toDegrees(Math.atan2(endY-y,endX-x)));
-            c.drawLine(-(float)Math.hypot(endX-x,endY-y),0,0,0,p);
-            c.drawLine(-4,-3,0,0,p);c.drawLine(-4,3,0,0,p);
-            c.restore();
-        }
-
-        private void pane(Canvas c){
-            c.save();
-            if(places==2 || places==8)c.scale(-1,1,24,24);
-            path.moveTo(4,36);path.quadTo(12,11,30,11);path.lineTo(44,11);
-            path.lineTo(44,36);path.close();
-            c.drawPath(path,p);
-            c.clipPath(path);
-            p.setStyle(Paint.Style.FILL);
-            p.setAlpha(170);
-            // The empty part of the opening is above the glass.
-            c.drawRect(4,11+25*Integer.parseInt(value)/100f,44,36,p);
-            c.restore();
-        }
-
-        private void chair(Canvas c){
-            p.setStyle(Paint.Style.FILL);
-            c.save();
-            c.rotate(-14,10,8);
-            c.drawRoundRect(4,3,15,13,3,3,p);
-            c.restore();
-            path.moveTo(7,17);path.lineTo(14,15);path.quadTo(17,14,18,18);
-            path.lineTo(21,28);path.quadTo(22,32,27,31);path.lineTo(38,30);
-            path.quadTo(44,29,44,36);path.quadTo(44,39,41,39);path.lineTo(22,39);
-            path.quadTo(13,39,11,30);path.close();
-            c.drawPath(path,p);
-            p.setAlpha(165);c.drawRoundRect(17,42,41,45,1.5f,1.5f,p);
-            p.setColor(tone);
-            if(kind.equals("ventilation")){
-                fan(c,32,13,.83f);
-                if(tone!=OFF){
-                    int level=Integer.parseInt(value);
-                    for(int i=0;i<3;i++){
-                        p.setColor(i<level?tone:0x45ffffff);
-                        c.drawCircle(25+7*i,25,2.1f,p);
-                    }
-                }
-            }else if(kind.equals("seat") && tone!=OFF)waves(c,32,9,value.equals("1")?1:value.equals("2")?2:3);
-        }
-
-        private void waves(Canvas c,float center,float top,int count){
-            p.setStyle(Paint.Style.STROKE);
-            path.rewind();
-            top+=4*(1-progress);
-            for(int i=0;i<count;i++){
-                float x=center+(i-(count-1)*.5f)*7;
-                path.moveTo(x,top);path.cubicTo(x-5,top+6,x+5,top+9,x,top+15);
-            }
-            c.drawPath(path,p);
-        }
-
-        private void fan(Canvas c,float x,float y,float zoom){
-            c.save();c.translate(x,y);c.scale(zoom,zoom);
-            if(tone!=OFF)c.rotate(120*(progress-1));
-            p.setStyle(Paint.Style.FILL);
-            c.drawCircle(0,0,2,p);
-            path.rewind();
-            path.moveTo(-1,-3);path.quadTo(-6,-10,0,-10.5f);path.cubicTo(6,-11,5,-9,3,-7);
-            path.lineTo(1,-3);path.close();
-            for(int i=0;i<5;i++){c.drawPath(path,p);c.rotate(72);}
             c.restore();
         }
     }
