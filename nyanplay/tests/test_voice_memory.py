@@ -238,7 +238,8 @@ class VoiceEngine {
  String recognize(short[] pcm){assert !closed;asrCalls++;if(VoiceAudio.tapWhen==5)VoiceAudio.call=true;return "согрей руль";}
  String accept(String text){assert !closed;if(VoiceAudio.tapWhen==7)VoiceAudio.call=true;return packets.isEmpty()?"wheel:on":packets.remove();}
  String[] choices(){return new String[]{"Да","Нет"};}
- String pendingTarget(){return "wheel:on";}
+ static String target="wheel:on";
+ String pendingTarget(){return target;}
  String select(int i){selections++;return i==0?"wheel:on":"cancel";}
  File prompt(String text){return new File("prompt");}
 }
@@ -309,10 +310,10 @@ class VoiceAudio {
 }
 class VoiceIsland {
  static volatile IntConsumer choice;
- static int questions;
+ static int questions,messages,hides;
  static boolean visible=true;
  VoiceIsland(Context c){}
- boolean message(String text){return visible;}
+ boolean message(String text){messages++;return visible;}
  boolean question(String text,boolean retry,String[] choices,IntConsumer select){
   if(retry){
    assert choice!=null;choice.accept(0);
@@ -323,7 +324,7 @@ class VoiceIsland {
  void listening(){}
  void processing(){}
  void result(String packet,String text){assert (packet.equals("wheel:off") || packet.equals("recall:2")) && text.equals("OK");}
- void hide(){}
+ void hide(){hides++;}
 }
 class CarServiceAdapter implements AutoCloseable {
  static int opens;
@@ -619,6 +620,16 @@ public class MemoryTest {
   assert VoiceService.label().equals("first");
   VoiceService live=new VoiceService();
   live.onServiceConnected();VoiceService.enable(live);advance(0);key(live);advance(0);
+  int hides=VoiceIsland.hides,messages=VoiceIsland.messages,questions=VoiceIsland.questions;
+  int actions=VoiceActions.calls,tones=VoiceAudio.signals,prompts=VoiceAudio.prompts;
+  dialog(live,0,"trunk:open");
+  dialog(live,0,"trunk:close");
+  dialog(live,0,"wheel:on trunk:open");
+  VoiceEngine.target="trunk:close";
+  dialog(live,0,"?Закрыть багажник?");
+  VoiceEngine.target="wheel:on";
+  assert VoiceIsland.hides==hides+4 && VoiceIsland.messages==messages && VoiceIsland.questions==questions;
+  assert VoiceAudio.prompts==prompts && VoiceAudio.signals==tones && VoiceActions.calls==actions;
   int before=VoiceActions.calls,asr=VoiceEngine.asrCalls,records=VoiceAudio.records,signals=VoiceAudio.signals;
   dialog(live,1,"?Подтвердить?");
   assert VoiceActions.calls==before+1 && VoiceAudio.records==records+1;
