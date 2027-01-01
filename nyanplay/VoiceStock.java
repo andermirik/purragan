@@ -210,7 +210,7 @@ final class VoiceStock {
             boolean restoring=prefs.contains(ORIGINAL) || prefs.contains(SERVICE);
             restorePackage();
             restoreService();
-            if(restoring && PhoneWindowService.visible())VoiceHints.attach(app);
+            if(restoring)VoiceHints.restored(app);
         }finally{
             try{
                 if(prefs.contains(MIC)){

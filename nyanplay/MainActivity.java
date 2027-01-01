@@ -15,6 +15,7 @@ public final class MainActivity extends Activity {
     private dev.univ.nyanui.NyanHome home;
     @Override protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
+        VoiceHints.attach(this);
         VoiceService.sync(this);
         dev.univ.nyanui.NyanHome.foreground(this,true);
         SuperRaceService.sync(this);

@@ -25,7 +25,7 @@ if [ "$desired" = hint ]; then
     ROOT=/data/local/tmp/nyanplay-hints
     PACKAGE=com.iflytek.cutefly.speechclient.hmi
     EXPECTED=9d21a5795bda7a1de09cf1ef2ef1973e38da0005d490859b882ab19e8dfbf07e
-    VERSION=2
+    VERSION=3
     script=hint.js
     desired=1
 fi

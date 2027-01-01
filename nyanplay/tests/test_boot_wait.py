@@ -12,7 +12,7 @@ wait=source[a:b]
 wake_source=(root/'LocalWifiService.java').read_text()
 a=wake_source.index('    private final BroadcastReceiver wakeReceiver=')
 b=wake_source.index('    private final SharedPreferences.OnSharedPreferenceChangeListener',a)
-wake=wake_source[a:b]
+wake=wake_source[a:b]+wake_source[wake_source.index('    private static boolean needsWake('):wake_source.index('    static void watch(')]
 fixture='''package dev.univ.nyanplay;
 class MainActivity extends Context {
  boolean active=true,leaving,localRequested=true,failed;
@@ -32,8 +32,10 @@ class MainActivity extends Context {
  static class Input {Input putExtra(String key,boolean val){assert key.equals("startup_failed")&&val;return this;}}
 '''+wait+'''}
 class NetworkUi {static final int ERROR=4;}
+class VoiceHints {static int checks;static boolean stock;static boolean present(Context c){return stock;}static void attach(Context c){checks++;}}
 class LocalWifiService extends Context {
  static final String SHUTDOWN_HU="android.intent.action.ACTION_SHUTDOWN_HU";
+ boolean watching(){return needsWake(this);}
  void deliver(String action){wakeReceiver.onReceive(this,new Intent(action));}
 '''+wake+'''
  static void bootNote(Context c,String note){}
@@ -74,9 +76,11 @@ public class WaitTest {
   power.deliver(BootReceiver.ACTION_BOOT_HU);assert BootReceiver.launches==1;
   power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
   power.deliver(BootReceiver.ACTION_BOOT_HU);assert BootReceiver.launches==2;
-  PlaySettings.enabled=false;
+  PlaySettings.enabled=false;int prior=VoiceHints.checks;
+  assert !power.watching();
+  VoiceHints.stock=true;assert power.watching();
   power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
-  assert BootReceiver.launches==2;
+  assert BootReceiver.launches==2 && VoiceHints.checks==prior+1;
   ProfileDsp.mode=3;
   power.deliver(LocalWifiService.SHUTDOWN_HU);power.deliver(BootReceiver.ACTION_BOOT_HU);
   assert BluetoothEqService.calls==1 && BootReceiver.launches==2;

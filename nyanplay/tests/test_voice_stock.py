@@ -123,7 +123,7 @@ public class SystemClock {
 'dev/univ/nyanplay/StockTest.java': '''package dev.univ.nyanplay;
 import android.content.Context;
 import java.io.IOException;
-class VoiceHints {static int calls;static void attach(Object c){calls++;}}
+class VoiceHints {static int calls;static void restored(Object c){calls++;}}
 class PhoneWindowService {static boolean projecting;static boolean visible(){return projecting;}}
 class PlaySettings {static final String PREFERENCES="test";}
 class DeviceShell {
@@ -241,7 +241,7 @@ public class StockTest {
   relay.onReceive(delayed,left);assert dev.univ.nyanui.NyanHome.backgrounds==1;
   Context late=new Context();late.delayed=true;late.lateReceiver=true;
   new VoiceStock(late).take(()->true);late.dispatchWindow();assert late.paused && late.foreground && !late.hint;
-  PhoneWindowService.projecting=true;
+  PhoneWindowService.projecting=false;
   int beforeRestore=VoiceHints.calls;
   new VoiceStock(late).restore();
   new VoiceStock(late).restore();

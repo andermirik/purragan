@@ -29,6 +29,7 @@ public final class LocalWifiService extends Service {
                 BootReceiver.powerOff();
                 bootNote(LocalWifiService.this,"ГУ выключено, следующего сигнала включения пока нет");
             } else if(BootReceiver.ACTION_BOOT_HU.equals(action)) {
+                VoiceHints.attach(LocalWifiService.this);
                 if(PlaySettings.boot(LocalWifiService.this) || InternetSession.active(LocalWifiService.this))
                     new BootReceiver().onReceive(LocalWifiService.this,intent);
                 else if(ProfileDsp.manual(LocalWifiService.this)!=0)
@@ -45,7 +46,8 @@ public final class LocalWifiService extends Service {
     };
 
     private static boolean needsWake(Context c){
-        return PlaySettings.boot(c) || InternetSession.active(c) || ProfileDsp.manual(c)!=0;
+        return PlaySettings.boot(c) || InternetSession.active(c) || ProfileDsp.manual(c)!=0
+                || VoiceHints.present(c);
     }
     static void watch(Context context) {
         if(needsWake(context)==watching)return;
@@ -66,13 +68,22 @@ public final class LocalWifiService extends Service {
         registerReceiver(wakeReceiver,filter,android.Manifest.permission.REBOOT,null);
     }
 
+    private void foreground(String status) {
+        startForeground(61,new Notification.Builder(this,"wifi_prepare")
+                .setSmallIcon(getApplicationInfo().icon).setContentTitle("Purragan")
+                .setContentText(status).build());
+    }
+
+    private void showWatch() {
+        foreground(InternetSession.active(this)?"Интернет через iPhone · CarPlay приостановлен":
+                PlaySettings.boot(this)?"Автооткрытие CarPlay включено":
+                ProfileDsp.manual(this)!=0?"Восстановление звука Sony":"Ожидание включения ГУ");
+    }
+
     private void stopIdle(int id) {
         watching=needsWake(this);
-        if(watching) {
-            startForeground(61,new Notification.Builder(this,"wifi_prepare")
-                    .setSmallIcon(getApplicationInfo().icon).setContentTitle("Purragan")
-                    .setContentText(InternetSession.active(this)?"Интернет через iPhone · CarPlay приостановлен":PlaySettings.boot(this)?"Автооткрытие CarPlay включено":"Восстановление звука Sony").build());
-        } else {
+        if(watching)showWatch();
+        else {
             stopForeground(true);
             if(id==0)stopSelf();else stopSelf(id);
         }
@@ -270,16 +281,18 @@ public final class LocalWifiService extends Service {
         NotificationManager notifications=getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel("wifi_prepare","Подготовка Wi-Fi",
                 NotificationManager.IMPORTANCE_LOW));
-        startForeground(61,new Notification.Builder(this,"wifi_prepare")
-                .setSmallIcon(getApplicationInfo().icon).setContentTitle("Purragan")
-                .setContentText("Подготовка точки Wi-Fi").build());
         watching=needsWake(this);
-        if(intent!=null && intent.hasExtra(dev.univ.nyanui.NyanHome.INTERNET_ACTION)) {
+        boolean network=intent!=null && intent.hasExtra(dev.univ.nyanui.NyanHome.INTERNET_ACTION);
+        boolean watch=intent==null || (!network && intent.getBooleanExtra("watch",false));
+        if(watch && watching)showWatch();
+        else foreground("Подготовка точки Wi-Fi");
+        if(network) {
             internet(intent,id);
             return START_STICKY;
         }
-        if(intent==null || intent.getBooleanExtra("watch",false)) {
-            if(!isBusy())stopIdle(id);
+        if(watch) {
+            if(intent==null)VoiceHints.attach(this);
+            if(!watching && !isBusy())stopIdle(id);
             return watching?START_STICKY:START_NOT_STICKY;
         }
         queued=false;
