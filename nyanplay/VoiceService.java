@@ -484,12 +484,20 @@ public final class VoiceService extends AccessibilityService {
             while(connected.getAsBoolean()){
                 String packet=listen(ticket,audio,valid,connected,question,repeatAnswer);
                 if(packet==null || !connected.getAsBoolean())return;
-                String target=packet.startsWith("?")?engine.nlu.pendingTarget():packet;
-                // Ignore the whole request before prompting or dispatching any part of it.
-                if(packet.equals("cancel") || target.equals("trunk") || (" "+target).contains(" trunk:")){
-                    post(ticket,this::cancel);
-                    return;
+                boolean asking=packet.startsWith("?");
+                String target=asking?engine.nlu.pendingTarget():packet;
+                if(target.contains("trunk")){
+                    StringBuilder kept=new StringBuilder();
+                    for(String action:target.split(" ")){
+                        if(action.equals("trunk") || action.startsWith("trunk:"))continue;
+                        if(kept.length()>0)kept.append(' ');
+                        kept.append(action);
+                    }
+                    target=kept.toString();
+                    if(target.isEmpty()){post(ticket,this::cancel);return;}
+                    if(!asking)packet=target;
                 }
+                if(packet.equals("cancel")){post(ticket,this::cancel);return;}
                 String unsupported=VoiceActions.unavailable(target);
                 if(unsupported!=null){finish(ticket,unsupported);return;}
                 if(packet.startsWith("!")){

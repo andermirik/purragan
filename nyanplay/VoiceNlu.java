@@ -83,6 +83,10 @@ final class VoiceNlu implements AutoCloseable {
             pending=previous;
             return "?"+previous.prompt();
         }
+        if(words.has("багажник") && !words.question && !text.contains("…")){
+            words=withoutTrunk(words,text);
+            if(words.text.isEmpty())return "cancel";
+        }
         if(words.text.isEmpty() || words.conversation() || words.unfinished() || words.closingDisplay())return "";
         if(words.otherVentilation(false))return DRIVER_ONLY;
         if(!words.question){
@@ -402,10 +406,33 @@ final class VoiceNlu implements AutoCloseable {
                 word.substring(i+2).equals(expected.substring(i+2));
     }
 
-    private String trunkSuggestion(VoiceNluWords w){
-        if(w.has("открою закрою открыл закрыл"))return null;
+    // v33 rejects mixed trunk plans. Decode the remaining request as a whole,
+    // preserving conflict checks, clarification and the original cancellation rules.
+    private VoiceNluWords withoutTrunk(VoiceNluWords original,String raw){
+        String[] parts=raw.split("(?iu)\\s*(?:,(?![0-9])|;|\\b(?:и(?: потом| затем)?|потом|затем)\\b)\\s*",-1);
+        if(parts.length<2)return original;
+        List<String> rest=new ArrayList<>();
+        boolean removed=false;
+        for(String part:parts){
+            VoiceNluWords clause=new VoiceNluWords(d,part);
+            if(clause.text.isEmpty())continue;
+            List<String> pair=withoutPoliteWords(clause);
+            if(pair.size()==2 && pair.contains("багажник") &&
+                    (pair.contains("открой") || pair.contains("закрой")))removed=true;
+            else rest.add(clause.text);
+        }
+        return removed?new VoiceNluWords(d,String.join(" и ",rest)):original;
+    }
+
+    private List<String> withoutPoliteWords(VoiceNluWords w){
         List<String> parts=new ArrayList<>();
         for(String word:w.words)if(!d.in("polite",word))parts.add(word);
+        return parts;
+    }
+
+    private String trunkSuggestion(VoiceNluWords w){
+        if(w.has("открою закрою открыл закрыл"))return null;
+        List<String> parts=withoutPoliteWords(w);
         if(parts.size()!=2)return null;
         for(int i=0;i<2;i++){
             String verb=parts.get(i),noun=parts.get(1-i);
@@ -433,7 +460,6 @@ final class VoiceNlu implements AutoCloseable {
                 if(zone==0 || (windows&zone)!=0)return false;
                 windows|=zone;
             }
-            if(key.equals("trunk") && codes.size()>1)return false;
             if(key.equals("delta"))key="climate";
             if(key.equals("fan_delta"))key="fan";
             if(!seen.add(key))return false;

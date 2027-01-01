@@ -624,12 +624,14 @@ public class MemoryTest {
   int actions=VoiceActions.calls,tones=VoiceAudio.signals,prompts=VoiceAudio.prompts;
   dialog(live,0,"trunk:open");
   dialog(live,0,"trunk:close");
-  dialog(live,0,"wheel:on trunk:open");
   VoiceEngine.target="trunk:close";
   dialog(live,0,"?Закрыть багажник?");
   VoiceEngine.target="wheel:on";
-  assert VoiceIsland.hides==hides+4 && VoiceIsland.messages==messages && VoiceIsland.questions==questions;
+  assert VoiceIsland.hides==hides+3 && VoiceIsland.messages==messages && VoiceIsland.questions==questions;
   assert VoiceAudio.prompts==prompts && VoiceAudio.signals==tones && VoiceActions.calls==actions;
+  dialog(live,0,"wheel:on trunk:open");
+  dialog(live,0,"trunk:close wheel:on");
+  assert VoiceActions.calls==actions+2 && VoiceAudio.signals==tones+2;
   int before=VoiceActions.calls,asr=VoiceEngine.asrCalls,records=VoiceAudio.records,signals=VoiceAudio.signals;
   dialog(live,1,"?Подтвердить?");
   assert VoiceActions.calls==before+1 && VoiceAudio.records==records+1;

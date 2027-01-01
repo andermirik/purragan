@@ -465,6 +465,16 @@ public final class VoiceNluTest {
         expect(voice,"открой окно и закрой шторку","");
         expect(voice,"что ты сказал","");
         expect(voice,"Как включить обогрев руля?","");
+        expect(voice,"открой багажник и включи обогрев руля","wheel:on");
+        expect(voice,"включи обогрев руля и закрой багажник","wheel:on");
+        expect(voice,"включи обогрев руля и открой багажник и включи кондиционер","wheel:on ac:on");
+        expect(voice,"Открой багажник, включи обогрев руля","wheel:on");
+        expect(voice,"закрой багажник и открой окно","?Какое окно открыть?");
+        expect(voice,"отмена","cancel");
+        expect(voice,"включи обогрев руля и закрой багажник и выключи обогрев руля","");
+        expect(voice,"не открывай багажник и включи обогрев руля","cancel");
+        expect(voice,"открой багажник и закрой багажник","cancel");
+        expect(voice,"открой багажник и закрой все окна","window:all:0");
         expect(voice,"открой багажник на ходу","");
         expect(voice,"отпрой багажник","?Открыть багажник?");
         expect(voice,"да","trunk:open");
