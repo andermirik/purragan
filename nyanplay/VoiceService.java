@@ -498,7 +498,7 @@ public final class VoiceService extends AccessibilityService {
                     if(!asking)packet=target;
                 }
                 if(packet.equals("cancel")){post(ticket,this::cancel);return;}
-                String unsupported=VoiceActions.unavailable(target);
+                String unsupported=asking || !target.contains(" ")?VoiceActions.unavailable(target):null;
                 if(unsupported!=null){finish(ticket,unsupported);return;}
                 if(packet.startsWith("!")){
                     String reason=packet.substring(1);
@@ -518,16 +518,21 @@ public final class VoiceService extends AccessibilityService {
                 }
                 if(packet.isEmpty()){finish(ticket,"Не удалось понять команду");return;}
                 if(!connected.getAsBoolean())return;
-                VoiceActions.Result action=VoiceActions.run(this,null,packet,connected);
+                VoiceActions.Result action=VoiceActions.dispatch(this,null,packet,connected);
                 if(!connected.getAsBoolean())return;
                 String outcome=action.outcome;
                 if(outcome.startsWith("!")){finish(ticket,outcome.substring(1));return;}
                 boolean reading=outcome.startsWith("?");
                 String result=reading?outcome.substring(1):outcome;
-                post(ticket,()->island.result(action.packet,result));
+                boolean partial=action.partial || engine.nlu.skipped();
+                post(ticket,()->island.result(action.packet,result,partial));
                 try{
-                    if((!reading || !audio.speak(engine,result,connected)) && prefs(this).getBoolean(SOUND,true))
-                        audio.play(engine.signal,connected);
+                    boolean spoken=false;
+                    if(reading)for(String line:result.split("\n")){
+                        if(!connected.getAsBoolean())break;
+                        spoken|=audio.speak(engine,line,connected);
+                    }
+                    if(!spoken && prefs(this).getBoolean(SOUND,true))audio.play(engine.signal,connected);
                 }catch(Exception e){warn("feedback",e);}
                 post(ticket,()->{
                     control.cancel();

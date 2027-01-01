@@ -186,7 +186,9 @@ final class VoiceIsland {
         row.addView(title);
     }
 
-    void result(String packet,String text){
+    void result(String packet,String text){result(packet,text,false);}
+
+    void result(String packet,String text,boolean partial){
         clear();
         LinkedHashMap<String,Glyph> icons=new LinkedHashMap<>();
         boolean reading=false;
@@ -211,6 +213,13 @@ final class VoiceIsland {
             width+=glyph.width()+glyph.describe();
         }
         int available=resultWidth;
+        if(partial){
+            TextView note=title("Частично",21);
+            note.setTextColor(0xffffb765);
+            note.setPadding(0,0,px(18),0);
+            row.addView(note);
+            available-=px(145);
+        }
         if(reading){
             Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
             paint.setTypeface(MEDIUM);
@@ -219,7 +228,7 @@ final class VoiceIsland {
         }
         float size=Math.min(scale,available/(float)Math.max(width,1));
         for(Glyph glyph:icons.values()){
-            if(row.getChildCount()>0){
+            if(row.getChildCount()>(partial?1:0)){
                 View divider=new View(row.getContext());
                 divider.setBackgroundColor(0x36ffffff);
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(Math.max(1,px(1)),px(38));

@@ -9,6 +9,9 @@ import android.util.ArraySet;
 import android.util.Log;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.HashSet;
 import java.util.List;
@@ -36,7 +39,7 @@ final class VoiceActions {
     private final Context context;
     private CarServiceAdapter car;
     private final BooleanSupplier valid;
-    private long generation=-1;
+    private long generation=-1,connectUntil;
     private CarPropertyManager manager;
     private final Set<String> targets=new HashSet<>();
     private final ArraySet<Integer> properties=new ArraySet<>();
@@ -89,10 +92,116 @@ final class VoiceActions {
 
     static final class Result {
         final String outcome,packet;
-        Result(String outcome,String packet){
+        final boolean partial;
+        Result(String outcome,String packet){this(outcome,packet,false);}
+        Result(String outcome,String packet,boolean partial){
+            this.partial=partial;
             this.outcome=outcome;
             this.packet=packet;
         }
+    }
+
+    // A plan owns its prepared writes, confirmations and seat lock. A compound
+    // utterance shares one connection generation, config lookup and wait budget.
+    private String display;
+    private String problem;
+
+    static Result dispatch(Context context,CarServiceAdapter car,String packet,BooleanSupplier valid)throws Exception{
+        if(packet==null || !packet.contains(" "))return run(context,car,packet,valid);
+        List<String> input=Arrays.asList(packet.split(" ",-1));
+        if(input.contains(""))return new Result("!"+INVALID,"");
+        List<String> codes=VoiceNluPlan.independent(input);
+        Map<String,List<String>> groups=new LinkedHashMap<>();
+        for(String code:codes)
+            groups.computeIfAbsent(VoiceNluPlan.group(code,codes),key->new ArrayList<>()).add(code);
+        if(groups.isEmpty())return new Result("!Команды противоречат друг другу","");
+        VoiceActions owner=new VoiceActions(context,car,valid);
+        List<VoiceActions> plans=new ArrayList<>();
+        try{
+            for(List<String> group:groups.values()){
+                owner.active();
+                VoiceActions plan=new VoiceActions(context,owner.car,valid);
+                plans.add(plan);
+                plan.generation=owner.generation;
+                plan.connectUntil=owner.connectUntil;
+                plan.manager=owner.manager;
+                try{
+                    plan.display=String.join(" ",plan.prepare(String.join(" ",group)));
+                    owner.properties.addAll(plan.properties);
+                }catch(Refusal refused){
+                    if(INVALID.equals(refused.getMessage()))throw refused;
+                    plan.problem=refused.getMessage();
+                }catch(Exception | LinkageError error){
+                    plan.problem=UNAVAILABLE;
+                }
+                owner.car=plan.car;
+                owner.manager=plan.manager;
+                owner.generation=plan.generation;
+                owner.connectUntil=plan.connectUntil;
+                owner.checkSession();
+            }
+            if(!owner.properties.isEmpty()){
+                try{owner.findUnwritable();}
+                catch(Exception | LinkageError error){
+                    for(VoiceActions plan:plans)if(!plan.properties.isEmpty())plan.problem=UNAVAILABLE;
+                }
+            }
+            owner.checkSession();
+            boolean moving=false;
+            for(VoiceActions plan:plans){
+                if(plan.problem!=null)continue;
+                if(!java.util.Collections.disjoint(owner.properties,plan.properties)){
+                    plan.problem="Автомобиль не поддерживает эту команду";
+                    continue;
+                }
+                try{plan.send();}
+                catch(Exception | LinkageError error){plan.failed(error);}
+                owner.checkSession();
+                moving|=plan.movingBody;
+            }
+            long until=SystemClock.elapsedRealtime()+(moving?5000:1500);
+            for(VoiceActions plan:plans){
+                if(plan.problem!=null || plan.projection!=null)continue;
+                try{plan.confirm(until);}
+                catch(Exception | LinkageError error){plan.failed(error);}
+                owner.checkSession();
+            }
+            for(VoiceActions plan:plans)if(plan.problem==null && plan.projection!=null){
+                try{plan.confirm(until);}
+                catch(Exception | LinkageError error){plan.failed(error);}
+            }
+            List<String> done=new ArrayList<>(),readings=new ArrayList<>();
+            String failure=null;
+            List<String> descriptions=new ArrayList<>();
+            for(VoiceActions plan:plans){
+                if(plan.problem!=null){
+                    if(failure==null || plan.sent)failure=plan.failure(plan.problem);
+                }else{
+                    done.add(plan.display);
+                    descriptions.addAll(plan.labels);
+                    if(plan.reading!=null)readings.add(plan.reading);
+                }
+            }
+            if(done.isEmpty())return new Result(failure,"");
+            String outcome=descriptions.size()==1?descriptions.get(0):"Выполнено действий · "+descriptions.size();
+            if(!readings.isEmpty())outcome="?"+String.join("\n",readings);
+            return new Result(outcome,String.join(" ",done),failure!=null || new HashSet<>(input).size()!=codes.size());
+        }catch(Refusal stopped){
+            for(VoiceActions plan:plans)if(plan.sent || plan.seatAccepted)
+                return new Result(plan.failure(stopped.getMessage()),"");
+            return new Result("!"+stopped.getMessage(),"");
+        }finally{
+            for(VoiceActions plan:plans)if(plan.ownsSeat)seatBusy.set(false);
+            if(car==null && owner.car!=null)owner.car.close();
+        }
+    }
+
+    private void checkSession()throws Refusal{
+        if(generation>=0)connected();else active();
+    }
+
+    private void failed(Throwable error){
+        problem=error instanceof Refusal?error.getMessage():UNAVAILABLE;
     }
 
     // A caller may supply its existing adapter. Otherwise open only when the
@@ -202,12 +311,14 @@ final class VoiceActions {
         if(generation<0){
             // Same cold connection budget as CabinPanel. Never move a prepared
             // command to a replacement connection or replay a write.
-            long until=SystemClock.elapsedRealtime()+8000;
+            if(connectUntil==0)connectUntil=SystemClock.elapsedRealtime()+8000;
+            require(SystemClock.elapsedRealtime()<connectUntil,UNAVAILABLE);
             while(car.status()==CarServiceAdapter.Status.CONNECTING){
-                require(SystemClock.elapsedRealtime()<until,UNAVAILABLE);
+                require(SystemClock.elapsedRealtime()<connectUntil,UNAVAILABLE);
                 SystemClock.sleep(30);
                 active();
             }
+            require(car.isConnected(),UNAVAILABLE);
             generation=car.generation();
         }
         require(car.isConnected() && generation==car.generation(),UNAVAILABLE);
@@ -237,6 +348,11 @@ final class VoiceActions {
     // The C281 SDK filters its cached configuration locally. Check the actual
     // write IDs (fan speed has a separate ACK) before dispatching any command.
     private void writable()throws Exception{
+        findUnwritable();
+        require(properties.isEmpty(),"Автомобиль не поддерживает эту команду");
+    }
+
+    private void findUnwritable()throws Exception{
         connected();
         List<?> configs=(List<?>)manager.getClass().getMethod("getPropertyList",ArraySet.class)
                 .invoke(manager,properties);
@@ -244,7 +360,7 @@ final class VoiceActions {
             int access=(Integer)config.getClass().getMethod("getAccess").invoke(config);
             if((access&2)!=0)properties.remove(config.getClass().getMethod("getPropertyId").invoke(config));
         }
-        require(properties.isEmpty(),"Автомобиль не поддерживает эту команду");
+
     }
 
     private int state(int property,int area,int min,int max)throws Exception{
@@ -675,9 +791,16 @@ final class VoiceActions {
         // All targets have been read before the first write. OEM calls are not
         // transactional. On failure never undo a later manual change or replay.
         if(!properties.isEmpty())writable();
+        send();
+        return confirm(SystemClock.elapsedRealtime()+(movingBody?5000:1500));
+    }
+
+    private void send()throws Exception{
         for(Write write:writes)write.send();
+    }
+
+    private String confirm(long until)throws Exception{
         if(sent){
-            long until=SystemClock.elapsedRealtime()+(movingBody?5000:1500);
             int wait=60;
             // Poll only the lagging target. After any wait, verify the whole
             // set again: another switch or the driver may have changed it.

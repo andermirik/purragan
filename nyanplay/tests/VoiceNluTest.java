@@ -23,15 +23,54 @@ public final class VoiceNluTest {
     }
 
     private static void compounds(VoiceNlu voice) throws Exception {
+        expect(voice,"вызови профиль кресла и включи вторую скорость вентилятора","fan:2");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"включи подогрев кресла водителя на два и выбери профиль кресла","seat:driver:2");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"вызови профиль и включи обогрев сиденья водителя на три","seat:driver:3");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"вызови профиль кресла и поставь двадцать три","climate:23");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"сохрани второй профиль кресла и включи обогрев руля","wheel:on");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"включи вентиляцию задних сидений и согрей руль","wheel:on");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"подними спойлер и закрой окно справа","spoiler:up");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"подними спойлер и открой окно справа на 25%","spoiler:up");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"открой окно слева на 15 процентов и опусти спойлер","spoiler:down");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"включи подогрев кресла водителя на три и открой окно на 25 процентов","seat:driver:3");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"открой окно на 25 процентов и включи подогрев кресла водителя на три","seat:driver:3");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"включи кондиционер и закрой окно сзади","ac:on");
+        assert voice.skipped() && voice.pendingTarget().isEmpty();
+        expect(voice,"включи обогрев руля и включи камеры и включи карплей","wheel:on");
+        expect(voice,"если похолодает включи обогрев руля и открой люк","");
+        expect(voice,"«включи обогрев руля и сохрани профиль два»","");
+        expect(voice,"включи обогрев руля и не открывай люк","cancel");
+        expect(voice,"открой окно и закрой все окна","");
+        expect(voice,"открой люк и открой все окна без водительского","");
+        expect(voice,"открой люк и открой все окна без задних","");
+        expect(voice,"открой люк и открой окно без пассажирского","");
+        expect(voice,"открой все окна без водительского и открой люк","");
+        expect(voice,"включи обогрев руля и выключи обогрев руля и включи кондиционер","ac:on");
+        expect(voice,"поставь климат на 23 и поставь климат на 25 и включи обогрев руля","wheel:on");
+        expect(voice,"сохрани профиль два и вызови профиль два","");
+        expect(voice,"удали второй профиль и вызови второй профиль","");
+        expect(voice,"открой все окна и сохрани профиль после остановки","");
+        expect(voice,"сохрани профиль два и вызови профиль два и включи обогрев руля","wheel:on");
+        expect(voice,"включи обогрев руля и открой окно и закрой все окна","wheel:on");
+        expect(voice,"скажи запас хода и скажи температуру двигателя","status:range status:engine");
+        expect(voice,"включи обогрев руля и открой окно","wheel:on");
+        expect(voice,"у водителя","");
+        expect(voice,"включи обогрев руля","wheel:on");
+        assert !voice.skipped();
         for(String text:new String[]{
-                "подними спойлер и закрой окно справа",
-                "подними спойлер и открой окно справа на 25%",
-                "открой окно слева на 15 процентов и опусти спойлер",
-                "включи подогрев кресла водителя на три и открой окно на 25 процентов",
-                "открой окно на 25 процентов и включи подогрев кресла водителя на три",
                 "у пассажира спереди подогрей сиденье и закрой окно",
                 "у пассажира спереди подогрей сиденье и закрой окно справа",
-                "включи кондиционер и закрой окно сзади",
                 "подними спойлер и скажи температуру двигателя и запас хода",
                 "скажи запас хода и температуру двигателя и открой все окна",
                 "включи вентиляцию моего кресла а пассажиру подогрев послабее"})
@@ -262,10 +301,6 @@ public final class VoiceNluTest {
 
     private static void driverProfiles(VoiceNlu voice)throws Exception{
         for(String text:new String[]{
-                "вызови профиль кресла и включи вторую скорость вентилятора",
-                "включи подогрев кресла водителя на два и выбери профиль кресла",
-                "вызови профиль и включи обогрев сиденья водителя на три",
-                "вызови профиль кресла и поставь двадцать три",
                 "вызови профиль кресла 2 5","вызови профиль кресла два пять",
                 "вызови профиль кресла два с половиной","вызови профиль кресла и потом два",
                 "включи второй профиль вождения","вызови профиль два в настройках Bluetooth",
@@ -288,8 +323,7 @@ public final class VoiceNluTest {
                 "включи второй профиль кондиционера и включи обогрев руля",
                 "покажи третий профил кресла и включи обогрев руля",
                 "включи обогрев руля и покажи первый профил кресла",
-                "сохрани первый профил сиденья","вызови третий профил музыки",
-                "сохрани второй профиль кресла и включи обогрев руля"})
+                "сохрани первый профил сиденья","вызови третий профил музыки"})
             expect(voice,text,"");
         expect(voice,"включи первый профил сиденья","recall:1");
         expect(voice,"вызови третий профил кресла","recall:3");
@@ -462,7 +496,7 @@ public final class VoiceNluTest {
         expect(voice,"у водителя","");
         expect(voice,"сохрани профиль два","");
         expect(voice,"включи обогрев руля и","");
-        expect(voice,"открой окно и закрой шторку","");
+        expect(voice,"открой окно и закрой шторку","shade:close");
         expect(voice,"что ты сказал","");
         expect(voice,"Как включить обогрев руля?","");
         expect(voice,"открой багажник и включи обогрев руля","wheel:on");
@@ -513,7 +547,7 @@ public final class VoiceNluTest {
         expect(voice,"включи обогрев водителя и пассажира","seat:driver:on seat:passenger:on");
         expect(voice,"включи обогрев руля отбой","cancel");
         expect(voice,"открой окно но я передумал","cancel");
-        expect(voice,"включи обогрев руля и сохрани профиль один","");
+        expect(voice,"включи обогрев руля и сохрани профиль один","wheel:on");
         expect(voice,"добавь настройки кресла в память","");
         expect(voice,"запиши новый профиль","");
         expect(voice,"включи климат в режиме","");
@@ -553,7 +587,7 @@ public final class VoiceNluTest {
                 "выключи вентиляцию сиденья за мной?","включи вентиляцию обоих передних сидений",
                 "охлади кресло за мной","включи вентиляцию сиденья водителя и пассажира",
                 "обдувай сидушки соседки","включи обдув сидушки пассажирки",
-                "включи вентиляцию задних сидений и согрей руль","включи вентиляцию пассажирского сиденья"})
+                "включи вентиляцию пассажирского сиденья"})
             expect(voice,text,unavailable);
         expect(voice,"включи вентиляцию моего кресла а пассажиру подогрев","seat:passenger:on ventilation:on");
         expect(voice,"выключи нагрев обоих передних сидений мне вентиляцию кресла на два","seat:driver:off seat:passenger:off ventilation:2");

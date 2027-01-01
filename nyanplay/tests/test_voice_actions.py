@@ -136,6 +136,7 @@ class CarServiceAdapter extends android.car.hardware.property.CarPropertyManager
  final Map<String,CarPropertyValue<?>> values=new HashMap<>();
  final List<String> writes=new ArrayList<>();
  final List<Long> seatTimes=new ArrayList<>();
+ int ignoreProperty,failProperty;
  int evs=2,opens,reads,readonly,absent,queries;
  CarServiceAdapter evsReply=this;
  List<CarServiceAdapter> evsData=Collections.singletonList(this);
@@ -188,8 +189,8 @@ class CarServiceAdapter extends android.car.hardware.property.CarPropertyManager
    return;
   }
   writes.add(p+":"+a+"="+value);
-  if(fail)throw new IllegalStateException();
-  if(ignore)return;
+  if(fail || failProperty==p)throw new IllegalStateException();
+  if(ignore || ignoreProperty==p)return;
   if(p==692121656){
    assert a==3 && (value.equals(1)||value.equals(2));
    put(p,3,value.equals(1)?101:1);
@@ -349,12 +350,85 @@ public class Probe {
   assert c.writes.equals(Arrays.asList(capture,move(2))) && c.retirements==2 && !VoiceActions.seatInUse();
   assert VoiceActions.lastSeatMove.target==second && CarServiceAdapter.clients==CarServiceAdapter.closed;
  }
+ static VoiceActions.Result dispatch(String packet)throws Exception{
+  return VoiceActions.dispatch(context,c,packet,()->true);
+ }
+ static void partial(String packet,String kept,String... writes)throws Exception{
+  VoiceActions.Result result=dispatch(packet);
+  assert result.partial && result.packet.equals(kept) && !result.outcome.startsWith("!"):packet+" "+result.packet+" "+result.outcome;
+  assert c.writes.equals(Arrays.asList(writes)):packet+" "+c.writes;
+  assert !VoiceActions.seatInUse();
+ }
+ static void compounds()throws Exception{
+  String wheel="692073816:0=2";
+  String seat="356517131:1=3";
+  for(String blocked:new String[]{"roof:open","save:2","camera carplay","ac:on hvac:off",
+    "seat:driver:on ventilation:on","window:front:25 window:driver:0","fan:4 auto:on",
+    "auto:on defog:on","climate:25 delta:-1","recall:2 recall:3"}){
+   reset();partial(blocked+" wheel:on","wheel:on",wheel);
+   assert c.opens==0 && context.started==null;
+  }
+  reset();c.readonly=356517131;partial("seat:driver:2 wheel:on","wheel:on",wheel);
+  assert c.queries==1 && c.managers==1;
+  reset();c.absent=624957704;partial("wheel:on fan:5","wheel:on",wheel);
+  reset();c.evsReply=null;partial("camera wheel:on","wheel:on",wheel);
+  reset();context.available=false;partial("carplay wheel:on","wheel:on",wheel);
+  reset();c.connected=false;partial("wheel:on carplay","carplay");
+  assert context.started!=null;
+  reset();c.afterQuery=()->c.session++;
+  assert dispatch("wheel:on carplay").packet.isEmpty() && context.started==null;
+  reset();LocalWifiService.switching=true;partial("wheel:on carplay","wheel:on",wheel);
+  LocalWifiService.switching=false;
+  reset();c.put(291504904,0,Float.NaN);partial("wheel:on status:range","wheel:on",wheel);
+  reset();c.put(692073816,1,2);partial("wheel:on seat:driver:on","seat:driver:3",seat);
+  reset();c.put(692121656,4,2);partial("wheel:on spoiler:up","wheel:on",wheel);
+  reset();c.put(322964416,16,0).status=1;partial("window:all:100 wheel:on","wheel:on",wheel);
+  reset();c.put(358614275,1,17.5f);partial("wheel:on delta:-1","wheel:on",wheel);
+  reset();c.failProperty=692073816;partial("wheel:on seat:driver:on","seat:driver:3",wheel,seat);
+  reset();c.ignoreProperty=322964416;
+  long now=SystemClock.now;
+  partial("window:driver:50 window:passenger:25 wheel:on","wheel:on","322964416:16=50","322964416:64=25",wheel);
+  assert SystemClock.now-now>=5000 && SystemClock.now-now<5300;
+  reset();c.afterQuery=()->c.session++;
+  assert dispatch("wheel:on seat:driver:on").packet.isEmpty() && c.writes.isEmpty();
+  reset();assert VoiceActions.dispatch(context,c,"wheel:on seat:driver:on",()->c.writes.isEmpty()).packet.isEmpty();
+  assert c.writes.equals(Collections.singletonList(wheel));
+  reset();assert dispatch("wheel:on seat:driver:99").packet.isEmpty() && c.writes.isEmpty();
+  reset();assert dispatch("wheel:on wheel:off").packet.isEmpty() && c.writes.isEmpty();
+  reset();assert dispatch("wheel:on wheel:on").packet.equals("wheel:on") && c.writes.size()==1;
+  reset();assert dispatch("status:engine status:range").outcome.contains("340 км");
+  reset();c.connecting=1000;now=SystemClock.now;
+  assert dispatch("wheel:on seat:driver:on").packet.isEmpty() && c.writes.isEmpty();
+  assert SystemClock.now-now<=8030 && c.reads==0;
+  reset();assert dispatch("hvac:on climate:23 wheel:on").outcome.equals("Выполнено действий · 3");
+  reset();c.readonly=356517125;c.put(356517136,15,1);
+  partial("hvac:on climate:23 ac:on","hvac:on climate:23","356517136:15=3","358614275:1=23.0");
+  reset();c.readonly=358614275;c.put(356517136,15,1);
+  partial("hvac:on climate:23 wheel:on","wheel:on",wheel);
+  reset();c.readonly=358614275;c.put(356517136,15,1);
+  partial("hvac:on climate:23 ac:on","ac:on","356517125:15=3");
+  reset();int clients=CarServiceAdapter.clients;
+  String pack="wheel:on seat:driver:on";
+  assert VoiceActions.dispatch(context,null,pack,()->true).packet.equals("wheel:on seat:driver:3");
+  assert c.writes.equals(Arrays.asList(wheel,seat)) && c.queries==1 && c.managers==1;
+  assert CarServiceAdapter.clients==clients+1 && CarServiceAdapter.closed==clients+1;
+  c.writes.clear();
+  assert !dispatch(pack).partial && c.writes.isEmpty() && c.queries==1;
+  System.out.println("Compound dispatch: independent failures, conflict groups, generation, shared deadline and no replay OK");
+ }
  static void profiles()throws Exception{
   reset();
   assert VoiceActions.run(context,null,"recall:1",()->true).outcome.contains("сохраните");
   assert c.reads==0 && CarServiceAdapter.clients==0;
   denied("recall:1 wheel:on");
+  reset();partial("recall:1 wheel:on","wheel:on","692073816:0=2");
   populate();
+  reset();c.put(557921322,0,new Object[]{0,2});
+  partial("recall:1 wheel:on","wheel:on","692073816:0=2");
+  assert c.retirements==1;
+  reset();c.response=new byte[]{9};
+  partial("recall:1 wheel:on","wheel:on",move(1),"692073816:0=2");
+  reset();VoiceActions.lastSeatMove=null;
   measurements();
   reset();VoiceActions.lastSeatMove=null;
   c.response[1]=1;c.response[3]=0;
@@ -529,6 +603,7 @@ public class Probe {
   context.available=false;denied("wheel:on carplay");
   denied("seat:driver:3 recall:2");
   profiles();
+  compounds();
   reset();c.evsReply=null;
   assert denied("seat:driver:2 camera").equals("!Камеры недоступны");
   c.evsReply=c;c.evsData=null;
@@ -647,8 +722,53 @@ with TemporaryDirectory() as tmp:
         target.write_text(content, encoding='utf-8')
     subprocess.run(['javac', '--release', '8', '-encoding', 'UTF-8', '-d', tmp,
                     root / 'VoiceActions.java', root / 'SeatProfiles.java', root / 'VoiceNluData.java',
+                    root / 'VoiceNluQuestion.java', root / 'VoiceNluWords.java', root / 'VoiceNluPlan.java',
                     root / 'SprintTelemetry.java', *fixtures], cwd=tmp, check=True)
     subprocess.run(['java', '-ea', '-cp', tmp, 'dev.univ.nyanplay.Probe'], cwd=tmp, check=True)
+
+    # Optional host test with the installed NLU directory, no microphone or vehicle.
+    if len(sys.argv)==3:
+        jar,nlu=[Path(value).resolve() for value in sys.argv[1:]]
+        mixed=directory/'Mixed.java'
+        mixed.write_text('''package dev.univ.nyanplay;
+import java.io.File;
+import java.util.Arrays;
+public class Mixed extends Probe {
+ static void check(VoiceNlu voice,String phrase,String kept,String... writes)throws Exception{
+  voice.reset();
+  String command=voice.accept(phrase);
+  assert !command.isEmpty() && !command.startsWith("?") && voice.pendingTarget().isEmpty():phrase;
+  VoiceActions.Result result=dispatch(command);
+  assert kept.equals(result.packet):phrase+" "+command+" "+result.packet+" "+result.outcome;
+  assert voice.skipped() || result.partial:phrase;
+  assert c.writes.equals(Arrays.asList(writes)):phrase+" "+c.writes;
+ }
+ public static void main(String[] args)throws Exception{
+  try(VoiceNlu voice=new VoiceNlu(new File(args[0]))){
+   String wheel="692073816:0=2";
+   for(String phrase:new String[]{"открой люк и включи обогрев руля",
+    "включи обогрев руля и сохрани профиль два","включи обогрев руля и вызови профиль два",
+    "включи обогрев руля и включи вентиляцию кресла пассажира","открой окно и включи обогрев руля",
+    "включи обогрев руля и открой окно и закрой все окна","поставь климат на 23 и поставь климат на 25 и включи обогрев руля"}){
+    reset();check(voice,phrase,"wheel:on",wheel);
+   }
+   reset();c.put(291504904,0,Float.NaN);
+   check(voice,"включи обогрев руля и скажи запас хода","wheel:on",wheel);
+   reset();c.put(692121656,4,2);
+   check(voice,"включи обогрев руля и подними спойлер","wheel:on",wheel);
+   reset();check(voice,"включи обогрев руля и выключи обогрев руля и включи кондиционер","ac:on","356517125:15=3");
+   populate();reset();c.put(557921322,0,new Object[]{0,2});
+   check(voice,"включи обогрев руля и вызови профиль два","wheel:on",wheel);
+   assert c.retirements==1;
+   System.out.println("v33 mixed commands to simulated vehicle OK");
+  }
+ }
+}''',encoding='utf-8')
+        cp=f'{tmp}:{jar}'
+        subprocess.run(['javac','--release','8','-encoding','UTF-8','-cp',cp,'-d',tmp,
+                        *root.glob('VoiceNlu*.java'),mixed],cwd=tmp,check=True)
+        (directory/'mixed').mkdir()
+        subprocess.run(['java','-ea','-cp',cp,'dev.univ.nyanplay.Mixed',nlu],cwd=directory/'mixed',check=True)
 
     # Optional release run: host ONNX Runtime JAR, voice-v1 archives, synthetic wheel + seat WAV.
     if len(sys.argv)==4:

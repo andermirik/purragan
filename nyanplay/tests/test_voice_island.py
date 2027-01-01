@@ -194,6 +194,8 @@ public class IslandTest {
   ValueAnimator a=ValueAnimator.latest;
   a.tick(.2f);assert row.children.get(0).alpha>row.children.get(3).alpha;
   a.tick(1);for(View v:row.children){assert v.alpha==1;v.draw();}
+  island.result("wheel:on","ok",true);inspect(wm);
+  assert labels.contains("Частично") && labels.contains("Обогрев руля");
   island.result("ventilation:3","Включено");
   assert a.cancelled && row.children.get(0).draw().steps==3;
   island.result("ventilation:1","Включено");assert row.children.get(0).draw().steps==1;

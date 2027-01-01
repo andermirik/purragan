@@ -239,6 +239,7 @@ class VoiceEngine {
  String accept(String text){assert !closed;if(VoiceAudio.tapWhen==7)VoiceAudio.call=true;return packets.isEmpty()?"wheel:on":packets.remove();}
  String[] choices(){return new String[]{"Да","Нет"};}
  static String target="wheel:on";
+ boolean skipped(){return false;}
  String pendingTarget(){return target;}
  String select(int i){selections++;return i==0?"wheel:on":"cancel";}
  File prompt(String text){return new File("prompt");}
@@ -323,7 +324,10 @@ class VoiceIsland {
  void level(float sample){}
  void listening(){}
  void processing(){}
- void result(String packet,String text){assert (packet.equals("wheel:off") || packet.equals("recall:2")) && text.equals("OK");}
+ static int partials;
+ void result(String packet,String text,boolean partial){
+  if(partial){partials++;assert packet.equals("wheel:on");return;}
+  assert (packet.equals("wheel:off") || packet.equals("recall:2")) && text.equals("OK");}
  void hide(){hides++;}
 }
 class CarServiceAdapter implements AutoCloseable {
@@ -334,13 +338,16 @@ class CarServiceAdapter implements AutoCloseable {
 class VoiceActions {
  static int calls;
  static String unavailable(String packet){return packet.equals("roof:open")?"Шторка":null;}
- static final class Result {String outcome="OK",packet="wheel:off";}
- static Result run(Context c,CarServiceAdapter car,String packet,BooleanSupplier valid){
+ static final class Result {boolean partial;String outcome="OK",packet="wheel:off";}
+ static Result dispatch(Context c,CarServiceAdapter car,String packet,BooleanSupplier valid){
   Result result=new Result();
   if(VoiceAudio.tapWhen==8){
    VoiceAudio.call=true;
    assert !valid.getAsBoolean():"call while waiting for vehicle";
    return result;
+  }
+  if(packet.equals("wheel:on roof:open")){
+   calls++;result.packet="wheel:on";result.partial=true;return result;
   }
   if(packet.equals("recall:2")){
    assert valid.getAsBoolean() && car==null;
@@ -632,6 +639,8 @@ public class MemoryTest {
   dialog(live,0,"wheel:on trunk:open");
   dialog(live,0,"trunk:close wheel:on");
   assert VoiceActions.calls==actions+2 && VoiceAudio.signals==tones+2;
+  dialog(live,0,"wheel:on roof:open");
+  assert VoiceIsland.partials==1 && VoiceActions.calls==actions+3;
   int before=VoiceActions.calls,asr=VoiceEngine.asrCalls,records=VoiceAudio.records,signals=VoiceAudio.signals;
   dialog(live,1,"?Подтвердить?");
   assert VoiceActions.calls==before+1 && VoiceAudio.records==records+1;

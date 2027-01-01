@@ -31,7 +31,9 @@ final class VoiceNlu implements AutoCloseable {
         model=new VoiceNluModel(base,graphs,shared,d);
     }
 
-    void reset(){pending=null;repeated=false;}
+    private boolean skipped;
+    boolean skipped(){return skipped;}
+    void reset(){pending=null;repeated=false;skipped=false;}
 
     String[] choices(){return pending==null?new String[0]:pending.choices();}
     String pendingTarget(){
@@ -56,6 +58,114 @@ final class VoiceNlu implements AutoCloseable {
     }
 
     String accept(String text) throws OrtException {
+        boolean reply=pending!=null;
+        String packet=decode(text);
+        if(reply || text==null || packet.startsWith("?") || packet.equals("cancel"))return packet;
+        boolean accepted=!packet.isEmpty() && !packet.startsWith("!");
+        if(packet.contains("window:") && !respectsWindowExclusions(text,packet))return "";
+        String[] parts=clauses(text);
+        // Usually one inference suffices. A shorter packet can hide two
+        // opposing requests for the same control collapsed into one slot.
+        if(parts.length<2 || accepted && parts.length<=packet.split(" ").length)return packet;
+        VoiceNluWords whole=new VoiceNluWords(d,text);
+        if(whole.quoted || whole.question || whole.cancel() || whole.conversation() || whole.unfinished() ||
+                whole.has("не или ни кроме без если только вместо чтобы после пока сначала когда через перед") || text.contains("…"))return packet;
+        if(d.encode(whole.words,new int[whole.words.length])==null)return packet;
+        return recover(parts,packet,accepted);
+    }
+
+    private boolean respectsWindowExclusions(String text,String packet){
+        VoiceNluWords w=new VoiceNluWords(d,text);
+        if(!w.has("кроме без"))return true;
+        int selected=0;
+        for(String code:packet.split(" "))if(code.startsWith("window:"))selected|=region(code.split(":")[1]);
+        for(int i=0;i<w.words.length;i++){
+            if(!one(w.words[i],"кроме без"))continue;
+            int excluded=ALL;
+            for(int j=i+1;j<w.words.length && !w.join(w.words[j]);j++){
+                int area=region(d.get("tag",w.words[j]));
+                if(area!=0)excluded&=area;
+            }
+            if(excluded==0 || (selected&excluded)!=0)return false;
+        }
+        return true;
+    }
+
+    private static String[] clauses(String raw){
+        return raw.split("(?iu)(?:,(?![0-9])|;)\\s*(?:и\\s+)?|\\s+и(?:\\s+потом|\\s+затем)?\\s+|\\s+(?:потом|затем)\\s+",-1);
+    }
+
+    // Never invent a verb for an omitted object, or let an answer to a skipped
+    // question become the next command. Each surviving clause must pass v33.
+    private String recover(String[] parts,String rejected,boolean accepted)throws OrtException{
+        List<String> codes=new ArrayList<>();
+        Set<String> missing=new HashSet<>();
+        boolean omitted=false;
+        for(String part:parts){
+            VoiceNluWords w=new VoiceNluWords(d,part);
+            if(w.text.isEmpty() || w.conversation() || w.unfinished() || w.cancel())return rejected;
+            int start=0;
+            while(start<w.words.length && d.in("polite",w.words[start]))start++;
+            if(start==w.words.length)return rejected;
+            String verb=w.words[start];
+            if(w.writeRequest()){
+                if(!profileWrite(w,start))return rejected;
+                // Recalling a slot after skipping a save could move to its old position.
+                missing.add("recall");
+                omitted=true;
+                continue;
+            }
+            if(!d.in("start",verb) && !d.in("stop",verb) && !d.in("open",verb) && !d.in("close",verb) &&
+                    !one(d.get("tag",verb),"on off warm set") &&
+                    !one(verb,"подними опусти вызови загрузи выбери скажи покажи поставь сделай"))return rejected;
+            String result;
+            try{
+                result=decode(part);
+                if(result.startsWith("?")){
+                    String target=pendingTarget();
+                    if(!target.equals("window") && !target.equals("seat") && !target.equals("recall"))return rejected;
+                    missing.add(target);
+                    omitted=true;
+                    continue;
+                }
+            }finally{reset();}
+            if(result.equals(DRIVER_ONLY)){omitted=true;continue;}
+            if(result.isEmpty() || result.startsWith("!") || result.equals("cancel"))return rejected;
+            if(result.contains("window:") && !respectsWindowExclusions(part,result))return rejected;
+            for(String code:result.split(" "))if(!code.startsWith("trunk:"))codes.add(code);
+        }
+        codes.removeIf(code->missing.contains(code.split(":")[0]));
+        List<String> kept=VoiceNluPlan.independent(codes);
+        if(accepted){
+            // Rechecking a successful prediction can only remove actions.
+            List<String> original=Arrays.asList(rejected.split(" "));
+            kept.retainAll(original);
+            if(!omitted && kept.size()==codes.size())return rejected;
+            skipped=kept.size()<original.size() || omitted;
+            return String.join(" ",kept);
+        }
+        if(kept.isEmpty())return rejected;
+        // A low-confidence whole prediction alone is not permission to execute its fragments.
+        boolean conflict=kept.size()!=codes.size();
+        if(!omitted && !conflict && !containsTarget(codes,"roof") && !codes.stream().allMatch(c->c.startsWith("status:")))
+            return rejected;
+        skipped=omitted || conflict && new HashSet<>(codes).size()>kept.size();
+        return String.join(" ",kept);
+    }
+
+    private boolean profileWrite(VoiceNluWords words,int start){
+        if(!d.in("write",words.words[start]))return false;
+        boolean profile=false;
+        for(int i=start+1;i<words.words.length;i++){
+            String word=words.words[i];
+            if(one(word,"профиль профил память ячейку"))profile=true;
+            else if(!d.in("polite",word) && d.get("profile",word).isEmpty() &&
+                    !one(word,"в кресла сиденья водителя номер положение текущее новый"))return false;
+        }
+        return profile;
+    }
+
+    private String decode(String text) throws OrtException {
         if(closed)throw new IllegalStateException("Voice decoder closed");
         VoiceNluQuestion previous=pending;
         boolean retry=previous!=null && !repeated;
@@ -409,7 +519,7 @@ final class VoiceNlu implements AutoCloseable {
     // v33 rejects mixed trunk plans. Decode the remaining request as a whole,
     // preserving conflict checks, clarification and the original cancellation rules.
     private VoiceNluWords withoutTrunk(VoiceNluWords original,String raw){
-        String[] parts=raw.split("(?iu)\\s*(?:,(?![0-9])|;|\\b(?:и(?: потом| затем)?|потом|затем)\\b)\\s*",-1);
+        String[] parts=clauses(raw);
         if(parts.length<2)return original;
         List<String> rest=new ArrayList<>();
         boolean removed=false;
@@ -449,26 +559,8 @@ final class VoiceNlu implements AutoCloseable {
     // display/HVAC operations are rejected before exposing even one tool call.
     private boolean valid(List<String> codes){
         if(codes.isEmpty())return false;
-        Set<String> seen=new HashSet<>();
-        int windows=0;
-        for(String code:codes){
-            if(!d.allowed(code))return false;
-            int last=code.lastIndexOf(':');
-            String key=last<0?code:code.substring(0,last);
-            if(key.startsWith("window:")){
-                int zone=region(key.substring(7));
-                if(zone==0 || (windows&zone)!=0)return false;
-                windows|=zone;
-            }
-            if(key.equals("delta"))key="climate";
-            if(key.equals("fan_delta"))key="fan";
-            if(!seen.add(key))return false;
-        }
-        boolean fan=seen.contains("fan") || seen.contains("direction");
-        if(seen.contains("camera") && seen.contains("carplay"))return false;
-        if(codes.contains("auto:on") && (fan || codes.contains("defog:on")))return false;
-        return !codes.contains("hvac:off") || !(fan || seen.contains("climate") || codes.contains("auto:on") ||
-                codes.contains("ac:on") || codes.contains("defog:on"));
+        for(String code:codes)if(!d.allowed(code))return false;
+        return VoiceNluPlan.compatible(codes);
     }
 
     private static boolean containsTarget(List<String> codes,String target){
