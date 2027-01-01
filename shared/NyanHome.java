@@ -10,6 +10,7 @@ import android.view.View;
 import android.widget.*;
 
 public final class NyanHome extends FrameLayout {
+    public static final String WIFI_PROBE="dev.fio.livi.WIFI_PROBE";
     public static final String CHATGPT="dev.fio.livi.CHATGPT";
     public static final String ANSWER_CALL="dev.fio.livi.ANSWER_CALL";
     public static final String END_CALL="dev.fio.livi.END_CALL";

@@ -265,6 +265,7 @@ fn run_tunnel<A>(
     };
     let (channel, art_rx) = spawn_link(fd, link_cfg, true);
     let (tx, rx) = mpsc::channel(64);
+    let generation = crate::wifi_probe::new_tunnel();
     let (base, live, identity) = (cfg.cp, cfg.cp_live, cfg.identity);
     tokio::spawn(async move {
         let cp = match live {
@@ -273,7 +274,7 @@ fn run_tunnel<A>(
                 .unwrap_or(base),
             None => base,
         };
-        run_accessory(channel, auth, identity, cp, tx, vehicle).await;
+        crate::bringup::run_session(channel, auth, identity, cp, tx, vehicle, Some(generation)).await;
     });
     let ident: SharedTag = Arc::new(Mutex::new(events::EventTag {
         cid: (!cid.is_empty()).then_some(cid),

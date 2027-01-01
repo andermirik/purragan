@@ -65,6 +65,27 @@ extern "system" fn Java_dev_fio_livi_LiviActivity_carplayOptions<'caller>(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dev_fio_livi_LiviActivity_wifiProbeEnabled(
+    _env: EnvUnowned<'_>, _class: JClass<'_>, enabled: jboolean,
+) {
+    livi_helper_stack::wifi_probe::enable(enabled);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_fio_livi_LiviActivity_wifiProbeSession(
+    _env: EnvUnowned<'_>, _class: JClass<'_>,
+) -> i64 {
+    livi_helper_stack::wifi_probe::session()
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_fio_livi_LiviActivity_wifiProbeRequest(
+    _env: EnvUnowned<'_>, _class: JClass<'_>, tunnel: i64,
+) -> jint {
+    livi_helper_stack::wifi_probe::request(tunnel)
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dev_fio_livi_LiviActivity_receiverSettings<'caller>(
     _env: EnvUnowned<'caller>,
     _class: JClass<'caller>,

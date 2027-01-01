@@ -532,6 +532,7 @@ public final class PhoneJoin extends Activity {
                     .putExtra("fps",getIntent().getIntExtra("fps",0))
                     .putExtra("skip_race_tone",getIntent().getBooleanExtra("skip_race_tone",false))
                     .putExtra("bt_on_open",getIntent().getBooleanExtra("bt_on_open",false))
+                    .putExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE,getIntent().getBooleanExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE,false))
                     .putExtra("audio_route",getIntent().getStringExtra("audio_route")));
                 receiverStarted=true;
                 finish();

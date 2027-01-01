@@ -22,6 +22,7 @@ use iap2_csm::messages::wifi::*;
 use livi_wifi::{Channel, OnAir, Security};
 
 use crate::framing::frame_msg_id;
+use crate::wifi_probe::{self, Probe};
 use crate::ident::{DROPPABLE, Identity, Theme, Transport, build_identification};
 use crate::vehicle::{Fuels, LocationTypes, VehicleFeed, VehicleStatus};
 use crate::{AsyncAuth, ControlChannel, net};
@@ -186,13 +187,15 @@ async fn run_identification<C: ControlChannel>(
     ch: &mut C,
     id: &Identity,
     transport: Transport,
+    probe: &mut bool,
 ) -> Result<(), BringupError> {
     let mut exclude: Vec<&str> = Vec::new();
     loop {
         let frame = recv(ch).await?;
         match frame_msg_id(&frame) {
             Some(0x1D00) => {
-                let ident = build_identification(id, transport, &exclude);
+                let mut ident = build_identification(id, transport, &exclude);
+                if *probe { wifi_probe::advertise(&mut ident); }
                 ch.send(ident.encode())
                     .await
                     .map_err(|_| BringupError::Channel)?;
@@ -201,6 +204,13 @@ async fn run_identification<C: ControlChannel>(
             Some(0x1D03) => {
                 let rejected = IdentificationRejected::decode(&frame)
                     .map_err(|e| BringupError::Identification(e.to_string()))?;
+                // Retry the normal profile if iOS rejects the optional message list.
+                if *probe && (rejected.messages_sent_by_accessory || rejected.messages_received_from_accessory) {
+                    *probe = false;
+                    ch.send(build_identification(id, transport, &exclude).encode())
+                        .await.map_err(|_| BringupError::Channel)?;
+                    continue;
+                }
                 let flagged = flagged_fields(&rejected);
                 let drop: Vec<&str> = DROPPABLE
                     .iter()
@@ -213,7 +223,8 @@ async fn run_identification<C: ControlChannel>(
                     )));
                 }
                 exclude.extend(drop);
-                let ident = build_identification(id, transport, &exclude);
+                let mut ident = build_identification(id, transport, &exclude);
+                if *probe { wifi_probe::advertise(&mut ident); }
                 ch.send(ident.encode())
                     .await
                     .map_err(|_| BringupError::Channel)?;
@@ -459,14 +470,22 @@ async fn late_av_iface(cp: &CpConfig) -> Option<String> {
 }
 
 pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
+    ch: C, auth: A, id: Identity, cp: CpConfig, events: mpsc::Sender<BringupEvent>, vehicle: VehicleFeed,
+) {
+    run_session(ch, auth, id, cp, events, vehicle, None).await;
+}
+
+pub(crate) async fn run_session<C: ControlChannel, A: AsyncAuth>(
     mut ch: C,
     mut auth: A,
     id: Identity,
     mut cp: CpConfig,
     events: mpsc::Sender<BringupEvent>,
     mut vehicle: VehicleFeed,
+    tunnel: Option<i64>,
 ) {
-    if let Err(e) = run_identification(&mut ch, &id, cp.transport).await {
+    let mut negotiated = tunnel.is_some() && cp.transport == Transport::Wireless && wifi_probe::enabled();
+    if let Err(e) = run_identification(&mut ch, &id, cp.transport, &mut negotiated).await {
         let _ = events.send(BringupEvent::Failed(e.to_string())).await;
         return;
     }
@@ -511,6 +530,7 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
     }
 
 
+    let mut probe = tunnel.filter(|_| negotiated).and_then(Probe::attach);
     let mut location_types = LocationTypes::default();
     let mut status_wanted = false;
     let mut started: Option<Instant> = None;
@@ -522,6 +542,13 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
                 Some(frame) => frame,
                 None => break,
             },
+            _ = Probe::next(&mut probe), if probe.is_some() => {
+                if ch.send(RequestWiFiInformation {}.encode()).await.is_err() {
+                    if let Some(p) = &mut probe { p.finish(-3); }
+                    break;
+                }
+                continue;
+            }
             _ = asked(again.as_deref()) => {
                 let Some(last) = started else {
                     continue;
@@ -577,6 +604,11 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
             continue;
         };
         match msg_id {
+            WiFiInformation::MSG_ID => {
+                if let Some(p) = &mut probe { p.finish(wifi_probe::status(&frame)); }
+                // Never forward Wi-Fi information to the helper event stream.
+                continue;
+            }
             0x4E0E => {
                 if let Ok(m) = DeviceTransportIdentifierNotification::decode(&frame)
                     && !m.bluetooth_transport_id.is_empty()
@@ -943,5 +975,75 @@ mod tests {
         };
         assert_eq!(late_av_iface(&cp).await, None);
         assert_eq!(late_av_iface(&dongle_ap(|| None)).await, None);
+    }
+
+    #[tokio::test]
+    async fn manual_wifi_query_is_confined_to_one_authenticated_tunnel() {
+        use crate::{AuthError, ChannelError};
+        struct Auth;
+        impl AsyncAuth for Auth {
+            async fn read_certificate(&mut self) -> Result<Vec<u8>, AuthError> { Ok(vec![]) }
+            async fn sign(&mut self, _: Vec<u8>) -> Result<Vec<u8>, AuthError> { Ok(vec![]) }
+            async fn protocol_major(&mut self) -> Result<u8, AuthError> { Ok(3) }
+        }
+        struct Link(mpsc::Receiver<Vec<u8>>, mpsc::Sender<Vec<u8>>);
+        impl ControlChannel for Link {
+            async fn send(&mut self, msg: Vec<u8>) -> Result<(), ChannelError> {
+                self.1.send(msg).await.map_err(|_| ChannelError::Closed)
+            }
+            async fn recv(&mut self) -> Option<Vec<u8>> { self.0.recv().await }
+        }
+        let (send, input) = mpsc::channel(16);
+        let (output, mut read) = mpsc::channel(16);
+        let (events, mut rx) = mpsc::channel(16);
+        let generation = wifi_probe::new_tunnel();
+        let id = Identity {
+            name: "test".into(), ssid: String::new(), bt_mac: [0; 6],
+            fuels: Default::default(), plugs: Default::default(), theme: None,
+        };
+        let original = build_identification(&id, Transport::Wireless, &[]);
+        let mut link = Link(input, output);
+        let mut opt_in = true;
+        send.send(StartIdentification {}.encode()).await.unwrap();
+        send.send(vec![0x40,0x40,0,10,0x1D,3,0,4,0,6]).await.unwrap();
+        send.send(IdentificationAccepted {}.encode()).await.unwrap();
+        run_identification(&mut link, &id, Transport::Wireless, &mut opt_in).await.unwrap();
+        assert!(!opt_in);
+        read.recv().await.unwrap();
+        assert_eq!(read.recv().await.unwrap(), original.encode());
+
+        wifi_probe::enable(true);
+        let task = tokio::spawn(run_session(link, Auth, id, dongle_ap(|| None), events,
+            VehicleFeed::quiet(), Some(generation)));
+        send.send(StartIdentification {}.encode()).await.unwrap();
+        let ident = IdentificationInformation::decode(&read.recv().await.unwrap()).unwrap();
+        assert!(ident.messages_sent_by_accessory.ends_with(&[0x57,0]));
+        assert!(ident.messages_received_from_accessory.ends_with(&[0x57,1]));
+        send.send(IdentificationAccepted {}.encode()).await.unwrap();
+        assert_eq!(rx.recv().await, Some(BringupEvent::Identified));
+        assert_eq!(wifi_probe::request(generation), -1);
+        send.send(AuthenticationSucceeded {}.encode()).await.unwrap();
+        assert_eq!(rx.recv().await, Some(BringupEvent::Authenticated));
+        assert_eq!(rx.recv().await, Some(BringupEvent::Subscribed));
+        for _ in subscriptions() { read.recv().await.unwrap(); }
+        let reply = WiFiInformation {
+            status: WiFiRequestStatus::Success,
+            ssid: Some("example".into()), passphrase: None,
+        }.encode();
+        for n in 0..2 {
+            let attempt = tokio::task::spawn_blocking(move || wifi_probe::request(generation));
+            let request = tokio::time::timeout(Duration::from_secs(2),read.recv()).await.unwrap().unwrap();
+            assert_eq!(request, RequestWiFiInformation {}.encode());
+            let busy = tokio::task::spawn_blocking(move || wifi_probe::request(generation));
+            assert_eq!(busy.await.unwrap(), -2);
+            if n==1 { wifi_probe::new_tunnel(); }
+            send.send(reply.clone()).await.unwrap();
+            assert_eq!(attempt.await.unwrap(), if n==0 {0} else {-3});
+        }
+        assert_eq!(wifi_probe::request(generation), -3);
+        wifi_probe::enable(false);
+        drop(send);
+        task.await.unwrap();
+        assert_eq!(rx.recv().await, Some(BringupEvent::Closed));
     }
 }

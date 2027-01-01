@@ -154,6 +154,7 @@ class VehicleUi extends Context {
  }
  static class IsgMemory {static String controls(Context c){return "";}}
  static class LocalWifiService {static void watch(Context c){throw new AssertionError();}}
+ void refreshInternet(){throw new AssertionError("Unexpected Wi-Fi refresh from vehicle settings");}
  static class BluetoothEqService {
   static final String TONE="tone";
   static void toneChanged(){throw new AssertionError();}

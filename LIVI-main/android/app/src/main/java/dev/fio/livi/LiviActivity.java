@@ -95,6 +95,7 @@ public class LiviActivity extends NativeActivity {
                 .putExtra("fps",getIntent().getIntExtra("fps",0))
                 .putExtra("skip_race_tone",getIntent().getBooleanExtra("skip_race_tone",false))
                 .putExtra("bt_on_open",getIntent().getBooleanExtra("bt_on_open",false))
+                .putExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE,getIntent().getBooleanExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE,false))
                 .putExtra("audio_route",getIntent().getStringExtra("audio_route")));
     }
 
@@ -256,9 +257,34 @@ public class LiviActivity extends NativeActivity {
         return super.dispatchTouchEvent(event);
     }
 
+    private static native void wifiProbeEnabled(boolean on);
+    private static native long wifiProbeSession();
+    private static native int wifiProbeRequest(long session);
+
+    private void wifiProbe(Intent i){
+        if(i.hasExtra("enabled")){
+            boolean enabled=i.getBooleanExtra("enabled",false);
+            getIntent().putExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE,enabled);
+            wifiProbeEnabled(enabled);
+            return;
+        }
+        android.os.ResultReceiver reply=i.getParcelableExtra("reply");
+        if(reply==null)return;
+        if(projectionKind!=1 || original || isFinishing() || isDestroyed()
+                || android.os.SystemClock.elapsedRealtime()>i.getLongExtra("expires",-1)){
+            reply.send(-6,null);return;
+        }
+        long session=wifiProbeSession();
+        new Thread(()->reply.send(wifiProbeRequest(session),null),"purragan-iap2-check").start();
+    }
+
     // Only the signed shell can request projection controls.
     private final BroadcastReceiver voicePause = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if(dev.univ.nyanui.NyanHome.WIFI_PROBE.equals(i.getAction())){
+                wifiProbe(i);
+                return;
+            }
             if(dev.univ.nyanui.NyanHome.CHATGPT.equals(i.getAction())){
                 chat(i.getBooleanExtra("dashboard",true));
                 return;
@@ -358,11 +384,13 @@ public class LiviActivity extends NativeActivity {
         if (externalMusic || "carplay".equals(route)) {
             applyOptions(true, !externalMusic);
         }
+        wifiProbeEnabled(getIntent().getBooleanExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE,false));
         super.onCreate(state);
         IntentFilter controls=new IntentFilter("dev.fio.livi.VOICE_PAUSE");
         controls.addAction(dev.univ.nyanui.NyanHome.CHATGPT);
         controls.addAction(dev.univ.nyanui.NyanHome.ANSWER_CALL);
         controls.addAction(dev.univ.nyanui.NyanHome.END_CALL);
+        controls.addAction(dev.univ.nyanui.NyanHome.WIFI_PROBE);
         registerReceiver(voicePause, controls,
                 "dev.fio.livi.NYAN_CONTROL", null);
         raceAudio = new RaceAudio(this, playing -> runOnUiThread(() -> {
@@ -434,6 +462,8 @@ public class LiviActivity extends NativeActivity {
         boolean changed = (original && !intent.getBooleanExtra("original_ui",false))
                 || getIntent().getIntExtra("dock",0) != intent.getIntExtra("dock",0)
                 || getIntent().getIntExtra("fps",0) != intent.getIntExtra("fps",0);
+        if(intent.hasExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE))
+            wifiProbeEnabled(intent.getBooleanExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE,false));
         setIntent(intent);
         if(resumed && hasWindowFocus())dev.univ.nyanui.OpeningResult.report(intent,true);
         boolean station = intent.getBooleanExtra("iphone_hotspot_test", false);

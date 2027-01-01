@@ -272,10 +272,11 @@ final class AdbProbe {
                                   int remote,String script) throws Exception {
         byte[] bytes=ascii(script+"\n");
         boolean voice=script.startsWith("# VOICE\n");
-        String dataHeader=script.startsWith("# NYAN_TIME\n")?"NYAN_TIME":
+        String dataHeader=script.startsWith("# NYAN_HAL\n")?"NYAN_HAL":
+                script.startsWith("# NYAN_TIME\n")?"NYAN_TIME":
                 script.startsWith("# NYAN_BT_EQ\n")?"NYAN_BT_EQ":
                 script.startsWith("# "+StockPreference.HEADER+"\n")?StockPreference.HEADER:null;
-        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(dataHeader!=null?4:45);
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos("NYAN_HAL".equals(dataHeader)?12:dataHeader!=null?4:45);
         int offset=0;
         boolean writable=true;
         ByteArrayOutputStream output=new ByteArrayOutputStream();

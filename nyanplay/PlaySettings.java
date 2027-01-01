@@ -91,6 +91,7 @@ public final class PlaySettings extends PhoneWindowActivity {
         boolean original=intent.getBooleanExtra("original_ui",false);
         int dock=p.getInt("dock",0),fps=p.getInt("fps",0);
         return intent.putExtra("audio_route",audioRoute(c)).putExtra("auto_wifi",join(c))
+                .putExtra(NyanHome.WIFI_PROBE,p.getBoolean(WifiTrial.FLAG,false))
                 .putExtra("bt_on_open",p.getBoolean("bt_on_open",false))
                 .putExtra("dock",original?dock:panel(dock)).putExtra("fps",original?fps:frameRate(fps));
     }
@@ -358,6 +359,10 @@ public final class PlaySettings extends PhoneWindowActivity {
         row.setOnClickListener(v->{
             control.toggle();
             store.edit().putBoolean(key,control.isChecked()).apply();
+            if(WifiTrial.FLAG.equals(key)){
+                WifiChecks.configure(this,control.isChecked());
+                refreshInternet();
+            }
             if("boot".equals(key)) LocalWifiService.watch(this);
             if(VoiceService.KEEP.equals(key)) VoiceService.memoryChanged();
             if(BluetoothEqService.TONE.equals(key)){
@@ -578,6 +583,47 @@ public final class PlaySettings extends PhoneWindowActivity {
         if(settingsActive)releases.resume();
     }
 
+    private WifiTrial trial;
+    private TextView halResult,halCheck,trialConnect,trialStop;
+    private LinearLayout trialSwitch;
+    private TextView phoneProbe,phoneResult,githubProbe,githubResult;
+
+    private void trialProfiles(){
+        if(LocalWifiService.isBusy() || !trial.enabled() || InternetSession.active(this))return;
+        background.post(()->{
+            try {
+                java.util.List<android.net.wifi.WifiConfiguration> saved=trial.profiles();
+                runOnUiThread(()->{
+                    if(!settingsActive || page!=INTERNET || !trial.enabled())return;
+                    LinearLayout choices=box(true);
+                    ScrollView scroll=new ScrollView(this);
+                    scroll.addView(choices);
+                    LinearLayout slot=box(true);
+                    slot.addView(scroll,-1,-1);
+                    NyanDialog dialog=new NyanDialog(this,"Выберите сохранённую сеть iPhone",
+                            saved.isEmpty()?"Сначала сохраните сеть через обычное подключение и вернитесь в CarPlay.":
+                            "На стоянке нажмите на сеть для запуска. Возможен обрыв CarPlay.",slot);
+                    for(android.net.wifi.WifiConfiguration c:saved){
+                        add(choices,Glass.button(screen,c.SSID,false,()->{
+                            dialog.dismiss();
+                            if(trial.enabled() && !trial.owned() && !InternetSession.active(this))
+                                runTrial(()->trial.connect(c));
+                        }),72,10);
+                    }
+                    dialog.action("Отмена",false,dialog::dismiss);
+                    dialog.show();
+                });
+            }catch(RuntimeException e){
+                runOnUiThread(()->Toast.makeText(this,"Не удалось получить сохранённые сети",Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void runTrial(Runnable operation){
+        if(!LocalWifiService.trial(operation))Toast.makeText(this,"Дождитесь завершения операции Wi-Fi",Toast.LENGTH_SHORT).show();
+        refreshInternet();
+    }
+
     void connectForUpdates(){
         if(!updatesVisible() || installingInternet || releases.installing)return;
         tabs[INTERNET].performClick();
@@ -590,6 +636,29 @@ public final class PlaySettings extends PhoneWindowActivity {
         add(list,internetConnect,76,24);
         internetReturn=Glass.button(screen,"Вернуться в CarPlay",false,()->InternetSession.request(this,false,true));
         add(list,internetReturn,72,12);
+        section("Интернет во время CarPlay");
+        trial=new WifiTrial(this);
+        halCheck=Glass.button(screen,"Проверить Wi-Fi HAL",false,this::checkHal);
+        add(list,halCheck,72,12);
+        halResult=note(WifiTrial.message());
+        trialSwitch=toggle("Эксперимент AP + STA",WifiTrial.FLAG,false);
+        note("Тест на стоянке. Возможен обрыв CarPlay. На iPhone заранее включите «Разрешать другим». ГУ попробует войти в сохранённую сеть без открытия настроек iPhone. Разбудить точку через Instant Hotspot она не может.");
+        phoneProbe=Glass.button(screen,"Запросить Wi-Fi у iPhone · iAP2",false,()->{
+            if(trial.enabled() && !LocalWifiService.isBusy())WifiChecks.request(this);
+            refreshInternet();
+        });
+        add(list,phoneProbe,72,12);
+        phoneResult=note("");
+        trialConnect=Glass.button(screen,"Выбрать сеть для теста",true,this::trialProfiles);
+        add(list,trialConnect,72,12);
+        githubProbe=Glass.button(screen,"Проверить интернет · GitHub",false,()->{
+            if(trial.enabled() && !LocalWifiService.isBusy())WifiChecks.github(this);
+            refreshInternet();
+        });
+        add(list,githubProbe,72,12);
+        githubResult=note("");
+        trialStop=Glass.button(screen,"Завершить тест и выключить клиент Wi-Fi",false,()->runTrial(()->trial.stop("Тест завершён.")));
+        add(list,trialStop,72,12);
         section("Если iPhone не виден");
         note("Откройте на iPhone «Настройки → Режим модема», включите «Разрешать другим» и оставьте экран открытым до подключения.");
         note("Если сеть не появилась, попробуйте «Максимальную совместимость». При смене диапазона другие устройства могут потерять связь.");
@@ -601,12 +670,34 @@ public final class PlaySettings extends PhoneWindowActivity {
         if(releases!=null && request==UpdatePanel.INSTALL)releases.result(result);
     }
 
+    private void checkHal(){runTrial(trial::inspect);}
+
     private void refreshInternet(){
         boolean held=InternetSession.active(this),busy=saving || LocalWifiService.isBusy() || (releases!=null && releases.installing);
+        boolean owned=trial.owned() && !held;
+        putText(halResult,WifiTrial.message());
+        halCheck.setEnabled(!busy && !installingInternet);
+        boolean active=trial.enabled();
+        int visibility=active?View.VISIBLE:View.GONE;
+        phoneProbe.setVisibility(visibility);
+        phoneResult.setVisibility(visibility);
+        githubProbe.setVisibility(visibility);
+        githubResult.setVisibility(visibility);
+        if(active){
+            putText(phoneResult,WifiChecks.phone);
+            putText(githubResult,WifiChecks.github);
+            phoneProbe.setEnabled(!held && !busy && !installingInternet && !WifiChecks.waiting());
+            githubProbe.setEnabled(!busy && !installingInternet && !WifiChecks.checking);
+        }
+        trialSwitch.setEnabled(!busy && !installingInternet && !owned && (!active || !WifiChecks.checking));
+        trialConnect.setVisibility(trial.enabled() && !owned && !held?View.VISIBLE:View.GONE);
+        trialConnect.setEnabled(!busy && !installingInternet);
+        trialStop.setVisibility(owned?View.VISIBLE:View.GONE);
+        trialStop.setEnabled(!busy && !installingInternet);
         internetReturn.setVisibility(held?View.VISIBLE:View.GONE);
         internetReturn.setEnabled(!busy && !installingInternet);
         internetReturn.setAlpha(internetReturn.isEnabled()?1f:.5f);
-        internetConnect.setEnabled(!busy && !installingInternet);
+        internetConnect.setEnabled(!busy && !installingInternet && !owned);
         internetConnect.setAlpha(internetConnect.isEnabled()?1f:.6f);
         putText(internetConnect,installingInternet?"Подготавливаем…":LocalWifiService.internetSwitching()?"Переключаем Wi-Fi…":held?"Переподключиться":"Подключиться к iPhone");
         putText(internetHint,held && InternetSession.ready(this)?"CarPlay приостановлен. Можно подключиться к сохранённой точке или выбрать другую сеть.":held?InternetSession.status(this):"ГУ временно отключит CarPlay и подключится к сохранённой сети. При первом подключении выберите точку и введите пароль.");
@@ -614,6 +705,9 @@ public final class PlaySettings extends PhoneWindowActivity {
     }
 
     private void connectInternet() {
+        if(trial.owned() && !InternetSession.active(this)){
+            Toast.makeText(this,"Сначала завершите тест AP + STA",Toast.LENGTH_LONG).show();return;
+        }
         if(LocalWifiService.isBusy() || saving || (releases!=null && releases.installing))return;
         withReceiver(()->{
             if(InternetSession.ready(this) && !MainActivity.hotspot())InternetSession.open(this);

@@ -30,6 +30,7 @@ pub mod shared_sock;
 pub mod state;
 pub mod vehicle;
 pub mod wifi_ap;
+pub mod wifi_probe;
 #[cfg(all(target_os = "linux", feature = "nm"))]
 pub mod wifi_client;
 

@@ -171,7 +171,17 @@ public final class LocalWifiService extends Service {
         return count==prefs.getInt("startup_count",-2)?prefs.getString("startup_status","Нет данных"):
                 "Для этой загрузки нет отметки о запуске";
     }
-    static boolean isBusy() {return running || queued || internetSwitching;}
+    private static volatile boolean trialBusy;
+    static boolean isBusy() {return running || queued || internetSwitching || trialBusy;}
+    static synchronized boolean trial(Runnable work){
+        if(isBusy())return false;
+        trialBusy=true;
+        networkWorker.execute(()->{
+            try{work.run();}
+            finally{trialBusy=false;}
+        });
+        return true;
+    }
 
     static void check(Context context) {check(context,false);}
     static void refreshState(Context context) {check(context,true);}
@@ -337,8 +347,10 @@ public final class LocalWifiService extends Service {
         boolean watch=intent==null || (!network && intent.getBooleanExtra("watch",false));
         if(watch && watching)showWatch();
         else foreground("Подготовка точки Wi-Fi");
+        if(trialBusy && !watch){stopIdle(id);return START_STICKY;}
         if(network) {
             internet(intent,id);
+            if(InternetSession.active(this))WifiTrial.release(startupPreferences);
             return START_STICKY;
         }
         if(watch) {
