@@ -67,6 +67,20 @@ class ReleaseGate(unittest.TestCase):
             ci.plan(MAIN, 'release')
         self.voice.assert_not_called()
 
+    def test_verify_signing_is_manual_and_checks_main_and_environment(self):
+        with self.assertRaises(RuntimeError):
+            ci.plan(MAIN, 'verify-signing')
+        with patch.dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch'):
+            self.latest.update(tag_name='v1.15.10', body='Сборка Android 101')
+            self.assertEqual(ci.plan(MAIN, 'verify-signing'), 'verify-signing')
+            with patch.dict(os.environ, GITHUB_REF='refs/heads/feature/dev'), self.assertRaises(RuntimeError):
+                ci.plan(MAIN, 'verify-signing')
+            self.rules['total_count'] = 0
+            with self.assertRaises(RuntimeError):
+                ci.plan(MAIN, 'verify-signing')
+        self.voice.assert_not_called()
+        self.notes.assert_not_called()
+
     def test_tag_named_main_is_not_a_branch(self):
         for rule in [dict(type='branch', name='*'), dict(type='tag', name='main'), dict(name='main')]:
             self.rules['branch_policies'] = [rule]
@@ -98,6 +112,11 @@ class ReleaseGate(unittest.TestCase):
         self.assertNotIn('secrets.', before + publish)
         self.assertEqual(sign.count('secrets.'), 2)
         self.assertIn('environment: purragan-release-signing', sign)
+        self.assertIn('ci_release.py before-sign "$MODE"', sign)
+        self.assertIn('ci_sign.py "$MODE"', sign)
+        self.assertIn("needs.plan.outputs.mode == 'verify-signing'", sign)
+        self.assertIn("if: needs.plan.outputs.mode == 'release'", sign.split('uses: actions/upload-artifact')[1])
+        self.assertIn("if: needs.plan.outputs.mode == 'release'", publish.split('permissions:')[0])
         self.assertIn('contents: write', publish)
         self.assertNotIn('contents: write', before + sign)
 

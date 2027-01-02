@@ -1,4 +1,5 @@
 """Re-sign a tested dev APK and its receiver. No build scripts or secret files."""
+import argparse
 import base64
 import hashlib
 import os
@@ -109,13 +110,20 @@ def resign(dev, output, key, password, cert):
         verify_pair(signed, folder, cert)
         before[RECEIVER] = hashlib.sha256(receiver.read_bytes()).digest()
         require(entries(signed) == before, 'Shell payload or embedded receiver changed')
-        output.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copyfile(signed, output)
+        if output is not None:
+            output.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(signed, output)
 
 
 if __name__ == '__main__':
     os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('mode', choices=['release', 'verify-signing'])
+    mode = parser.parse_args().mode
+    output = Path('signed/Purragan.apk') if mode == 'release' else None
     store = os.environ.pop('PURRAGAN_KEYSTORE_BASE64')
     password = os.environ.pop('PURRAGAN_KEYSTORE_PASSWORD')
     key = base64.b64decode(''.join(store.split()), validate=True)
-    resign(Path('input/Purragan.apk'), Path('signed/Purragan.apk'), key, password, expected()[2])
+    app, receiver, cert = expected()
+    resign(Path('input/Purragan.apk'), output, key, password, cert)
+    print(f"Verified {app['name']} and {receiver['name']} certificate SHA-256: {cert}")

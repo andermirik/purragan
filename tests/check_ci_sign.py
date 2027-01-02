@@ -32,15 +32,17 @@ with tempfile.TemporaryDirectory() as work:
     for name in ['nyanplay/AndroidManifest.xml', 'nyanplay/ReceiverInstaller.java', 'ci_sign.py']:
         shutil.copyfile(root/name, folder/name)
 
-    def attempt(expected, success):
+    def attempt(mode, expected, success):
         (folder/'release.py').write_text(f'CERT = "{expected}"\n')
-        p = subprocess.run([sys.executable, '-I', '-B', 'ci_sign.py'], cwd=folder, env=env, capture_output=True)
+        p = subprocess.run([sys.executable, '-I', '-B', 'ci_sign.py', mode], cwd=folder, env=env, capture_output=True)
         for key in ('PURRAGAN_KEYSTORE_BASE64', 'PURRAGAN_KEYSTORE_PASSWORD'):
             assert env[key].encode() not in p.stderr + p.stdout
         assert (p.returncode == 0) == success
-        assert (folder/'signed/Purragan.apk').exists() == success
+        assert (digest.encode() in p.stdout) == success
+        assert (folder/'signed/Purragan.apk').exists() == (success and mode == 'release')
 
-    attempt('0'*64, False)
-    attempt(digest, True)
+    for mode in ('verify-signing', 'release'):
+        attempt(mode, '0'*64, False)
+        attempt(mode, digest, True)
     ci_sign.verify_pair(folder/'signed/Purragan.apk', folder, digest)
     print('OK rejected wrong certificate, re-signed and verified receiver and shell with disposable key')

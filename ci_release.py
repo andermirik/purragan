@@ -70,10 +70,10 @@ def has_tag(tag, commit):
 
 def plan(commit, mode):
     check_main(commit)
-    if mode == 'dev':
-        require(os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch', 'Dev builds are manual')
+    if mode in ('dev', 'verify-signing'):
+        require(os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch', 'Test builds are manual')
         check_environment()
-        return 'dev'
+        return mode
     require(mode == 'release', 'Invalid build mode')
     app, _, _ = ci_sign.expected()
     name = app['versionName']
@@ -106,12 +106,12 @@ def publish(commit, apk):
 if __name__ == '__main__':
     phase = sys.argv[1]
     commit = os.environ['GITHUB_SHA']
-    mode = plan(commit, sys.argv[2] if phase == 'plan' else 'release')
+    mode = plan(commit, sys.argv[2] if phase in ('plan', 'before-sign') else 'release')
     if phase == 'plan':
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             print(f'mode={mode}', file=output)
     elif phase == 'before-sign':
-        require(mode == 'release', 'Signing is no longer needed')
+        require(mode in ('release', 'verify-signing'), 'Signing is not allowed')
     elif phase == 'publish':
         if mode == 'release':
             publish(commit, Path('signed/Purragan.apk'))
