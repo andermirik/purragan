@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-tools = Path('/opt/homebrew/opt/openjdk/bin')
 home=(root.parent/'shared/NyanHome.java').read_text()
 phone_windows=home[home.index("    public static void phoneWindows("):home.index("\n    }",home.index("    public static void phoneWindows("))+6]
 sources = {
@@ -286,7 +285,7 @@ with TemporaryDirectory() as directory:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
         paths.append(path)
-    subprocess.run([tools / 'javac', '-d', folder, root / 'PhoneWindowService.java', *paths], check=True)
+    subprocess.run(['javac', '-d', folder, root / 'PhoneWindowService.java', *paths], check=True)
     fake=folder/'settings'
     state=folder/'setting-value'
     fake.write_text("""#!/usr/bin/env python3
@@ -309,4 +308,4 @@ else:raise AssertionError(a)
 """)
     fake.chmod(0o755)
     import os
-    subprocess.run([tools / 'java', '-ea', '-DfakeSettings='+str(fake),'-DfakeState='+str(state),'-cp', folder, 'dev.univ.nyanplay.PriorityTest'],env=dict(os.environ,FAKE_BT_STATE=str(state)),check=True)
+    subprocess.run(['java', '-ea', '-DfakeSettings='+str(fake),'-DfakeState='+str(state),'-cp', folder, 'dev.univ.nyanplay.PriorityTest'],env=dict(os.environ,FAKE_BT_STATE=str(state)),check=True)

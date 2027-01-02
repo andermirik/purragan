@@ -181,13 +181,12 @@ with TemporaryDirectory() as temporary:
         path.write_text(source)
         files.append(path)
     classes = folder / 'classes'
-    javac = Path('/opt/homebrew/opt/openjdk/bin/javac')
-    subprocess.run([javac, '--release', '8', '-d', classes, *files,
+    subprocess.run(['javac', '--release', '8', '-d', classes, *files,
                     root / 'CarServiceAdapter.java', root / 'CarBrokerService.java'], check=True)
     state = folder / 'private'
     state.mkdir()
-    subprocess.run([javac.with_name('java'), '-ea', '-cp', classes,
+    subprocess.run(['java', '-ea', '-cp', classes,
                     'dev.univ.nyanplay.AdapterTest', state], check=True)
     (classes / 'android/car').rename(folder / 'optional-car-library')
-    subprocess.run([javac.with_name('java'), '-ea', '-cp', classes,
+    subprocess.run(['java', '-ea', '-cp', classes,
                     'dev.univ.nyanplay.OptionalTest', state], check=True)

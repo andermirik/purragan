@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-tools = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
 'android/content/Context.java': '''package android.content;
 public class Context {public Context getApplicationContext(){return this;}}''',
@@ -482,7 +481,7 @@ with TemporaryDirectory() as directory:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
         paths.append(path)
-    subprocess.run([tools / 'javac', '--release', '8', '-Xlint:-options', '-d', folder,
+    subprocess.run(['javac', '--release', '8', '-Xlint:-options', '-d', folder,
                     *paths, root / 'SprintSpeed.java', root / 'TelemetryFeed.java', root / 'SprintTelemetry.java'], check=True)
-    subprocess.run([tools / 'java', '-ea', '-cp', folder, 'dev.univ.nyanplay.SprintSpeedTest'],
+    subprocess.run(['java', '-ea', '-cp', folder, 'dev.univ.nyanplay.SprintSpeedTest'],
                    check=True, timeout=30)

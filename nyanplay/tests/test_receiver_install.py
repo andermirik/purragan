@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-tools = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
 'android/content/pm/Signature': '''public final class Signature {
  private final String value;
@@ -186,7 +185,7 @@ with TemporaryDirectory() as temporary:
         path = folder / (name + '.java')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('package ' + name.rsplit('/', 1)[0].replace('/', '.') + ';\n' + body)
-    subprocess.run([tools / 'javac', '-encoding', 'UTF-8', '-d', folder,
+    subprocess.run(['javac', '-encoding', 'UTF-8', '-d', folder,
                     *folder.rglob('*.java'), root / 'ReceiverInstaller.java'], check=True)
-    subprocess.run([tools / 'java', '-ea', '-cp', folder, 'dev.univ.nyanplay.InstallTest', folder],
+    subprocess.run(['java', '-ea', '-cp', folder, 'dev.univ.nyanplay.InstallTest', folder],
                    check=True, timeout=15)

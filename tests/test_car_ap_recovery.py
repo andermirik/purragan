@@ -129,5 +129,5 @@ with TemporaryDirectory() as d:
  for name,body in files.items():
   path=folder/(name+'.java');path.parent.mkdir(parents=True,exist_ok=True)
   path.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
- subprocess.run(['/opt/homebrew/opt/openjdk/bin/javac','-d',folder,*folder.rglob('*.java')],check=True)
- subprocess.run(['/opt/homebrew/opt/openjdk/bin/java','-ea','-cp',folder,'dev.fio.livi.CarRecoveryTest'],check=True)
+ subprocess.run(['javac','-d',folder,*folder.rglob('*.java')],check=True)
+ subprocess.run(['java','-ea','-cp',folder,'dev.fio.livi.CarRecoveryTest'],check=True)

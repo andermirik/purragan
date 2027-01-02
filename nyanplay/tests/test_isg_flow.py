@@ -110,6 +110,5 @@ with TemporaryDirectory() as d:
  paths=[]
  for name,text in files.items():
   path=folder/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(text);paths.append(path)
- tools=Path('/opt/homebrew/opt/openjdk/bin')
- subprocess.run([tools/'javac','--release','8','-d',folder,*paths,root/'IsgPolicy.java'],check=True)
- subprocess.run([tools/'java','-ea','-cp',folder,'dev.univ.nyanplay.IsgFlowTest'],check=True)
+ subprocess.run(['javac','--release','8','-d',folder,*paths,root/'IsgPolicy.java'],check=True)
+ subprocess.run(['java','-ea','-cp',folder,'dev.univ.nyanplay.IsgFlowTest'],check=True)

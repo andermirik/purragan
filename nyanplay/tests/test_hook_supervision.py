@@ -70,6 +70,5 @@ public class SupervisorTest {
 # The production runnable refers to Log, not an Android service API.
 with TemporaryDirectory() as d:
  p=Path(d)/'SupervisorTest.java';p.write_text(fixture)
- java=Path('/opt/homebrew/opt/openjdk/bin')
- subprocess.run([java/'javac','-d',d,p],check=True)
- subprocess.run([java/'java','-ea','-cp',d,'dev.univ.nyanplay.SupervisorTest'],check=True)
+ subprocess.run(['javac','-d',d,p],check=True)
+ subprocess.run(['java','-ea','-cp',d,'dev.univ.nyanplay.SupervisorTest'],check=True)

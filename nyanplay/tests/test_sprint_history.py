@@ -101,6 +101,5 @@ with TemporaryDirectory() as temporary:
     folder = Path(temporary)
     fixture = folder / 'HistoryTest.java'
     fixture.write_text(source)
-    java = Path('/opt/homebrew/opt/openjdk/bin')
-    subprocess.run([java / 'javac', '-d', folder, root / 'Sprint.java', root / 'SprintReadout.java', fixture], check=True)
-    subprocess.run([java / 'java', '-ea', '-cp', folder, 'dev.univ.nyanplay.HistoryTest'], check=True)
+    subprocess.run(['javac', '-d', folder, root / 'Sprint.java', root / 'SprintReadout.java', fixture], check=True)
+    subprocess.run(['java', '-ea', '-cp', folder, 'dev.univ.nyanplay.HistoryTest'], check=True)

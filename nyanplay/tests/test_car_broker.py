@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-jdk = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
     'android/os/RemoteException': 'public class RemoteException extends Exception {public RemoteException(String s){super(s);}}',
     'android/os/IInterface': 'public interface IInterface {}',
@@ -248,5 +247,5 @@ with TemporaryDirectory() as directory:
     fixture = base / source.name
     fixture.write_text(source.read_text().replace('/data/local/tmp/nyanplay-hook/control/car-token', str(base / 'car-token')))
     source = fixture
-    subprocess.run([jdk / 'javac', '--release', '8', '-d', base, *sources, source], check=True)
-    subprocess.run([jdk / 'java', '-ea', '-cp', base, 'dev.univ.nyanplay.car.BrokerTest', base / 'car-token'], check=True)
+    subprocess.run(['javac', '--release', '8', '-d', base, *sources, source], check=True)
+    subprocess.run(['java', '-ea', '-cp', base, 'dev.univ.nyanplay.car.BrokerTest', base / 'car-token'], check=True)

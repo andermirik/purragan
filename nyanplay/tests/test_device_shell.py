@@ -4,7 +4,6 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
-tools = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
     'android/content/Context': 'public class Context {}',
     'android/util/Log': 'public class Log { public static int w(String tag,String message){return 0;} }',
@@ -74,5 +73,5 @@ with TemporaryDirectory() as temporary:
         path = directory / (name + '.java')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('package ' + name.rsplit('/', 1)[0].replace('/', '.') + ';\n' + body)
-    subprocess.run([tools / 'javac', '-d', directory, *directory.rglob('*.java'), root / 'DeviceShell.java'], check=True)
-    subprocess.run([tools / 'java', '-ea', '-cp', directory, 'dev.univ.nyanplay.DeviceShellTest'], check=True)
+    subprocess.run(['javac', '-d', directory, *directory.rglob('*.java'), root / 'DeviceShell.java'], check=True)
+    subprocess.run(['java', '-ea', '-cp', directory, 'dev.univ.nyanplay.DeviceShellTest'], check=True)

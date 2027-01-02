@@ -5,7 +5,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-tools = Path('/opt/homebrew/opt/openjdk/bin')
 # Reuse the SDK/queue/session doubles without executing the other test module
 # or including its Sprint stand-in. Both production classes compile unchanged.
 tree = ast.parse((root / 'tests/test_sprint_speed.py').read_text())
@@ -168,7 +167,7 @@ with TemporaryDirectory() as directory:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
         paths.append(path)
-    subprocess.run([tools / 'javac', '--release', '8', '-Xlint:-options', '-d', folder,
+    subprocess.run(['javac', '--release', '8', '-Xlint:-options', '-d', folder,
                     *paths, root / 'SprintSpeed.java', root / 'Sprint.java'], check=True)
-    subprocess.run([tools / 'java', '-ea', '-cp', folder, 'dev.univ.nyanplay.SprintFlowTest'],
+    subprocess.run(['java', '-ea', '-cp', folder, 'dev.univ.nyanplay.SprintFlowTest'],
                    check=True, timeout=30)

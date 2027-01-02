@@ -1,11 +1,11 @@
 """Exercise real menu navigation and receiver host-UI dispatch without a vehicle."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-jar = root.parents[1] / 'carplay-test/build/android-9/android.jar'
-java = Path('/opt/homebrew/opt/openjdk/bin')
+jar = os.environ["ANDROID_28"]
 source = (root.parent/'LIVI-main/android/app/src/main/java/dev/fio/livi/LiviActivity.java').read_text()
 start = source.index('    private void openCarPlaySettings(String failure) {')
 end = source.index('\n    private void updateHome()', start)
@@ -251,5 +251,5 @@ with tempfile.TemporaryDirectory() as temporary:
         path.write_text(text)
         paths.append(path)
     cp=':'.join(map(str,[directory,root/'build/classes',jar]))
-    subprocess.run([java/'javac','-cp',cp,'-d',directory,*paths],check=True)
-    subprocess.run([java/'java','-ea','-cp',cp,'dev.univ.nyanplay.MenuTest'],check=True)
+    subprocess.run(['javac','-cp',cp,'-d',directory,*paths],check=True)
+    subprocess.run(['java','-ea','-cp',cp,'dev.univ.nyanplay.MenuTest'],check=True)

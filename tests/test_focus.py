@@ -1,4 +1,5 @@
 """Run LiviMedia against deterministic audio focus and media session doubles."""
+import os
 from pathlib import Path
 import tempfile,subprocess
 root=Path(__file__).resolve().parents[1]
@@ -167,9 +168,8 @@ with tempfile.TemporaryDirectory() as d:
   p=Path(d)/(k+'.java')
   p.parent.mkdir(parents=True,exist_ok=True)
   p.write_text('package '+k.rsplit('/',1)[0].replace('/','.')+';\n'+v)
- java=Path('/opt/homebrew/opt/openjdk/bin')
  src=root/'LIVI-main/android/app/src/main/java/dev/fio/livi'
- jar=root/'toolchain/android/platforms/android-36/android.jar'
- subprocess.run([java/'javac','-cp',jar,'-d',d,*Path(d).rglob('*.java'),src/'LiviMedia.java',src/'AssistantDuck.java',src/'ShortPlayback.java',root/'tests/PlaybackTest.java'],check=True)
+ jar=os.environ["ANDROID_36"]
+ subprocess.run(['javac','-cp',jar,'-d',d,*Path(d).rglob('*.java'),src/'LiviMedia.java',src/'AssistantDuck.java',src/'ShortPlayback.java',root/'tests/PlaybackTest.java'],check=True)
  for name in ['FocusTest','PlaybackTest','DuckTest']:
-  subprocess.run([java/'java','-ea','-cp',d+':'+str(jar),'dev.fio.livi.'+name],check=True)
+  subprocess.run(['java','-ea','-cp',d+':'+str(jar),'dev.fio.livi.'+name],check=True)

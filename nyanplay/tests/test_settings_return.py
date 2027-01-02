@@ -4,8 +4,7 @@ from tempfile import TemporaryDirectory
 import subprocess, os
 
 root=Path(__file__).resolve().parents[1]
-tools=Path('/opt/homebrew/opt/openjdk/bin')
-jar=root.parents[1]/'carplay-test/build/android-9/android.jar'
+jar=os.environ["ANDROID_28"]
 files={
 'dev/univ/nyanplay/InternetSession':'class InternetSession {static boolean held;static boolean active(android.content.Context c){return held;}}',
 'android/content/Intent':'''
@@ -141,5 +140,5 @@ with TemporaryDirectory() as tmp:
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
     cp=os.pathsep.join(map(str,[folder,root/'build/classes',jar]))
-    subprocess.run([tools/'javac','-cp',cp,'-d',folder,*folder.rglob('*.java')],check=True)
-    subprocess.run([tools/'java','-ea','-cp',cp,'dev.univ.nyanplay.ReturnTest'],check=True)
+    subprocess.run(['javac','-cp',cp,'-d',folder,*folder.rglob('*.java')],check=True)
+    subprocess.run(['java','-ea','-cp',cp,'dev.univ.nyanplay.ReturnTest'],check=True)

@@ -5,7 +5,6 @@ import subprocess
 
 root=Path(__file__).resolve().parents[1]
 src=root/'LIVI-main/android/app/src/main/java/dev/fio/livi'
-java=Path('/opt/homebrew/opt/openjdk/bin')
 
 def method(source, signature):
     start=source.index(signature)
@@ -197,6 +196,6 @@ with TemporaryDirectory() as d:
         p=Path(d)/(name+'.java')
         p.parent.mkdir(parents=True,exist_ok=True)
         p.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
-    subprocess.run([java/'javac','-d',d,*Path(d).rglob('*.java'),src/'WheelVolume.java',root/'nyanplay/PhoneKey.java'],check=True)
-    subprocess.run([java/'java','-ea','-cp',d,'dev.univ.nyanplay.PhoneTest'],check=True)
-    subprocess.run([java/'java','-ea','-cp',d,'dev.fio.livi.WheelKeysTest'],check=True)
+    subprocess.run(['javac','-d',d,*Path(d).rglob('*.java'),src/'WheelVolume.java',root/'nyanplay/PhoneKey.java'],check=True)
+    subprocess.run(['java','-ea','-cp',d,'dev.univ.nyanplay.PhoneTest'],check=True)
+    subprocess.run(['java','-ea','-cp',d,'dev.fio.livi.WheelKeysTest'],check=True)

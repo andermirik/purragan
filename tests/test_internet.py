@@ -5,7 +5,6 @@ import subprocess
 
 root=Path(__file__).resolve().parents[1]
 src=root/'LIVI-main/android/app/src/main/java/dev/fio/livi'
-jdk=Path('/opt/homebrew/opt/openjdk/bin')
 s=(src/'PhoneNetwork.java').read_text()
 a=s.index('    static Network internetNetwork(')
 b=s.index('    static void detach()',a)
@@ -110,5 +109,5 @@ with TemporaryDirectory() as d:
            'dev/fio/livi/InternetProbe.java':(src/'InternetProbe.java').read_text()}
     for name,value in files.items():
         path=tmp/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(value)
-    subprocess.run([jdk/'javac','-d',d,*[str(tmp/p) for p in files]],check=True)
-    subprocess.run([jdk/'java','-ea','-cp',d,'dev.fio.livi.InternetTest'],check=True)
+    subprocess.run(['javac','-d',d,*[str(tmp/p) for p in files]],check=True)
+    subprocess.run(['java','-ea','-cp',d,'dev.fio.livi.InternetTest'],check=True)

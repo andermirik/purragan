@@ -1,4 +1,5 @@
 """Exercise the CarPlay network action with real NetworkUi states and Android view doubles."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -62,6 +63,6 @@ with tempfile.TemporaryDirectory() as temp:
     tmp=Path(temp)
     file=tmp/'NetworkButtonTest.java'
     file.write_text(java)
-    cp=f"{tmp}:{root}/build/classes:{root}/../../carplay-test/build/android-9/android.jar"
+    cp=f"{tmp}:{root}/build/classes:{os.environ['ANDROID_28']}"
     subprocess.run(['javac','-cp',cp,'-d',tmp,file],check=True)
     subprocess.run(['java','-ea','-cp',cp,'dev.univ.nyanplay.NetworkButtonTest'],check=True)

@@ -51,6 +51,5 @@ with TemporaryDirectory() as d:
  paths=[]
  for name,text in files.items():
   p=Path(d)/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text);paths.append(p)
- java=Path('/opt/homebrew/opt/openjdk/bin')
- subprocess.run([java/'javac','-d',d,*paths],check=True)
- subprocess.run([java/'java','-ea','-cp',d,'dev.fio.livi.BindingTest'],check=True)
+ subprocess.run(['javac','-d',d,*paths],check=True)
+ subprocess.run(['java','-ea','-cp',d,'dev.fio.livi.BindingTest'],check=True)

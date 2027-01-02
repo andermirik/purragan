@@ -5,7 +5,6 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 src = root.parent/'LIVI-main/android/app/src/main/java/dev/fio/livi'
-java = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
 'android/content/SharedPreferences': '''
 public class SharedPreferences {
@@ -381,6 +380,6 @@ with TemporaryDirectory() as folder:
         path = tmp/(name+'.java')
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
-    subprocess.run([java/'javac','-d',tmp,*tmp.rglob('*.java'),src/'PhoneWifi.java',root/'BootReceiver.java',root.parent/'shared/OpeningResult.java'],check=True)
+    subprocess.run(['javac','-d',tmp,*tmp.rglob('*.java'),src/'PhoneWifi.java',root/'BootReceiver.java',root.parent/'shared/OpeningResult.java'],check=True)
     for test in ['dev.fio.livi.SelectionTest','dev.univ.nyanplay.BootTest']:
-        subprocess.run([java/'java','-ea','-cp',tmp,test],check=True)
+        subprocess.run(['java','-ea','-cp',tmp,test],check=True)

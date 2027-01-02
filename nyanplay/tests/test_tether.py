@@ -2,11 +2,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
-import os
 
 root = Path(__file__).resolve().parents[1]
-env = dict(os.environ, JAVA_HOME='/opt/homebrew/opt/openjdk')
-env['PATH'] = env['JAVA_HOME']+'/bin:'+env['PATH']
 files = {
 'android/os/Handler.java': 'package android.os; public class Handler {}',
 'android/net/Network.java': 'package android.net; public class Network {}',
@@ -68,5 +65,5 @@ with TemporaryDirectory() as temp:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
     subprocess.run(['javac','--release','8','-d',temp,*files,str(root/'TetherRequest.java')],
-                   cwd=temp,check=True,env=env)
-    subprocess.run(['java','-ea','-cp',temp,'dev.univ.nyanplay.Check'],check=True,env=env)
+                   cwd=temp,check=True)
+    subprocess.run(['java','-ea','-cp',temp,'dev.univ.nyanplay.Check'],check=True)

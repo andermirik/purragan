@@ -1,5 +1,6 @@
 """Run VoiceAudio against deterministic focus, call and recorder state changes."""
 import subprocess
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -483,6 +484,6 @@ with TemporaryDirectory() as work:
     for name, body in stubs.items():
         package, cls = name.rsplit('.', 1)
         Path(work, cls+'.java').write_text('package '+package+';\n'+body)
-    jar = '../../carplay-test/build/android-9/android.jar'
+    jar = os.environ["ANDROID_28"]
     subprocess.run(['javac', '-cp', jar, '-d', work, 'VoiceAudio.java','VoiceOutput.java','compile-only/car/CarAudioManager.java', 'VoiceAsrEndpoint.java', 'MicInput.java','MicSession.java','MicMeter.java', *Path(work).glob('*.java')], check=True)
     subprocess.run(['java', '-ea', '-cp', work+':'+jar, 'dev.univ.nyanplay.AudioTest'], check=True)

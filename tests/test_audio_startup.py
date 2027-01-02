@@ -1,4 +1,5 @@
 """Exercise OEM audio startup recovery with the production Java controllers."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -906,11 +907,10 @@ with tempfile.TemporaryDirectory() as directory:
         path = temp / (name + '.java')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('package ' + name.rsplit('/', 1)[0].replace('/', '.') + ';\n' + body)
-    java = Path('/opt/homebrew/opt/openjdk/bin')
     src = root / 'LIVI-main/android/app/src/main/java/dev/fio/livi'
-    jar = root / 'toolchain/android/platforms/android-36/android.jar'
-    subprocess.run([java / 'javac', '-cp', jar, '-d', temp, *temp.rglob('*.java'),
+    jar = os.environ["ANDROID_36"]
+    subprocess.run(['javac', '-cp', jar, '-d', temp, *temp.rglob('*.java'),
                     root / 'nyanplay/StockPreference.java',root / 'nyanplay/StockSourceBinder.java',
                     root / 'shared/StockSource.java',src / 'RaceAudio.java', src / 'RaceResume.java', src / 'ChanganAudio.java', src / 'StockPlayer.java', src / 'StockTrack.java'], check=True)
     for test in ('dev.univ.nyanplay.SourceTest','dev.fio.livi.AudioStartupTest'):
-        subprocess.run([java / 'java', '-ea', '-cp', str(temp) + ':' + str(jar), test], check=True)
+        subprocess.run(['java', '-ea', '-cp', str(temp) + ':' + str(jar), test], check=True)

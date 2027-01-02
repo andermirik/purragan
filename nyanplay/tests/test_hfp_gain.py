@@ -3,7 +3,6 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 root=Path(__file__).resolve().parents[1]
-tools=Path('/opt/homebrew/opt/openjdk/bin')
 with TemporaryDirectory() as d:
     folder=Path(d)
     source=folder/'Script.java'
@@ -13,11 +12,11 @@ public class Script {
   System.out.print(MicControls.gainCommand(args[0].equals("open"),Integer.parseInt(args[1]),args[0].equals("disable")));
  }
 }''')
-    subprocess.run([tools/'javac','-d',d,root/'MicControls.java',source],check=True)
+    subprocess.run(['javac','-d',d,root/'MicControls.java',source],check=True)
     def run(op,mask,active,pair,fail=False):
         for i,v in enumerate(pair,1):(folder/f'Audio_PGA{i}_Setting').write_text(str(v))
         for x in ('27c','28p'):(folder/x).write_text('state: RUNNING\n' if x in active else 'closed\n')
-        cmd=subprocess.check_output([tools/'java','-cp',d,'dev.univ.nyanplay.Script',op,str(mask)],text=True)
+        cmd=subprocess.check_output(['java','-cp',d,'dev.univ.nyanplay.Script',op,str(mask)],text=True)
         for x in ('27c','28p'):cmd=cmd.replace('/proc/asound/card0/pcm'+x+'/sub0/status',x)
         assert '/proc/' not in cmd
         shim='''tinymix() {

@@ -18,3 +18,8 @@ target/
 /nyanplay/build/
 /nyanplay/SHA256SUMS
 *.pk8
+
+# Local-only synthetic MFi test inputs, including temporary generation directories
+/LIVI-main/native/crates/iap2-mfi/src/testdata/
+/LIVI-main/native/crates/iap2-mfi/src/testdata.*/
+/ui-demo/node_modules/

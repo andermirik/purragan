@@ -22,11 +22,8 @@ if [[ -z "${SIGN_STORE:-}" && -z "${SIGN_PASS_FILE:-}" ]]; then
 fi
 test -s "$SIGN_STORE" && test -s "$SIGN_PASS_FILE" || exit 1
 rm -rf toolchain/java-classes toolchain/dex toolchain/apk nyanplay/build nyanplay/assets/frida
-mkdir -p toolchain/java-classes toolchain/dex
-find shared nyanplay/Glass.java LIVI-main/android/app/src/main/java LIVI-main/assets/gstreamer/android-arm64/java \
-    LIVI-main/native/vendor/i-slint-backend-android-activity/java -name '*.java' >toolchain/sources.txt
-javac --release 17 -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-36/android.jar" \
-    -d toolchain/java-classes @toolchain/sources.txt
+mkdir -p toolchain/dex
+bash compile-receiver.sh "$ANDROID_HOME/platforms/android-36/android.jar"
 bash native.sh
 python3 package_apk.py
 bash nyanplay/build.sh

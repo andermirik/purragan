@@ -22,15 +22,54 @@ Purragan запускает беспроводной CarPlay на штатном
 
 Чтобы сохранить посадку, в разделе «Автомобиль» нажмите карандаш, выберите один из трёх номеров и подтвердите запись. Для вызова коснитесь профиля или назовите его номер голосом. Память Purragan работает независимо от штатных профилей. Для управления через меню голосовой пакет не нужен. [Как определяется активный профиль](nyanplay/README.md#память-кресла-водителя).
 
+## Разработка без машины
+
+После клонирования Purragan можно собрать демо, скомпилировать оба Android-приложения и прогнать проверки без ГУ, ADB, голосовых моделей и ключей релиза. Начните с [карты проекта](CONTEXT.md). Для работы только с интерфейсом достаточно [инструкции демо](ui-demo/README.md#как-обновить-интерфейс).
+
+В облачном окружении с доступом к сети выполните первую команду при подготовке рабочего каталога. Вторую запускайте после изменений в том же окружении.
+
+```bash
+./dev.sh setup
+./dev.sh test
+```
+
+Понадобятся Bash, Python 3, OpenSSL, JDK 17, Node.js 20 или новее с npm, актуальный Rust stable с Cargo, компилятор C/C++, CMake и pkg-config. На Ubuntu с установленными Node.js и Rust системные зависимости можно подготовить так.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential cmake pkg-config libssl-dev openssl \
+  ca-certificates python3 openjdk-17-jdk-headless
+```
+
+Для браузерных тестов укажите путь к установленному Chromium или Chrome в `CHROME`. Без этой переменной `setup` установит Chromium через Playwright. В минимальном образе Linux системные библиотеки для него можно установить после `npm --prefix ui-demo ci` командой `ui-demo/node_modules/.bin/playwright install-deps chromium`.
+
+| Команда из корня | Что проверяет |
+| --- | --- |
+| `./dev.sh native` | Все библиотечные тесты iap2-mfi и livi-core с Cargo.lock. Для отдельного сценария можно передать фильтр, например `./dev.sh native import_checks_and_stores_privately`. |
+| `./dev.sh java` | Компиляцию приёмника и оболочки, Java-тесты и Python-сценарии из nyanplay/tests и tests. |
+| `./dev.sh hooks` | Скрипты Super Race в тестовом окружении, управление музыкой и встроенные звуки. При наличии исходного OEM APK дополнительно сверяет звук с оригиналом. |
+| `./dev.sh ui` | Сборку автономной страницы и взаимодействия в браузере с заблокированной сетью. |
+
+При подготовке сохраняйте рабочий каталог вместе с игнорируемыми файлами, кэш Cargo и браузер Playwright. В отдельном чистом клоне запустите подготовку заново. Для тестов нужны локальные сокеты. В окружении без внешней сети после подготовки можно запускать `CARGO_NET_OFFLINE=true ./dev.sh test`.
+
+- Скрипт создаёт локальную пару Android Auto и пять синтетических файлов MFi в закрытом каталоге `LIVI-main/native/crates/iap2-mfi/src/testdata/`. Повторный запуск сохраняет полный набор. Если подготовка прервалась и набор неполный, переместите этот каталог и повторите `bash tests/prepare-native.sh`. Эти файлы годятся только для тестов форматов, импорта и подписей.
+- Java-проверки используют `JAVA_HOME` или JDK из `PATH`. Для платформ можно задать пути к `android.jar` в `ANDROID_28` и `ANDROID_36` либо указать SDK в `ANDROID_HOME` или `ANDROID_SDK_ROOT`. Если платформы нет, скрипт скачивает архив Google, сверяет SHA-256 файла и кэширует его в `toolchain/test-sdk/`. ONNX Runtime берётся из Maven Central с проверкой SHA-256.
+- Для первого запуска нужны публичные реестры Cargo и npm, dl.google.com и repo.maven.apache.org. При установке Chromium нужен также сервер загрузки Playwright. Доступ к устройству для этих проверок не используется.
+
 ## Сборка из исходников
 
-Понадобятся Git, Bash, Python 3 с venv, OpenSSL, zip, JDK 21 или новее, Android SDK (платформы 28 и 36, Build Tools с D8 и apksigner, NDK), Rust stable, CMake, pkg-config и доступ к сети для Cargo и Skia. На Mac укажите абсолютные пути в переменных окружения. В примере замените версии каталогов на установленные.
+Понадобятся Git, Bash, Python 3 с venv, OpenSSL, zip, JDK 17, Android SDK (платформы 28 и 36, Build Tools с D8 и apksigner, NDK), Rust stable, CMake, pkg-config и доступ к сети для Cargo и Skia. Укажите абсолютные пути в переменных окружения. Пример для macOS и Linux с установленным SDK. Если пути отличаются, замените их на свои.
 
 ```bash
 git clone https://github.com/andermirik/purragan.git
 cd purragan
-export JAVA_HOME="$(/usr/libexec/java_home)"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
+if [[ "$(uname)" == Darwin ]]; then
+    export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+    export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+else
+    export JAVA_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
+    export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+fi
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
 export BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
 rustup target add aarch64-linux-android
@@ -39,10 +78,10 @@ python3 -m venv toolchain/frida-host
 toolchain/frida-host/bin/python -m pip install frida==17.32.3 frida-tools==14.13.2
 curl -fL https://github.com/frida/frida/releases/download/17.32.3/frida-inject-17.32.3-android-arm64.xz \
   -o toolchain/frida-inject-17.32.3-android-arm64.xz
-bash build.sh
+./dev.sh apk
 ```
 
-Результат сборки находится в `nyanplay/Purragan.apk`. Для нестандартной установки SDK можно явно задать `ANDROID_28` (путь к android.jar), `ANDROID_D8_JAR` и `FRIDA_PYTHON`. GStreamer для ARM64 уже включён в дерево. При первом запуске создаются локальная пара для Android Auto и тестовая подпись в `~/.local/share/purragan/dev`. Тестовая сборка не обновит установленный релиз. Не удаляйте рабочую версию ради проверки подписи.
+Результат сборки находится в `nyanplay/Purragan.apk`. Для нестандартной установки SDK можно явно задать `ANDROID_28` (путь к android.jar), `ANDROID_D8_JAR` и `FRIDA_PYTHON`. GStreamer для ARM64 уже включён в дерево. Команда `./dev.sh apk` использует локальную пару для Android Auto и отдельную тестовую подпись в `toolchain/dev-signing/`, даже если в окружении заданы переменные релизной подписи. Тестовая сборка не обновит установленный релиз. Не удаляйте рабочую версию ради проверки подписи.
 
 При первой сборке `voice/prepare.py` загружает ONNX Runtime Android 1.23.2 из Maven Central и сверяет SHA-256. Для сборки без сети положите проверенный `onnxruntime-android-1.23.2.aar` в `toolchain/`. Модели для сборки приложения не нужны.
 

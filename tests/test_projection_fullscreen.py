@@ -55,4 +55,4 @@ class BarsTest {
 with TemporaryDirectory() as tmp:
     path = Path(tmp)/'BarsTest.java'
     path.write_text(test)
-    subprocess.run(['/opt/homebrew/opt/openjdk/bin/java','-ea',path],check=True)
+    subprocess.run(['java','-ea',path],check=True)

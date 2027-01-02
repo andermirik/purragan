@@ -1,0 +1,11 @@
+{
+  "name": "purragan-ui-demo",
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node smoke.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1"
+  }
+}

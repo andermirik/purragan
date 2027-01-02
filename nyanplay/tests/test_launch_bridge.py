@@ -3,7 +3,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 root=Path(__file__).resolve().parents[1]
-tools=Path('/opt/homebrew/opt/openjdk/bin')
 files={
 'org/json/JSONException': 'public class JSONException extends Exception {public JSONException(){super();}}',
 'org/json/JSONObject': r'''import java.util.*;
@@ -153,11 +152,11 @@ with TemporaryDirectory() as d:
  for name,body in files.items():
   p=folder/(name+'.java');p.parent.mkdir(parents=True,exist_ok=True)
   p.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
- subprocess.run([tools/'javac','-encoding','UTF-8','-d',folder,*folder.rglob('*.java'),root/'LaunchControlBridge.java'],check=True)
- subprocess.run([tools/'java','-ea','-cp',folder,'dev.univ.nyanplay.LaunchTest',folder.resolve()],check=True,timeout=12)
+ subprocess.run(['javac','-encoding','UTF-8','-d',folder,*folder.rglob('*.java'),root/'LaunchControlBridge.java'],check=True)
+ subprocess.run(['java','-ea','-cp',folder,'dev.univ.nyanplay.LaunchTest',folder.resolve()],check=True,timeout=12)
 
  # The root entry point must not initialize an Android UI Looper or touch root paths on refusal.
- reply=subprocess.check_output([tools/'java','-DforbidLooper=true','-cp',folder,
+ reply=subprocess.check_output(['java','-DforbidLooper=true','-cp',folder,
      'dev.univ.nyanplay.LaunchControlBridge$Runner','read','-','-',
      'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee','7000'],text=True,timeout=4)
  assert reply.strip()=='NYAN_LAUNCH ROOT_REQUIRED'
@@ -174,6 +173,6 @@ with TemporaryDirectory() as d:
   }}'''
  }.items():
   path=folder/('dev/univ/nyanplay/'+name+'.java');path.write_text('package dev.univ.nyanplay;\n'+body)
- subprocess.run([tools/'javac','-cp',folder,'-d',folder,
+ subprocess.run(['javac','-cp',folder,'-d',folder,
      *[folder/('dev/univ/nyanplay/'+n+'.java') for n in ['ShellPassword','AdbProbe','FrameTest']],root/'DeviceShell.java'],check=True)
- subprocess.run([tools/'java','-ea','-cp',folder,'dev.univ.nyanplay.FrameTest'],check=True,timeout=4)
+ subprocess.run(['java','-ea','-cp',folder,'dev.univ.nyanplay.FrameTest'],check=True,timeout=4)

@@ -62,7 +62,6 @@ with TemporaryDirectory() as temp:
     for name,body in files.items():
         path=folder/(name+'.java');path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
-    jdk=Path('/opt/homebrew/opt/openjdk/bin')
-    jar=root/'toolchain/android/platforms/android-36/android.jar'
-    subprocess.run([jdk/'javac','-cp',jar,'-d',folder,src/'CarNetwork.java',*folder.rglob('*.java')],check=True)
-    subprocess.run([jdk/'java','-ea','-cp',os.pathsep.join(map(str,[folder,jar])),'dev.fio.livi.StoreTest'],check=True)
+    jar=os.environ["ANDROID_36"]
+    subprocess.run(['javac','-cp',jar,'-d',folder,src/'CarNetwork.java',*folder.rglob('*.java')],check=True)
+    subprocess.run(['java','-ea','-cp',os.pathsep.join(map(str,[folder,jar])),'dev.fio.livi.StoreTest'],check=True)

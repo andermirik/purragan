@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root=Path(__file__).resolve().parents[1]
-tools=Path('/opt/homebrew/opt/openjdk/bin')
 files={
 'android/bluetooth/BluetoothDevice':'public class BluetoothDevice {}',
 'android/bluetooth/BluetoothProfile':'''public interface BluetoothProfile {
@@ -76,5 +75,5 @@ with TemporaryDirectory() as tmp:
         p=Path(tmp)/(name+'.java')
         p.parent.mkdir(parents=True,exist_ok=True)
         p.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
-    subprocess.run([tools/'javac','-d',tmp,*Path(tmp).rglob('*.java'),root/'HfpMic.java'],check=True)
-    subprocess.run([tools/'java','-ea','-cp',tmp,'dev.univ.nyanplay.Trial'],check=True)
+    subprocess.run(['javac','-d',tmp,*Path(tmp).rglob('*.java'),root/'HfpMic.java'],check=True)
+    subprocess.run(['java','-ea','-cp',tmp,'dev.univ.nyanplay.Trial'],check=True)

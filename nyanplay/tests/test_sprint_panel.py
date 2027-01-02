@@ -5,7 +5,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 root=Path(__file__).resolve().parents[1]
-java=Path('/opt/homebrew/opt/openjdk/bin')
 files={
 'android/content/Context.java':'package android.content;public class Context {}',
 'android/content/SharedPreferences.java':'''package android.content;public interface SharedPreferences {float getFloat(String k,float d);int getInt(String k,int d);Editor edit();interface Editor {Editor putFloat(String k,float v);Editor putInt(String k,int v);void apply();}}''',
@@ -203,5 +202,5 @@ with TemporaryDirectory() as directory:
  folder=Path(directory);sources=[]
  for name,body in files.items():
   path=folder/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(body);sources.append(path)
- subprocess.run([java/'javac','-d',folder,*sources,*[root/n for n in ('Sprint.java','SprintReadout.java','SprintPanel.java','SprintTelemetry.java','HorizonHud.java')]],check=True)
- subprocess.run([java/'java','-ea','-cp',folder,'dev.univ.nyanplay.PanelTest'],check=True,timeout=30)
+ subprocess.run(['javac','-d',folder,*sources,*[root/n for n in ('Sprint.java','SprintReadout.java','SprintPanel.java','SprintTelemetry.java','HorizonHud.java')]],check=True)
+ subprocess.run(['java','-ea','-cp',folder,'dev.univ.nyanplay.PanelTest'],check=True,timeout=30)

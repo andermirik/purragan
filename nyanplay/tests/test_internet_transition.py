@@ -109,6 +109,5 @@ with TemporaryDirectory() as d:
     tmp=Path(d)
     for name,value in files.items():
         path=tmp/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(value)
-    jdk=Path('/opt/homebrew/opt/openjdk/bin')
-    subprocess.run([jdk/'javac','-d',d,*[str(tmp/p) for p in files]],check=True)
-    subprocess.run([jdk/'java','-ea','-cp',d,'dev.univ.nyanplay.TransitionTest'],check=True)
+    subprocess.run(['javac','-d',d,*[str(tmp/p) for p in files]],check=True)
+    subprocess.run(['java','-ea','-cp',d,'dev.univ.nyanplay.TransitionTest'],check=True)

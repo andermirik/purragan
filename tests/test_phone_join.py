@@ -131,9 +131,8 @@ public class JoinTest {
     }
 }
 '''
-jdk=Path('/opt/homebrew/opt/openjdk/bin')
 with TemporaryDirectory() as temp:
     file=Path(temp)/'JoinTest.java'
     file.write_text(fixture)
-    subprocess.run([jdk/'javac','-d',temp,file],check=True)
-    subprocess.run([jdk/'java','-ea','-cp',temp,'JoinTest'],check=True)
+    subprocess.run(['javac','-d',temp,file],check=True)
+    subprocess.run(['java','-ea','-cp',temp,'JoinTest'],check=True)

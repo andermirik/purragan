@@ -37,7 +37,14 @@ node ui-demo/build.cjs
 Для проверок нужен Playwright с Chromium. Переменная `CHROME` позволяет указать путь к установленному Chrome.
 
 ```sh
-node ui-demo/smoke.cjs
+npm --prefix ui-demo ci
+ui-demo/node_modules/.bin/playwright install chromium
+./dev.sh ui
+```
+
+Если уже задан `CHROME`, установку Chromium можно пропустить. Для дополнительной проверки на работающем стенде с моделями v33 используйте ту же вкладку на порту 8778.
+
+```sh
 node ui-demo/smoke.cjs --live
 ```
 

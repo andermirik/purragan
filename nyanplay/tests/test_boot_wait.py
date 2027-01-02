@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root=Path(__file__).resolve().parents[1]
-tools=Path('/opt/homebrew/opt/openjdk/bin')
 source=(root/'MainActivity.java').read_text()
 a=source.index('    private final Runnable waitForAp=')
 b=source.index('    static boolean hotspot()',a)
@@ -126,5 +125,5 @@ public class WaitTest {
 with TemporaryDirectory() as d:
     path=Path(d)/'WaitTest.java'
     path.write_text(fixture)
-    subprocess.run([tools/'javac','-d',d,path],check=True)
-    subprocess.run([tools/'java','-ea','-cp',d,'dev.univ.nyanplay.WaitTest'],check=True)
+    subprocess.run(['javac','-d',d,path],check=True)
+    subprocess.run(['java','-ea','-cp',d,'dev.univ.nyanplay.WaitTest'],check=True)

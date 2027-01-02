@@ -200,6 +200,5 @@ with TemporaryDirectory() as d:
         path = folder / (name + '.java')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('package ' + name.rsplit('/',1)[0].replace('/','.') + ';\n' + body)
-    jdk = Path('/opt/homebrew/opt/openjdk/bin')
-    subprocess.run([jdk/'javac','-d',folder,src/'CarHotspotEditor.java',*folder.rglob('*.java')],check=True)
-    subprocess.run([jdk/'java','-ea','-cp',folder,'dev.fio.livi.EditorTest'],check=True,timeout=10)
+    subprocess.run(['javac','-d',folder,src/'CarHotspotEditor.java',*folder.rglob('*.java')],check=True)
+    subprocess.run(['java','-ea','-cp',folder,'dev.fio.livi.EditorTest'],check=True,timeout=10)

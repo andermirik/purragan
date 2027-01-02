@@ -3,7 +3,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 root=Path(__file__).resolve().parents[1]
-tools=Path('/opt/homebrew/opt/openjdk/bin')
 files={
 'android/os/IBinder':'public interface IBinder {}',
 'android/os/Process':'public class Process {public static int myUid(){return Integer.getInteger("uid",1000);}}',
@@ -87,8 +86,8 @@ with TemporaryDirectory() as tmp:
  for name,body in files.items():
   p=Path(tmp,name+'.java');p.parent.mkdir(parents=True,exist_ok=True)
   p.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+body)
- subprocess.run([tools/'javac','-d',tmp,*Path(tmp).rglob('*.java'),root/'helper/NyanWifiRegion.java'],check=True)
+ subprocess.run(['javac','-d',tmp,*Path(tmp).rglob('*.java'),root/'helper/NyanWifiRegion.java'],check=True)
  for args,expected in cases:
-  lines=subprocess.check_output([tools/'java','-ea','-cp',tmp,*['-D'+a for a in args if not a.startswith('target=') and a!='check=true'],'NyanWifiRegion',*(['0' if 'target=0' in args else '1']),*(['check'] if 'check=true' in args else [])],text=True).splitlines()
+  lines=subprocess.check_output(['java','-ea','-cp',tmp,*['-D'+a for a in args if not a.startswith('target=') and a!='check=true'],'NyanWifiRegion',*(['0' if 'target=0' in args else '1']),*(['check'] if 'check=true' in args else [])],text=True).splitlines()
   assert lines==expected,(args,lines,expected)
  print("OK region: prepare, active no-op, band update, read refusal before stop, rollback, state, readback")

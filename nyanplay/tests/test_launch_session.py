@@ -6,7 +6,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-tools = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
     'org/json/JSONObject.java': '''package org.json;
 import java.util.*;
@@ -299,7 +298,7 @@ with TemporaryDirectory() as directory:
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding='utf-8')
-    subprocess.run([tools / 'javac', '-encoding', 'UTF-8', '-d', folder,
+    subprocess.run(['javac', '-encoding', 'UTF-8', '-d', folder,
                     *folder.rglob('*.java'), root / 'Sprint.java', root / 'LaunchSession.java'], check=True)
-    subprocess.run([tools / 'java', '-ea', '-cp', folder, 'dev.univ.nyanplay.LaunchSessionTest'],
+    subprocess.run(['java', '-ea', '-cp', folder, 'dev.univ.nyanplay.LaunchSessionTest'],
                    check=True, timeout=12)

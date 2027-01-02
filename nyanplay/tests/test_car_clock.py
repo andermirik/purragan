@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 base = Path(__file__).resolve().parents[2]
-java = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
 'android/content/BroadcastReceiver': '''
 public abstract class BroadcastReceiver {
@@ -126,8 +125,8 @@ with TemporaryDirectory() as tmp:
         path=Path(tmp)/(name+'.java')
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text('package '+name.rsplit('/',1)[0].replace('/','.')+';\n'+src)
-    subprocess.run([java/'javac','-d',tmp,*Path(tmp).rglob('*.java'),base/'shared/PhoneTime.java',
+    subprocess.run(['javac','-d',tmp,*Path(tmp).rglob('*.java'),base/'shared/PhoneTime.java',
         base/'nyanplay/ClockPolicy.java',base/'nyanplay/CarClock.java',
         base/'LIVI-main/android/app/src/main/java/dev/fio/livi/PhoneClock.java'],check=True)
     for name in ['dev.fio.livi.SessionTest','dev.univ.nyanplay.ClockTest']:
-        subprocess.run([java/'java','-ea','-cp',tmp,name],check=True)
+        subprocess.run(['java','-ea','-cp',tmp,name],check=True)

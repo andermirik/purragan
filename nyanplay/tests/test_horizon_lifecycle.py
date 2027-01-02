@@ -6,7 +6,6 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-tools = Path('/opt/homebrew/opt/openjdk/bin')
 files = {
     'android/R': 'public class R {public static class drawable {public static int list_selector_background;}}',
     'android/os/Bundle': 'public class Bundle {}',
@@ -298,7 +297,7 @@ with TemporaryDirectory() as directory:
         package = name.rsplit('/', 1)[0].replace('/', '.')
         path.write_text('package ' + package + ';\n' + body, encoding='utf-8')
     sources = [root / name for name in ('LaunchControl.java', 'SuperPurr.java', 'LaunchSession.java', 'Sprint.java')]
-    subprocess.run([tools / 'javac', '-encoding', 'UTF-8', '-d', folder,
+    subprocess.run(['javac', '-encoding', 'UTF-8', '-d', folder,
                     *folder.rglob('*.java'), *sources], check=True)
-    subprocess.run([tools / 'java', '-ea', '-cp', folder, 'dev.univ.nyanplay.LifecycleTest'],
+    subprocess.run(['java', '-ea', '-cp', folder, 'dev.univ.nyanplay.LifecycleTest'],
                    check=True, timeout=12)
