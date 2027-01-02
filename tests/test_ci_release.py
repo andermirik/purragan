@@ -124,6 +124,24 @@ class ReleaseGate(unittest.TestCase):
 
 
 class BuildCache(unittest.TestCase):
+    def test_prune_only_rust_outputs_with_embedded_pem(self):
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work)
+            clean = target/'libother.rlib'
+            clean.write_bytes(b'other dependency')
+            example = b'-----BEGIN PRIVATE KEY-----\n' + b'A'*64
+            for suffix in ('.rlib', '.rmeta'):
+                (target/('libsample' + suffix)).write_bytes(example)
+            self.assertEqual(check(target, prune=True), 2)
+            self.assertEqual(list(target.iterdir()), [clean])
+            self.assertEqual(check(target), 0)
+            for name in ('libsample.so', 'liblivi_aa-123.rlib'):
+                path = target/name
+                path.write_bytes(example)
+                with self.assertRaises(ValueError):
+                    check(target, prune=True)
+                path.unlink()
+
     def test_only_dependencies_survive(self):
         with tempfile.TemporaryDirectory() as work:
             target = Path(work)

@@ -109,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo clean --workspace --locked --release --target aarch64-linux-android
-          python3 ../../tests/check_native_cache.py
+          python3 ../../tests/check_native_cache.py --prune
       - name: Save compiled Rust dependencies
         if: steps.clean.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
