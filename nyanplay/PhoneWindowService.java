@@ -29,6 +29,7 @@ public final class PhoneWindowService extends Service {
     private volatile boolean ownsBtPriority;
     private volatile String previousBtPriority;
     private SharedPreferences preferences;
+    private WifiAuto wifiAuto;
     private final SharedPreferences.OnSharedPreferenceChangeListener routeListener=(prefs,key)->{
         if(legacyProjection && ("wifi_audio".equals(key) || "carplay_voice".equals(key))) bluetoothPriority();
     };
@@ -37,6 +38,7 @@ public final class PhoneWindowService extends Service {
         super.onCreate();
         LocalWifiService.watch(this);
         preferences=getSharedPreferences(PlaySettings.PREFERENCES,MODE_PRIVATE);
+        wifiAuto=new WifiAuto(this);
         // Wait for the first binding to establish the actual session. Restoring
         // here and immediately reacquiring onBind can pause an active BT stream.
         preferences.registerOnSharedPreferenceChangeListener(routeListener);
@@ -176,7 +178,9 @@ public final class PhoneWindowService extends Service {
 
     private void binding(Intent intent,boolean active) {
         String action=intent==null?null:intent.getAction();
-        if(dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION.equals(action)) {
+        if(dev.univ.nyanui.NyanHome.WIFI_SESSION.equals(action)) {
+            wifiAuto.session(active);
+        } else if(dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION.equals(action)) {
             bluetoothSession=active;
             if(active)phoneKey.start(this,priorityWorker);
             else phoneKey.stop();
@@ -206,6 +210,7 @@ public final class PhoneWindowService extends Service {
     }
 
     @Override public void onDestroy() {
+        wifiAuto.close();
         phoneKey.stop();
         bluetoothSession=false;
         projection(false);

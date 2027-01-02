@@ -108,7 +108,7 @@ public class Log {public static int warnings;public static int w(String tag,Stri
  public static int hints;
  public static boolean visible(){return false;}
  public static void notifyHint(android.content.Context c,boolean v){if(v)hints++;}
- '''+phone_windows+''' public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION"; public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
+ '''+phone_windows+''' public static final String WIFI_SESSION="dev.univ.nyanplay.WIFI_SESSION"; public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION"; public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
     'dev/univ/nyanplay/DeviceShell.java': '''package dev.univ.nyanplay;
 class DeviceShell {
  static boolean available,conflict,queryFailure;static int calls;
@@ -137,6 +137,7 @@ class DeviceShell {
 class VoiceHints {static void attach(Object c){}}
 class PhoneKey {void start(Object c,java.util.concurrent.Executor e){} void stop(){}}
 class VoiceStock {static boolean hintsHeld(Object c){return false;}}
+class WifiAuto {static int starts,stops,closes;WifiAuto(Object c){}void session(boolean active){if(active)starts++;else stops++;}void close(){closes++;}}
 class LocalWifiService {static int watches;static void watch(Object c){watches++;}}
 class PlaySettings {
  static final String PREFERENCES="nyanplay",WIFI_AUDIO="carplay",BLUETOOTH_AUDIO="bluetooth",HYBRID="hybrid";
@@ -273,6 +274,13 @@ public class PriorityTest {
   queryFailed.onBind(session);value("0");assert !android.content.SharedPreferences.values.isEmpty();
   queryFailed.onUnbind(session);value("0");assert android.content.SharedPreferences.values.isEmpty();queryFailed.onDestroy();settle();
   assert android.util.Log.warnings>=5;
+  PhoneWindowService autoService=start("0",PlaySettings.BLUETOOTH_AUDIO);
+  int starts=WifiAuto.starts,stops=WifiAuto.stops;
+  android.content.Intent wi=new android.content.Intent(dev.univ.nyanui.NyanHome.WIFI_SESSION);
+  autoService.onBind(wi);assert WifiAuto.starts==starts+1;value("0");assert autoService.broadcasts.isEmpty();
+  autoService.onUnbind(wi);assert WifiAuto.stops==stops+1;
+  autoService.onRebind(wi);assert WifiAuto.starts==starts+2;
+  autoService.onDestroy();settle();
   java.lang.System.out.println("OK Bluetooth priority: routes, visibility, settings changes, restore, ownership, provider failures and stock notifications");
  }
 }''',

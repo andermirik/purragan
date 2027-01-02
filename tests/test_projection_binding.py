@@ -13,7 +13,7 @@ files={
 'android/content/ServiceConnection.java': '''package android.content; public interface ServiceConnection {void onServiceConnected(ComponentName n,android.os.IBinder b);void onServiceDisconnected(ComponentName n);default void onBindingDied(ComponentName n){}}''',
 'android/content/Intent.java': '''package android.content; public class Intent {public final String action;public Intent(String a){action=a;}public Intent setClassName(String p,String c){assert p.equals("dev.univ.nyanplay")&&c.endsWith("PhoneWindowService");return this;}}''',
 'android/util/Log.java': 'package android.util; public class Log {public static int w(String t,String s){return 0;}}',
-'dev/univ/nyanui/NyanHome.java': '''package dev.univ.nyanui;public class NyanHome {public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION",PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
+'dev/univ/nyanui/NyanHome.java': '''package dev.univ.nyanui;public class NyanHome {public static final String WIFI_SESSION="dev.univ.nyanplay.WIFI_SESSION",BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION",PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
 'dev/fio/livi/BindingTest.java': '''package dev.fio.livi;
 import android.content.*;import android.util.Log;
 class LiviActivity {
@@ -27,22 +27,27 @@ class LiviActivity {
  boolean bindService(Intent i,ServiceConnection c,int flags){assert flags==1;binds++;if(deny)return false;assert !connections.containsKey(c);connections.put(c,i.action);return true;}
  void unbindService(ServiceConnection c){assert connections.containsKey(c):"double unbind";connections.remove(c);unbinds++;}
  void refresh(){followPhoneWindows();} void musicDied(){bluetoothPriority.onBindingDied(null);}void windowDied(){phoneWindows.onBindingDied(null);}
+ void wifiDied(){wifiSession.onBindingDied(null);}
  void musicDisconnected(){bluetoothPriority.onServiceDisconnected(null);}
 '''+method+'''}
 public class BindingTest {
  public static void main(String[] args){
-  LiviActivity a=new LiviActivity();a.refresh();assert a.binds==2 && a.connections.size()==2;
-  a.resumed=false;a.refresh();assert a.unbinds==1&&a.connections.size()==1;
+  LiviActivity a=new LiviActivity();a.refresh();assert a.binds==3 && a.connections.size()==3;
+  a.resumed=false;a.refresh();assert a.unbinds==1&&a.connections.size()==2;
   assert a.connections.containsValue(dev.univ.nyanui.NyanHome.BLUETOOTH_SESSION):"settings released music";
-  a.resumed=true;a.refresh();assert a.binds==3;
+  assert a.connections.containsValue(dev.univ.nyanui.NyanHome.WIFI_SESSION):"settings released Wi-Fi";
+  a.resumed=true;a.refresh();assert a.binds==4;
   a.musicConnected();assert a.raceAudio.reader!=null;
   int before=a.binds;a.musicDisconnected();assert a.raceAudio.reader==null;a.refresh();assert a.binds==before:"ordinary disconnect duplicated binding";
-  a.musicDied();a.windowDied();assert a.binds==before+2&&a.connections.size()==2:"APK update did not rebind";
-  a.resumed=false;a.refresh();a.windowDied();assert a.connections.size()==1;
-  a.externalMusic=false;a.refresh();assert a.connections.isEmpty():"route change retained music";
-  a.externalMusic=true;a.refresh();assert a.connections.size()==1;
-  a.projectionKind=0;a.refresh();assert a.connections.isEmpty():"disconnect retained music";
-  LiviActivity denied=new LiviActivity();denied.deny=true;denied.refresh();assert denied.connections.isEmpty();denied.deny=false;denied.refresh();assert denied.connections.size()==2;
+  a.musicDied();a.windowDied();a.wifiDied();assert a.binds==before+3&&a.connections.size()==3:"APK update did not rebind";
+  a.resumed=false;a.refresh();a.windowDied();assert a.connections.size()==2;
+  a.externalMusic=false;a.refresh();assert a.connections.size()==1 && a.connections.containsValue(dev.univ.nyanui.NyanHome.WIFI_SESSION):"Wi-Fi audio lost session";
+  a.streaming=false;a.refresh();assert a.connections.size()==1:"camera/background lost session";
+  a.externalMusic=true;a.refresh();assert a.connections.size()==2;
+  a.projectionKind=0;a.refresh();assert a.connections.isEmpty():"disconnect retained bindings";
+  a.projectionKind=2;a.refresh();assert a.connections.isEmpty():"Android Auto started Wi-Fi";
+  a.projectionKind=1;a.original=true;a.refresh();assert a.connections.isEmpty():"stock receiver started Wi-Fi";
+  LiviActivity denied=new LiviActivity();denied.deny=true;denied.refresh();assert denied.connections.isEmpty();denied.deny=false;denied.refresh();assert denied.connections.size()==3;
   denied.dead=true;denied.resumed=false;denied.refresh();assert denied.connections.isEmpty();
   System.out.println("OK production receiver bindings: settings, return, actual route/disconnect, update/death, transient disconnect, denied binding, destruction");
  }

@@ -16,6 +16,7 @@ public final class NyanHome extends FrameLayout {
     public static final String END_CALL="dev.fio.livi.END_CALL";
     public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";
     public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION";
+    public static final String WIFI_SESSION="dev.univ.nyanplay.WIFI_SESSION";
     public static final String INTERNET_ONLY="internet_only", INTERNET_ACTION="internet_action", INTERNET_RETURN="internet_return";
     private final float scale;
     private final TextView message;

@@ -18,15 +18,23 @@ public class Context {
  public <T>T getSystemService(Class<T> t){return t.cast(t.isInstance(wifi)?wifi:cm);}
 }''',
 'android.content.SharedPreferences':'''
-public class SharedPreferences extends java.util.HashMap<String,Integer> {
- public boolean getBoolean(String k,boolean fallback){return getInt(k,0)==1;}
- public int getInt(String k,int fallback){return getOrDefault(k,fallback);}
+public class SharedPreferences extends java.util.HashMap<String,Object> {
+ public interface OnSharedPreferenceChangeListener {void onSharedPreferenceChanged(SharedPreferences p,String k);}
+ public java.util.List<OnSharedPreferenceChangeListener> listeners=new java.util.ArrayList<>();
+ private java.util.Set<String> changes=new java.util.HashSet<>();
+ public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){listeners.add(l);}
+ public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){listeners.remove(l);}
+ public boolean getBoolean(String k,boolean fallback){Object v=get(k);return v==null?fallback:java.lang.Boolean.TRUE.equals(v) || java.lang.Integer.valueOf(1).equals(v);}
+ public int getInt(String k,int fallback){return containsKey(k)?(Integer)get(k):fallback;}
+ public String getString(String k,String fallback){return containsKey(k)?(String)get(k):fallback;}
  public boolean contains(String k){return containsKey(k);}
  public SharedPreferences edit(){return this;}
- public SharedPreferences putInt(String k,int v){put(k,v);return this;}
- public SharedPreferences remove(String k){super.remove(k);return this;}
- public void apply(){}
- public boolean commit(){return true;}
+ public SharedPreferences putInt(String k,int v){put(k,v);changes.add(k);return this;}
+ public SharedPreferences putBoolean(String k,boolean v){put(k,v);changes.add(k);return this;}
+ public SharedPreferences putString(String k,String v){put(k,v);changes.add(k);return this;}
+ public SharedPreferences remove(String k){super.remove(k);changes.add(k);return this;}
+ public void apply(){commit();}
+ public boolean commit(){java.util.Set<String> keys=new java.util.HashSet<>(changes);changes.clear();for(String key:keys)for(OnSharedPreferenceChangeListener l:new java.util.ArrayList<>(listeners))l.onSharedPreferenceChanged(this,key);return true;}
 }''',
 'android.provider.Settings':'''public class Settings {
  public static class Global {public static int boot=1;public static int getInt(Object o,String k,int v){return boot;}}
@@ -51,12 +59,12 @@ public class SharedPreferences extends java.util.HashMap<String,Integer> {
 }''',
 'android.net.wifi.WifiManager':'''public class WifiManager {
  public static final int WIFI_STATE_DISABLED=1,WIFI_STATE_ENABLED=3;
- public int state=1,requests;public boolean dhcp=true;
+ public int state=1,requests,reads;public boolean dhcp=true;
  public WifiConfiguration target=new WifiConfiguration();
  public WifiInfo info=new WifiInfo();
  public int getWifiState(){return state;}
  public WifiInfo getConnectionInfo(){return info;}
- public java.util.List<WifiConfiguration> getConfiguredNetworks(){return java.util.Arrays.asList(target);}
+ public java.util.List<WifiConfiguration> getConfiguredNetworks(){reads++;return java.util.Arrays.asList(target);}
  public boolean enableNetwork(int id,boolean select){
     assert id==42 && select && state==3;requests++;info.id=id;info.ip=dhcp?1:0;return true;
  }
@@ -91,13 +99,14 @@ class InternetSession {static boolean active(Context c){return false;}}
 class DeviceShell {
  static String quote(String s){return s;}
  static boolean supported,lose,drop;
- static int calls,stops;
+ static int calls,stops,stopFailures;
+ static Runnable duringStop;
  static String readData(Context c,String command,String header,int timeout,java.util.function.BooleanSupplier valid){
     assert valid.getAsBoolean() && !command.contains(c.wifi.target.SSID);
     assert command.contains("/system/framework/wifi-service.jar");
     calls++;
     if(command.contains(" inspect "))return "{mode}";
-    if(command.contains(" stop ")){stops++;c.wifi.state=1;return "{accepted}";}
+    if(command.contains(" stop ")){stops++;if(duringStop!=null){Runnable r=duringStop;duringStop=null;r.run();}if(stopFailures>0){stopFailures--;throw new IllegalStateException();}c.wifi.state=1;return "{accepted}";}
     assert command.contains(" start ");
     if(!supported)return "{mode}";
     c.wifi.state=3;
@@ -136,12 +145,13 @@ public class TrialTest {
  }
 }'''
 }
-with TemporaryDirectory() as tmp:
-    files=[]
-    for name,body in src.items():
-        package,cls=name.rsplit('.',1)
-        file=Path(tmp)/(cls+'.java')
-        file.write_text('package '+package+';\n'+body)
-        files.append(file)
-    subprocess.run(['javac','--release','8','-d',tmp,root/'WifiTrial.java',*files],check=True)
-    subprocess.run(['java','-ea','-cp',tmp,'dev.univ.nyanplay.TrialTest'],check=True)
+if __name__=="__main__":
+    with TemporaryDirectory() as tmp:
+        files=[]
+        for name,body in src.items():
+            package,cls=name.rsplit('.',1)
+            file=Path(tmp)/(cls+'.java')
+            file.write_text('package '+package+';\n'+body)
+            files.append(file)
+        subprocess.run(['javac','--release','8','-d',tmp,root/'WifiTrial.java',*files],check=True)
+        subprocess.run(['java','-ea','-cp',tmp,'dev.univ.nyanplay.TrialTest'],check=True)

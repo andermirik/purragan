@@ -162,6 +162,15 @@ public class LiviActivity extends NativeActivity {
     private boolean stockCarplayForeground;
     private boolean phoneWindowsBound,phoneWindowsConnected;
     private boolean bluetoothPriorityBound;
+    private boolean wifiSessionBound;
+    private final android.content.ServiceConnection wifiSession = new android.content.ServiceConnection() {
+        @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {}
+        @Override public void onServiceDisconnected(android.content.ComponentName name) {}
+        @Override public void onBindingDied(android.content.ComponentName name) {
+            if(wifiSessionBound){unbindService(this);wifiSessionBound=false;}
+            if(!isDestroyed() && !isFinishing())followPhoneWindows();
+        }
+    };
     private final android.content.ServiceConnection bluetoothPriority = new android.content.ServiceConnection() {
         @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {
             if(bluetoothPriorityBound && raceAudio!=null)raceAudio.sourceReader(service);
@@ -189,6 +198,16 @@ public class LiviActivity extends NativeActivity {
     };
 
     private void followPhoneWindows() {
+        boolean wifi=projectionKind==1 && !original && !isDestroyed() && !isFinishing();
+        if(wifi!=wifiSessionBound) {
+            if(!wifi){unbindService(wifiSession);wifiSessionBound=false;}
+            else try {
+                wifiSessionBound=bindService(new Intent(dev.univ.nyanui.NyanHome.WIFI_SESSION)
+                        .setClassName("dev.univ.nyanplay","dev.univ.nyanplay.PhoneWindowService"),
+                        wifiSession,Context.BIND_AUTO_CREATE);
+                if(!wifiSessionBound)Log.w("Purragan","Wi-Fi session service unavailable");
+            } catch(SecurityException unavailable){Log.w("Purragan","Wi-Fi session service denied");}
+        }
         // Music ownership follows the connected session, including our settings.
         // Bind it first so service recreation never briefly restores the stock flag.
         boolean bluetooth=projectionKind==1 && externalMusic && !original && !isDestroyed() && !isFinishing();

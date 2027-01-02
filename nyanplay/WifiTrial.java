@@ -15,6 +15,7 @@ import org.json.JSONObject;
 // All radio operations run on LocalWifiService's queue, independent of the settings Activity.
 final class WifiTrial {
     static final String FLAG="iphone_ap_sta";
+    static final String TARGET_ID="iphone_wifi_id",TARGET_SSID="iphone_wifi_ssid";
     private static volatile String status="Проверка HAL только читает возможности Wi-Fi.";
     private static volatile String report="";
     static String message(){return report.isEmpty()?status:report+"\n"+status;}
@@ -31,9 +32,31 @@ final class WifiTrial {
         boot=Settings.Global.getInt(app.getContentResolver(),"boot_count",-1);
     }
     boolean enabled(){return prefs.getBoolean(FLAG,false);}
+    boolean remember(WifiConfiguration target){
+        return matches(target) && prefs.edit().putInt(TARGET_ID,target.networkId)
+                .putString(TARGET_SSID,target.SSID).commit();
+    }
+    WifiConfiguration selected(){
+        int id=prefs.getInt(TARGET_ID,-1);
+        String ssid=prefs.getString(TARGET_SSID,null);
+        if(id<0 || ssid==null)return null;
+        for(WifiConfiguration profile:profiles())
+            if(profile.networkId==id && ssid.equals(profile.SSID))return profile;
+        return null;
+    }
+    private java.util.function.BooleanSupplier valid=()->true;
+    private static final java.util.concurrent.atomic.AtomicLong cancellations=new java.util.concurrent.atomic.AtomicLong();
+    static void cancel(){cancellations.incrementAndGet();}
+    static java.util.function.BooleanSupplier guard(){
+        long expected=cancellations.get();
+        return ()->expected==cancellations.get();
+    }
+    private String startedOwner;
+    String owner(){return startedOwner;}
     boolean owned(){return boot>=0 && prefs.getInt("trial_boot",-1)==boot && prefs.getInt("trial_id",-1)>=0;}
     static void release(SharedPreferences prefs){
-        if(prefs.contains("trial_id"))prefs.edit().remove("trial_boot").remove("trial_id").apply();
+        if(prefs.contains("trial_id"))prefs.edit().remove("trial_boot").remove("trial_id")
+                .remove("trial_owner").remove("trial_automatic").apply();
     }
     private void clear(){release(prefs);}
 
@@ -59,7 +82,7 @@ final class WifiTrial {
                 +" /system/xbin/su 1000 /system/bin/app_process /system/bin dev.univ.nyanplay.WifiHalRunner "
                 +action+" "+expires+" "+prefs.getInt("trial_id",-1)+"; fi";
         String frame=DeviceShell.readData(app,command,"NYAN_HAL",12,
-                ()->!"start".equals(action) || (enabled() && !InternetSession.active(app) && MainActivity.hotspot()));
+                ()->!"start".equals(action) || (valid.getAsBoolean() && enabled() && !InternetSession.active(app) && MainActivity.hotspot()));
         if(!frame.startsWith("{"))throw new IllegalStateException();
         JSONObject out=new JSONObject(frame);
         if(out.has("mode")){
@@ -109,6 +132,7 @@ final class WifiTrial {
     }
     private boolean await(int state){
         for(int i=0;i<32;i++){
+            if(state==WifiManager.WIFI_STATE_ENABLED && !valid.getAsBoolean())return false;
             if(wifi.getWifiState()==state)return true;
             SystemClock.sleep(250);
         }
@@ -116,18 +140,31 @@ final class WifiTrial {
     }
 
     void connect(WifiConfiguration target){
+        connect(target,()->true);
+    }
+    void connect(WifiConfiguration target,java.util.function.BooleanSupplier current){
+        connect(target,current,false);
+    }
+    void connectAutomatic(WifiConfiguration target,java.util.function.BooleanSupplier current){
+        connect(target,current,true);
+    }
+    private void connect(WifiConfiguration target,java.util.function.BooleanSupplier current,boolean automatic){
+        long cancellation=cancellations.get();
+        valid=()->current.getAsBoolean() && cancellations.get()==cancellation;
         boolean rollback=false;
         report="";
         status="Проверяем точку ГУ и режим HAL…";
         try {
-            if(!enabled() || InternetSession.active(app) || !MainActivity.hotspot()){
+            if(!valid.getAsBoolean() || !enabled() || InternetSession.active(app) || !MainActivity.hotspot()){
                 status="Сначала запустите CarPlay через точку ГУ и включите эксперимент.";return;
             }
             if(wifi.getWifiState()!=WifiManager.WIFI_STATE_DISABLED){
                 status="Клиент Wi-Fi уже включён или переключается. Сеть не меняли.";return;
             }
             if(!matches(target)){status="Сохранённая сеть изменилась. Выберите её заново.";return;}
-            if(boot<0 || !prefs.edit().putInt("trial_boot",boot).putInt("trial_id",target.networkId).commit()){
+            startedOwner=java.util.UUID.randomUUID().toString();
+            if(boot<0 || !prefs.edit().putInt("trial_boot",boot).putInt("trial_id",target.networkId)
+                    .putString("trial_owner",startedOwner).putBoolean("trial_automatic",automatic).commit()){
                 clear();status="Не удалось сохранить состояние для отключения Wi-Fi.";return;
             }
             rollback=true;
@@ -137,7 +174,7 @@ final class WifiTrial {
             catch(Exception uncertain){out=null;}
             if(out==null || "DISPATCH".equals(out.optString("error"))){
                 status="Нет подтверждения включения. Проверяем состояние Wi-Fi…";
-                while(wifi.getWifiState()==WifiManager.WIFI_STATE_DISABLED && SystemClock.elapsedRealtime()<deadline)
+                while(valid.getAsBoolean() && wifi.getWifiState()==WifiManager.WIFI_STATE_DISABLED && SystemClock.elapsedRealtime()<deadline)
                     SystemClock.sleep(250);
                 status="Не получен ответ на включение Wi-Fi.";
                 if(wifi.getWifiState()==WifiManager.WIFI_STATE_DISABLED){
@@ -155,7 +192,7 @@ final class WifiTrial {
             }
             status="Ждём включения клиента Wi-Fi…";
             if(!await(WifiManager.WIFI_STATE_ENABLED)){status="Клиент Wi-Fi не включился.";return;}
-            if(!enabled() || InternetSession.active(app) || !MainActivity.hotspot() || !matches(target)){
+            if(!valid.getAsBoolean() || !enabled() || InternetSession.active(app) || !MainActivity.hotspot() || !matches(target)){
                 status="Условия подключения изменились.";return;
             }
             if(!wifi.enableNetwork(target.networkId,true)){status="Android отклонил выбор сети.";return;}
@@ -163,7 +200,7 @@ final class WifiTrial {
             boolean ip=false;
             for(int i=0;i<60;i++){
                 SystemClock.sleep(500);
-                if(!enabled() || InternetSession.active(app) || !MainActivity.hotspot()){
+                if(!valid.getAsBoolean() || !enabled() || InternetSession.active(app) || !MainActivity.hotspot()){
                     status="Проверка остановлена. Проверьте точку ГУ.";return;
                 }
                 ip=connected(target.networkId);
@@ -172,11 +209,15 @@ final class WifiTrial {
                     if(validated())break;
                 }
             }
-            if(!ip || !matches(target) || !connected(target.networkId) || !MainActivity.hotspot()){status="Нет IP выбранной сети. Проверьте раздачу и пароль iPhone.";return;}
+            if(!valid.getAsBoolean() || !ip || !matches(target) || !connected(target.networkId) || !MainActivity.hotspot()){status="Нет IP выбранной сети. Проверьте раздачу и пароль iPhone.";return;}
             status="Сеть подключена · IP получен · "+(validated()?"Android подтвердил интернет.":"интернет не подтверждён.")+" "+apStatus();
             rollback=false;
         } catch(Exception failure){status="Не удалось подключиться. Проверьте доступ ADB и Wi-Fi.";}
-        finally {if(rollback)stop(status);}
+        finally {if(rollback)stopOwned(status,startedOwner);}
+    }
+    boolean stopOwned(String reason,String owner){
+        if(owner!=null && owned() && owner.equals(prefs.getString("trial_owner",null)))stop(reason);
+        return owner==null || !owned() || !owner.equals(prefs.getString("trial_owner",null));
     }
     void stop(String reason){
         if(!owned())return;

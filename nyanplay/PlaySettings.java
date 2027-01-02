@@ -632,9 +632,14 @@ public final class PlaySettings extends PhoneWindowActivity {
     private WifiTrial trial;
     private TextView halResult,halCheck,trialConnect,trialStop;
     private LinearLayout trialSwitch;
+    private LinearLayout trialAuto;
+    private TextView trialNetwork,trialAutoResult;
     private TextView phoneProbe,phoneResult,githubProbe,githubResult;
 
     private void trialProfiles(){
+        trialProfiles(false);
+    }
+    private void trialProfiles(boolean rememberOnly){
         if(LocalWifiService.isBusy() || !trial.enabled() || InternetSession.active(this))return;
         background.post(()->{
             try {
@@ -648,12 +653,19 @@ public final class PlaySettings extends PhoneWindowActivity {
                     slot.addView(scroll,-1,-1);
                     NyanDialog dialog=new NyanDialog(this,"Выберите сохранённую сеть iPhone",
                             saved.isEmpty()?"Сначала сохраните сеть через обычное подключение и вернитесь в CarPlay.":
+                            rememberOnly?"Выбранная сеть будет использоваться при запуске CarPlay.":
                             "На стоянке нажмите на сеть для запуска. Возможен обрыв CarPlay.",slot);
                     for(android.net.wifi.WifiConfiguration c:saved){
                         add(choices,Glass.button(screen,c.SSID,false,()->{
                             dialog.dismiss();
-                            if(trial.enabled() && !trial.owned() && !InternetSession.active(this))
-                                runTrial(()->trial.connect(c));
+                            if(!trial.remember(c)){
+                                Toast.makeText(this,"Не удалось сохранить выбор сети",Toast.LENGTH_LONG).show();return;
+                            }
+                            if(!rememberOnly && trial.enabled() && !trial.owned() && !InternetSession.active(this)){
+                                java.util.function.BooleanSupplier valid=WifiTrial.guard();
+                                runTrial(()->trial.connect(c,valid));
+                            }
+                            refreshInternet();
                         }),72,10);
                     }
                     dialog.action("Отмена",false,dialog::dismiss);
@@ -689,6 +701,11 @@ public final class PlaySettings extends PhoneWindowActivity {
         add(list,halCheck,72,12);
         halResult=note(WifiTrial.message());
         trialSwitch=toggle("Точка доступа и клиент Wi-Fi",WifiTrial.FLAG,false);
+        trialAuto=toggle("Автоподключение после запуска CarPlay",WifiAuto.FLAG,false);
+        trialNetwork=Glass.button(screen,"Сеть для автоподключения",false,()->trialProfiles(true));
+        add(list,trialNetwork,72,12);
+        trialAutoResult=note("");
+        note("Для автоматического включения точки настройте на iPhone автоматизацию «CarPlay подключён → Включить режим модема». Выберите сеть один раз и включите автоподключение. Если приёмник ещё не обновлён, переподключите CarPlay после обновления.");
         note("Настраивайте на стоянке. Возможен обрыв CarPlay. На iPhone заранее включите «Разрешать другим». ГУ попробует войти в сохранённую сеть без открытия настроек iPhone. Разбудить точку через Instant Hotspot она не может.");
         phoneProbe=Glass.button(screen,"Запросить Wi-Fi у iPhone · iAP2",false,()->{
             if(trial.enabled() && !LocalWifiService.isBusy())WifiChecks.request(this);
@@ -704,7 +721,10 @@ public final class PlaySettings extends PhoneWindowActivity {
         });
         add(list,githubProbe,72,12);
         githubResult=note("");
-        trialStop=Glass.button(screen,"Завершить тест и выключить клиент Wi-Fi",false,()->runTrial(()->trial.stop("Тест завершён.")));
+        trialStop=Glass.button(screen,"Завершить тест и выключить клиент Wi-Fi",false,()->{
+            WifiAuto.stop(this);
+            refreshInternet();
+        });
         add(list,trialStop,72,12);
         section("Если iPhone не виден");
         note("Откройте на iPhone «Настройки → Режим модема», включите «Разрешать другим» и оставьте экран открытым до подключения.");
@@ -726,6 +746,14 @@ public final class PlaySettings extends PhoneWindowActivity {
         halCheck.setEnabled(!busy && !installingInternet);
         boolean active=trial.enabled();
         int visibility=active?View.VISIBLE:View.GONE;
+        trialAuto.setVisibility(visibility);
+        trialNetwork.setVisibility(visibility);
+        trialAutoResult.setVisibility(visibility);
+        trialAuto.setEnabled(!installingInternet);
+        trialNetwork.setEnabled(!busy && !installingInternet && !owned && !held);
+        String selected=getSharedPreferences(PREFERENCES,0).getString(WifiTrial.TARGET_SSID,null);
+        putText(trialNetwork,selected==null?"Сеть для автоподключения":"Сеть iPhone · "+selected);
+        putText(trialAutoResult,WifiAuto.message());
         phoneProbe.setVisibility(visibility);
         phoneResult.setVisibility(visibility);
         githubProbe.setVisibility(visibility);
@@ -736,11 +764,11 @@ public final class PlaySettings extends PhoneWindowActivity {
             phoneProbe.setEnabled(!held && !busy && !installingInternet && !WifiChecks.waiting());
             githubProbe.setEnabled(!busy && !installingInternet && !WifiChecks.checking);
         }
-        trialSwitch.setEnabled(!busy && !installingInternet && !owned && (!active || !WifiChecks.checking));
+        trialSwitch.setEnabled(!installingInternet && (!active || !WifiChecks.checking));
         trialConnect.setVisibility(trial.enabled() && !owned && !held?View.VISIBLE:View.GONE);
         trialConnect.setEnabled(!busy && !installingInternet);
-        trialStop.setVisibility(owned?View.VISIBLE:View.GONE);
-        trialStop.setEnabled(!busy && !installingInternet);
+        trialStop.setVisibility(owned || (active && getSharedPreferences(PREFERENCES,0).getBoolean(WifiAuto.FLAG,false))?View.VISIBLE:View.GONE);
+        trialStop.setEnabled(!installingInternet);
         internetReturn.setVisibility(held?View.VISIBLE:View.GONE);
         internetReturn.setEnabled(!busy && !installingInternet);
         internetReturn.setAlpha(internetReturn.isEnabled()?1f:.5f);
