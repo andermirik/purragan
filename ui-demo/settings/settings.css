@@ -288,3 +288,11 @@ main .new .righttext{color:#e1e1e4}
 .vehicle-name{display:inline-block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;vertical-align:bottom}
 .readout strong:has(.vehicle-name),.linkrow .righttext:has(.vehicle-name){max-width:65%;min-width:0}
 .car-input{width:100%;font:inherit;font-size:30px;color:white;background:#18191c;padding:18px 23px;border:1px solid #67686e;border-radius:20px;margin-top:26px}
+/* Match the native equal-width segment track, even while pressed. */
+.audio-a [data-topic="2"]{margin-top:20px}
+main .hold-picker{padding:6px;gap:4px;margin-top:12px;border-radius:32px}
+main .hold-picker button{flex:1 1 0;min-width:0;height:52px;padding:0 4px;font-size:19px;border-radius:26px;line-height:1;white-space:nowrap}
+main .hold-picker button:not(.on):hover{background:transparent}
+main .hold-picker button:not(.on):active{background:transparent;color:#fff}
+main .hold-picker button:active{opacity:1}
+main .hold-picker button:focus-visible{outline-offset:-3px}

@@ -10,7 +10,7 @@ const defaultsHU={
  hotspot:1,connectAuto:true,displayDock:1,displayRate:1,apsta:false,zone:0,
  route:0,sony:0,music:false,boot:true,tone:true,race:0,hidePlot:false,
  gainAuto:true,dsp:dspMax,processing:0,
- enabled:false,pause:false,total:100,duck:75,speak:true,signal:true,keep:true,gpt:false,return:true,
+ enabled:false,pause:false,total:100,duck:75,speak:true,signal:true,keep:true,holdMode:0,return:true,
  // Separate steps are in the Android development version, after 1.15.48.
  abs:false,voice:10,ping:10,
  raceScreen:true,raceSound:true,launch:false,isg:0
@@ -76,7 +76,7 @@ const routeDetail=()=>['Музыка и голос идут по Bluetooth.','М
 const toneDetail=()=>st.route==2?'Настройка сохранена для Bluetooth.':st.tone?'На тихой музыке добавляет бас и верх. С уровня 14 коррекция отключается.':'Дополнительная коррекция выключена.';
 const sonyDetail=()=>st.sony?'Один режим Sony для 3 и 10 полос.':st.route==2?'Режим задаёт ГУ.':'Стерео по профилю «На каждый день».';
 const raceHint='Для 10 полос по Bluetooth. После выхода вернётся основной профиль. Ручной режим Sony сохранится.';
-function setParam(key,n){st[key]=n;draw()}
+function setParam(key,n){if(key==='holdMode'&&st[key]!==n)parent.holdModeChanged();st[key]=n;draw()}
 function setAbs(n){st.abs=!!n;draw()}
 function pickSeat(n){st.x=st.y=n===0?25:50;st.seat=n;draw()}
 const sect=(name,ic)=>`<h2 class="inlineTitle">${ic?icon(ic,30):''}${name}</h2>`;
@@ -114,6 +114,14 @@ const seatOpts=()=>radio(['Водитель','По центру'],st.seat,'pickS
 const balance=()=>`<div class="balance">${mapPad()}<div class="opts">${sect('Баланс салона')}${seatOpts()}</div></div>`;
 function soundA(){return `<section class="col sound-a">${sect('Звук с iPhone','phone')}${source()}${descLine(routeDetail())}${line}${sect('При запуске','power')}${start()}<div class="race-block">${sect("Super Race","flag")}${raceControl()}</div></section>
 <section class="col">${sect('Режим Sony','sound')}${sony()}${toggle('Тонкомпенсация для 10 полос','tone')}<div style="height:25px"></div>${balance()}</section>`}
+const holdLabels=['Выкл.','Открыть GPT','Голос ChatGPT','Звонок Dot'];
+const holdHints=['Короткое нажатие запускает Purragan.',
+ 'Открытие ChatGPT, как раньше. Удерживайте микрофон 0,7 с; для разговора нужен автостарт на iPhone.',
+ 'Удерживайте 0,7 с. Назовите команду iPhone «Speak to ChatGPT Voice».',
+ 'Удерживайте 0,7 с. Назовите команду iPhone «Call Dot» и выберите нужного Dot.'];
+function holdPicker(){
+ return `<h2 class="inlineTitle">Удержание микрофона</h2><div class="chooser hold-picker" role="group" aria-label="Удержание микрофона">${holdLabels.map((s,i)=>click(s,`setParam('holdMode',${i})`,st.holdMode===i?'on':'').replace('<button','<button aria-pressed="'+(st.holdMode===i)+'"')).join('')}</div>${descLine(holdHints[st.holdMode])}${st.holdMode?toggle('Возвращать карту и музыку','return'):''}`
+}
 function voiceA(){
  const channels=st.abs?['voice','ping','duck']:['total','duck']
  const levelHint=st.abs?'На время ответа ГУ переключает громкость для голоса и сигнала, затем возвращает прежний уровень.':'Громкость голоса и сигнала зависит от уровня речи на ГУ.'
@@ -135,8 +143,7 @@ function voiceA(){
    ${sect('Запуск и память')}
    ${toggle('Держать модели в памяти','keep')}
    <div data-topic="2">
-    ${toggle('ChatGPT при удержании','gpt')}
-    ${st.gpt?toggle('Возвращать карту и музыку','return')+descLine('Удерживайте микрофон 0,7 с. Для начала разговора включите автостарт в ChatGPT на iPhone.'):''}
+    ${holdPicker()}
    </div>
   </div>
  </section>`

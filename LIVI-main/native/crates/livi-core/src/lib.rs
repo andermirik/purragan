@@ -71,6 +71,8 @@ pub use helper::Helper;
 use hub::Hub;
 pub use livi_media::output::{InProcessOutput, OutputBackend};
 pub use projection::{foregrounded, set_assistant_attenuation};
+#[cfg(in_process)]
+pub use projection::{cp_home_from_host, open_cp_app_from_host};
 pub use resources::Resources;
 use server::Core;
 use services::Services;
@@ -177,6 +179,8 @@ pub async fn run(
         config,
     });
     let (asks_tx, asks, dongle_asks, update_asks) = projection::ui_channels(wants);
+    #[cfg(in_process)]
+    projection::set_host_cp_commands(asks_tx.commands.clone());
     let core = Arc::new(
         Core::new(hub, config_file, uid, quit.clone(), asks_tx)
             .with_mfi(user_data.join("mfi"))

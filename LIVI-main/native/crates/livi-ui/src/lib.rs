@@ -68,7 +68,7 @@ type Pick = Box<dyn Fn()>;
 type Copier = Box<dyn Fn(&str)>;
 type MediaSink = Box<dyn Fn(bool, bool)>;
 type NowSink = Box<dyn Fn(&NowPlaying)>;
-type ProjectionSink = Box<dyn Fn(Option<Protocol>, bool, bool)>;
+type ProjectionSink = Box<dyn Fn(Option<Protocol>, bool, bool, Option<u64>)>;
 
 thread_local! {
     static CLIENT: RefCell<Option<Client>> = const { RefCell::new(None) };
@@ -353,9 +353,9 @@ fn apply(ui: &AppWindow, update: Update) {
         Update::ViewArea(area) => ui.set_view_area(view_area(area)),
         Update::Video(video) => video_ui::show(ui, video),
         Update::Mirrored(mirrored) => video_ui::mirrored(ui, mirrored),
-        Update::Projection(projection, streaming, camera) => PROJECTION_SINK.with_borrow(|s| {
+        Update::Projection(projection, streaming, camera, session) => PROJECTION_SINK.with_borrow(|s| {
             if let Some(s) = s {
-                s(projection, streaming, camera);
+                s(projection, streaming, camera, session);
             }
         }),
         Update::Held(held) => ui.set_held(held),
@@ -653,7 +653,7 @@ pub fn receiver_settings(service: bool) {
     }
 }
 
-pub fn set_projection_sink(sink: impl Fn(Option<Protocol>, bool, bool) + 'static) {
+pub fn set_projection_sink(sink: impl Fn(Option<Protocol>, bool, bool, Option<u64>) + 'static) {
     PROJECTION_SINK.with_borrow_mut(|s| *s = Some(Box::new(sink)));
 }
 

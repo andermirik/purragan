@@ -73,6 +73,31 @@ pub fn foregrounded() {
     let _ = foreground().send(());
 }
 
+// Host-only typed command path. Unlike generic vehicle-page patches, this
+// preserves the link that was visible when the user requested the handoff.
+#[cfg(in_process)]
+static HOST_CP_COMMANDS: std::sync::OnceLock<mpsc::UnboundedSender<UiCommand>> =
+    std::sync::OnceLock::new();
+
+#[cfg(in_process)]
+pub(crate) fn set_host_cp_commands(sender: mpsc::UnboundedSender<UiCommand>) {
+    let _ = HOST_CP_COMMANDS.set(sender);
+}
+
+#[cfg(in_process)]
+pub fn open_cp_app_from_host(id: SessionId, target: String) {
+    if let Some(tx) = HOST_CP_COMMANDS.get() {
+        let _ = tx.send(UiCommand::OpenCpApp(id, target));
+    }
+}
+
+#[cfg(in_process)]
+pub fn cp_home_from_host(id: SessionId) {
+    if let Some(tx) = HOST_CP_COMMANDS.get() {
+        let _ = tx.send(UiCommand::CpHome(id));
+    }
+}
+
 mod aa;
 pub mod airplay;
 pub mod android_auto;
@@ -531,6 +556,8 @@ pub enum UiCommand {
     ForgetDevice(String),
     CameraFound(bool),
     OpenApp(String),
+    OpenCpApp(SessionId, String),
+    CpHome(SessionId),
     PressKey(String),
 }
 
@@ -874,6 +901,8 @@ impl Projection {
                     UiCommand::ForgetDevice(id) => self.forget_device(&id),
                     UiCommand::CameraFound(found) => self.camera_found(found),
                     UiCommand::OpenApp(target) => self.open_app(&target),
+                    UiCommand::OpenCpApp(id, target) => self.open_cp_app(id, &target),
+                    UiCommand::CpHome(id) => self.cp_home(id),
                     UiCommand::PressKey(binding) => self.press_named(&binding),
                 },
                 Some(input) = asks.input.recv() => self.input(input),

@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
+import re
 
 root=Path(__file__).resolve().parents[1]
 src=root/'LIVI-main/android/app/src/main/java/dev/fio/livi'
@@ -17,6 +18,14 @@ def method(source, signature):
     return source[start:at]
 
 activity=(src/'LiviActivity.java').read_text()
+home=(root/'shared/NyanHome.java').read_text()
+# Extract actual wire constants and receiver dispatch, not a second routing implementation.
+constants=''.join(re.findall(r'public static final String (?:CHATGPT|CALL_SHORTCUT|HANDOFF_SESSION|ANSWER_CALL|END_CALL)="[^"]+";',home))
+assert 'CALL_SHORTCUT="dev.fio.livi.CALL_SHORTCUT"' in constants
+assert 'controls.addAction(dev.univ.nyanui.NyanHome.CALL_SHORTCUT);' in activity
+assert 'registerReceiver(voicePause, controls,\n                "dev.fio.livi.NYAN_CONTROL", null);' in activity
+chat_dispatch=activity[activity.index('            if(dev.univ.nyanui.NyanHome.CHATGPT.equals(i.getAction()))'):
+                       activity.index('            boolean answer=dev.univ.nyanui.NyanHome.ANSWER_CALL.equals(i.getAction());')]
 files={
 'android/car/hardware/inputKey/CarKeyEvent':'''public class CarKeyEvent {
  int action,code;
@@ -34,14 +43,22 @@ files={
 'android/content/Context':'''public class Context {
  public int sent;
  public Context getApplicationContext(){return this;}
- public void sendBroadcast(Intent i,String permission){assert permission.equals("dev.fio.livi.NYAN_CONTROL");sent++;}
+ public void sendBroadcast(Intent i,String permission){assert i.getAction().equals("dev.fio.livi.END_CALL") || i.getAction().equals("dev.fio.livi.ANSWER_CALL");assert permission.equals("dev.fio.livi.NYAN_CONTROL");sent++;}
 }''',
 'android/content/Intent':'''public class Intent {
- public Intent(String action){assert action.equals("dev.fio.livi.END_CALL") || action.equals("dev.fio.livi.ANSWER_CALL");}
+ private final String action;private String mode;private Boolean dashboard;private Long token;
+ public Intent(String action){this.action=action;}
+ public String getAction(){return action;}
  public Intent setPackage(String p){assert p.equals("dev.fio.livi");return this;}
- public Intent putExtra(String k,long v){assert k.equals("when") && v==1000;return this;}
+ public Intent putExtra(String k,long v){if(k.equals("handoff_session"))token=v;else assert k.equals("when") && v==1000;return this;}
+ public long getLongExtra(String k,long fallback){assert k.equals("handoff_session");return token==null?fallback:token;}
+ public boolean hasExtra(String k){assert k.equals("handoff_session");return token!=null;}
+ public Intent putExtra(String k,String v){assert k.equals("mode");mode=v;return this;}
+ public Intent putExtra(String k,boolean v){assert k.equals("dashboard");dashboard=v;return this;}
+ public String getStringExtra(String k){assert k.equals("mode");return mode;}
+ public boolean getBooleanExtra(String k,boolean fallback){assert k.equals("dashboard");return dashboard==null?fallback:dashboard;}
 }''',
-'dev/univ/nyanui/NyanHome':'public class NyanHome {public static final String ANSWER_CALL="dev.fio.livi.ANSWER_CALL", END_CALL="dev.fio.livi.END_CALL";}',
+'dev/univ/nyanui/NyanHome':'public class NyanHome {'+constants+'}',
 'dev/univ/nyanplay/PhoneTest':'''import android.car.hardware.inputKey.*;
 class CarServiceAdapter {
  static CarServiceAdapter current;
@@ -90,7 +107,8 @@ public class PhoneTest {
  public int getRepeatCount(){return repeat;} public boolean isCanceled(){return false;}
 }''',
 'android/media/AudioManager':'''public class AudioManager {
- public static final int ADJUST_RAISE=1,ADJUST_LOWER=-1;
+ public static final int ADJUST_RAISE=1,ADJUST_LOWER=-1,MODE_NORMAL=0,MODE_RINGTONE=1,MODE_IN_CALL=2,MODE_IN_COMMUNICATION=3;
+ public int mode;public boolean sco;public int getMode(){return mode;}public boolean isBluetoothScoOn(){return sco;}
  public static int volume;
  public void adjustVolume(int direction,int flags){volume+=direction;}
 }''',
@@ -104,15 +122,18 @@ public class PhoneTest {
 'android/view/accessibility/AccessibilityEvent':'public class AccessibilityEvent {}',
 'android/util/Log':'public class Log {public static int w(String t,String s){return 0;} public static int i(String tag,String text){return 0;}}',
 'dev/fio/livi/LiviActivity':'''import android.view.KeyEvent;
+import android.media.AudioManager;
+import android.content.Intent;
 class Parent { public boolean dispatchKeyEvent(KeyEvent e){return false;} }
 class LiviActivity extends Parent {
  static class Media {void cancelVoice(){}} Media mediaSession;
  class Race { void wheel(KeyEvent e){}void cancelWheel(){} int canceled;void userTransport(){canceled++;} }
  Race raceAudio=new Race();
- boolean externalMusic,original,resumed=true,streaming=true,cameraVisible;boolean hasWindowFocus(){return true;}
- int projectionKind=1;
+ boolean externalMusic,original,resumed=true,streaming=true,cameraVisible,focused=true,destroyed,finishing;boolean hasWindowFocus(){return focused;}
+ AudioManager audio=new AudioManager();public <T>T getSystemService(Class<T> type){return type.cast(audio);}
+ int projectionKind=1;long handoffSession=42,carplaySession=7;
  int nativeDown,nativeUp,calls;
- boolean isDestroyed(){return false;} boolean isFinishing(){return false;}
+ boolean isDestroyed(){return destroyed;} boolean isFinishing(){return finishing;}
  static class Stage {
   Runnable pending;
   void postDelayed(Runnable r,int ms){assert ms==3500 || ms==650;pending=r;}
@@ -120,9 +141,18 @@ class LiviActivity extends Parent {
   void run(){Runnable r=pending;pending=null;if(r!=null)r.run();}
  }
  Stage stage=new Stage();
- void openChat(boolean back){chat(back);}
+ void openChat(boolean back){receiveChat(new Intent("dev.fio.livi.CHATGPT").putExtra("dashboard",back));}
+ void openShortcut(String mode,boolean back){openShortcut(mode,back,handoffSession);}
+ void openShortcut(String mode,boolean back,long token){receiveChat(new Intent("dev.fio.livi.CALL_SHORTCUT").putExtra("mode",mode).putExtra("dashboard",back).putExtra("handoff_session",token));}
+ void receiveChat(Intent i){
+ '''+chat_dispatch+'''
+ }
  '''+activity[activity.index('    private boolean chatWindow()'):activity.index('    @Override public boolean dispatchTouchEvent(')]+'''
- int answers,chats,homes;void publish(String json){
+ java.util.List<Long> cpRequests=new java.util.ArrayList<>(),cpHomes=new java.util.ArrayList<>();
+ void openCpApp(long id,String url){cpRequests.add(id);publish("{\\"Vehicle.Cabin.Infotainment.HMI.CurrentPage\\":\\"/projection/"+url+"\\"}");}
+ void cpDashboard(long id){cpHomes.add(id);publish("{\\"Vehicle.Cabin.Infotainment.HMI.Key\\":\\"home\\"}");}
+ int answers,chats,homes;final java.util.List<String> shortcuts=new java.util.ArrayList<>();void publish(String json){
+ if(json.contains("/projection/shortcuts://")){shortcuts.add(json);return;}
  if(json.contains("/projection/chatgpt://")){chats++;return;}
  if(json.contains("home")){homes++;return;}if(json.contains("acceptPhone")){answers++;return;}assert json.equals("{\\\"Vehicle.Cabin.Infotainment.HMI.Key\\\":\\\"rejectPhone\\\"}");calls++;}
  long lastEndCall=-1,lastAnswerCall=-1;
@@ -145,6 +175,60 @@ public class WheelKeysTest {
   g.openChat(true);g.stage.run();press(g,87);g.stage.run();assert g.homes==3;
   g.openChat(true);g.stage.run();g.openChat(false);g.stage.run();assert g.homes==4;
   g.openChat(true);g.streaming=false;g.stage.run();assert g.homes==4;
+  LiviActivity shortcuts=new LiviActivity();
+  String chatgpt="{\\"Vehicle.Cabin.Infotainment.HMI.CurrentPage\\":\\"/projection/shortcuts://run-shortcut?name=Speak%20to%20ChatGPT%20Voice\\"}";
+  String dot="{\\"Vehicle.Cabin.Infotainment.HMI.CurrentPage\\":\\"/projection/shortcuts://run-shortcut?name=Call%20Dot\\"}";
+  shortcuts.openShortcut("chatgpt",false);shortcuts.stage.run();
+  assert shortcuts.shortcuts.equals(java.util.Arrays.asList(chatgpt)) && shortcuts.homes==0;
+  shortcuts.openShortcut("dot",true);shortcuts.stage.run();shortcuts.stage.run();shortcuts.stage.run();
+  assert shortcuts.shortcuts.equals(java.util.Arrays.asList(chatgpt,dot)) && shortcuts.homes==2;
+  for(String invalid:new String[]{null,"off","legacy","DOT","shortcuts://run-shortcut?name=Anything"}){
+   shortcuts.openShortcut(invalid,true);shortcuts.stage.run();
+  }
+  assert shortcuts.shortcuts.size()==2 && shortcuts.homes==2 && shortcuts.chats==0;
+  shortcuts.streaming=false;shortcuts.openShortcut("dot",true);shortcuts.streaming=true;
+  shortcuts.projectionKind=2;shortcuts.openShortcut("dot",true);shortcuts.projectionKind=1;
+  shortcuts.original=true;shortcuts.openShortcut("dot",true);shortcuts.original=false;
+  shortcuts.cameraVisible=true;shortcuts.openShortcut("dot",true);shortcuts.cameraVisible=false;
+  shortcuts.focused=false;shortcuts.openShortcut("dot",true);shortcuts.focused=true;
+  shortcuts.resumed=false;shortcuts.openShortcut("dot",true);shortcuts.resumed=true;
+  shortcuts.destroyed=true;shortcuts.openShortcut("dot",true);shortcuts.destroyed=false;
+  shortcuts.finishing=true;shortcuts.openShortcut("dot",true);shortcuts.finishing=false;
+  for(int mode:new int[]{AudioManager.MODE_RINGTONE,AudioManager.MODE_IN_CALL,AudioManager.MODE_IN_COMMUNICATION}){
+   shortcuts.audio.mode=mode;shortcuts.openShortcut("dot",true);
+  }
+  shortcuts.audio.mode=AudioManager.MODE_NORMAL;shortcuts.audio.sco=true;
+  shortcuts.openShortcut("dot",true);shortcuts.audio.sco=false;
+  shortcuts.stage.run();assert shortcuts.shortcuts.size()==2 && shortcuts.homes==2;
+  shortcuts.openShortcut("dot",true);shortcuts.openShortcut("chatgpt",false);
+  shortcuts.stage.run();assert shortcuts.shortcuts.size()==4 && shortcuts.homes==2;
+  shortcuts.openShortcut("dot",true);shortcuts.stage.run();press(shortcuts,87);shortcuts.stage.run();
+  assert shortcuts.shortcuts.size()==5 && shortcuts.homes==3;
+  shortcuts.receiveChat(new android.content.Intent("dev.fio.livi.CHATGPT").putExtra("mode","dot").putExtra("dashboard",false));
+  assert shortcuts.chats==1 && shortcuts.shortcuts.size()==5;
+  shortcuts.openShortcut("dot",true,0);shortcuts.openShortcut("dot",true,-1);
+  shortcuts.receiveChat(new android.content.Intent("dev.fio.livi.CALL_SHORTCUT").putExtra("mode","dot"));
+  shortcuts.handoffSession=43;
+  shortcuts.openShortcut("dot",true,42);
+  shortcuts.receiveChat(new android.content.Intent("dev.fio.livi.CHATGPT").putExtra("handoff_session",42L));
+  shortcuts.stage.run();assert shortcuts.shortcuts.size()==5 && shortcuts.homes==3 && shortcuts.chats==1:"stale or absent token accepted";
+  shortcuts.handoffSession=0;shortcuts.openShortcut("dot",true,43);shortcuts.stage.run();
+  assert shortcuts.shortcuts.size()==5 && shortcuts.homes==3;
+  shortcuts.handoffSession=44;shortcuts.openShortcut("dot",false,44);
+  assert shortcuts.shortcuts.size()==6;
+  shortcuts.receiveChat(new android.content.Intent("dev.fio.livi.CHATGPT").putExtra("handoff_session",44L).putExtra("dashboard",false));
+  assert shortcuts.chats==2;
+  shortcuts.openChat(false);assert shortcuts.chats==3:"old shell without token must work";
+  shortcuts.audio=null;shortcuts.openShortcut("dot",true);shortcuts.stage.run();
+  assert shortcuts.shortcuts.size()==6 && shortcuts.homes==3;
+  assert shortcuts.cpRequests.size()==9 && shortcuts.cpRequests.stream().allMatch(id->id==7L):"request did not bind native session";
+  assert shortcuts.cpHomes.size()==3 && shortcuts.cpHomes.stream().allMatch(id->id==7L);
+  shortcuts.audio=new AudioManager();shortcuts.openShortcut("dot",true);
+  shortcuts.carplaySession=8;shortcuts.stage.run();shortcuts.stage.run();
+  assert shortcuts.homes==3:"old delayed Dashboard entered replacement session";
+  shortcuts.carplaySession=0;shortcuts.openShortcut("dot",true);shortcuts.stage.run();
+  assert shortcuts.shortcuts.size()==7 && shortcuts.homes==3:"no native session cannot dispatch";
+  System.out.println("OK Shortcut receiver: exact destinations, one request, call/projection guards, cancellation");
   int[] media={85,87,88,126,127};
   LiviActivity bt=new LiviActivity();bt.externalMusic=true;
   assert bt.dispatchKeyEvent(e(0,6,0)) && bt.dispatchKeyEvent(e(0,6,1)) && bt.calls==0;

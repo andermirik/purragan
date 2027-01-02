@@ -30,9 +30,25 @@ public final class VoiceService extends AccessibilityService {
         return prefs(c).getBoolean(ABSOLUTE,false)?step(c,ping?PING_LEVEL:SPEECH_LEVEL):0;
     }
     static int volume(Context c){return Math.max(0,Math.min(100,prefs(c).getInt(VOLUME,100)));}
-    static final String GPT="voice_carplay_chatgpt",DASH="voice_carplay_dashboard";
+    static final String GPT="voice_carplay_chatgpt",DASH="voice_carplay_dashboard",HOLD_MODE="voice_carplay_hold_mode";
+    static final int HOLD_OFF=0,HOLD_LEGACY=1,HOLD_CHATGPT=2,HOLD_DOT=3;
+    private static volatile long holdRevision;
+    static int holdMode(Context c){
+        SharedPreferences options=prefs(c);
+        try{
+            if(!options.contains(HOLD_MODE))return options.getBoolean(GPT,false)?HOLD_LEGACY:HOLD_OFF;
+            int mode=options.getInt(HOLD_MODE,HOLD_OFF);
+            return mode>=HOLD_OFF && mode<=HOLD_DOT?mode:HOLD_OFF;
+        }catch(ClassCastException malformed){return HOLD_OFF;}
+    }
+    static void selectHoldMode(Context c,int mode){
+        if(mode<HOLD_OFF || mode>HOLD_DOT)mode=HOLD_OFF;
+        if(holdMode(c)!=mode)holdRevision++;
+        // A downgraded shell must not silently open ChatGPT for a new Shortcut mode.
+        prefs(c).edit().putInt(HOLD_MODE,mode).putBoolean(GPT,mode==HOLD_LEGACY).apply();
+    }
     private static final long HOLD_MS=700;
-    private Runnable hold,shortFailure;
+    private Runnable hold,shortFailure,shortVisual;
     private long holdDown;
     private volatile CountDownLatch deciding;
     static final String PAUSE="voice_pause_music";
@@ -95,7 +111,8 @@ public final class VoiceService extends AccessibilityService {
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences(PlaySettings.PREFERENCES,0);}
     static boolean enabled(Context c){return prefs(c).getBoolean(ENABLED,false);}
     static boolean connected(){return active!=null;}
-    static String label(){return status+volumeNotice;}
+    private static final String NEED_RECEIVER="Обновите приёмник до test103 для запуска команды iPhone.";
+    static String label(){String message=status;return (ReceiverInstaller.ready && NEED_RECEIVER.equals(message)?"":message)+volumeNotice;}
     static boolean restoring(){return restoring;}
     static boolean recovering(Context c){return !enabled(c) && VoiceStock.hasRecovery(prefs(c));}
     static boolean mic(Context c){return c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;}
@@ -307,34 +324,49 @@ public final class VoiceService extends AccessibilityService {
         });
     }
 
-    private boolean chatEnabled(){
-        return active==this && armed && enabled(this) && PhoneWindowService.visible()
-                && prefs(this).getBoolean(GPT,false);
+    private boolean handoffEnabled(int mode){
+        return mode!=HOLD_OFF && active==this && armed && enabled(this) && PhoneWindowService.visible()
+                && holdMode(this)==mode;
+    }
+
+    private boolean handoffReady(int mode,long selection,long epoch,long session){
+        return handoffEnabled(mode) && holdRevision==selection && PhoneWindowService.projectionEpoch()==epoch
+                && PhoneWindowService.handoffSession()==session && !MicSession.inCall()
+                && (mode==HOLD_LEGACY || (session>0 && ReceiverInstaller.ready));
     }
 
     private void endHold(){
         if(hold!=null)ui.removeCallbacks(hold);
         hold=null;
         shortFailure=null;
+        shortVisual=null;
         CountDownLatch gate=deciding;
         deciding=null;
         if(gate!=null)gate.countDown();
     }
 
-    private void longPress(long ticket){
+    private void longPress(long ticket,int mode,long selection,long epoch,long session){
         if(hold==null)return;
         if(!control.valid(ticket)){endHold();return;}
-        boolean launch=chatEnabled() && !MicSession.inCall();
+        boolean launch=handoffReady(mode,selection,epoch,session);
         cancel();
-        if(!launch)return;
+        if(!launch){
+            if(mode>=HOLD_CHATGPT && handoffEnabled(mode) && !ReceiverInstaller.ready)
+                status=NEED_RECEIVER;
+            return;
+        }
         long cancelled=control.ticket();
         // Queue behind session.finally so the phone gets a free microphone.
         worker.execute(()->ui.post(()->{
-            if(control.ticket()!=cancelled || !chatEnabled() || MicSession.inCall())return;
-            island.chatGPT();
-            ui.postDelayed(dismiss,1300);
-            sendBroadcast(new Intent(dev.univ.nyanui.NyanHome.CHATGPT).setPackage("dev.fio.livi")
-                    .putExtra("dashboard",prefs(this).getBoolean(DASH,true)),"dev.fio.livi.NYAN_CONTROL");
+            if(control.ticket()!=cancelled || !handoffReady(mode,selection,epoch,session))return;
+            boolean legacy=mode==HOLD_LEGACY;
+            Intent request=new Intent(legacy?dev.univ.nyanui.NyanHome.CHATGPT:dev.univ.nyanui.NyanHome.CALL_SHORTCUT)
+                    .setPackage("dev.fio.livi").putExtra("dashboard",prefs(this).getBoolean(DASH,true));
+            if(!legacy)request.putExtra("mode",mode==HOLD_CHATGPT?"chatgpt":"dot");
+            if(session>0)request.putExtra(dev.univ.nyanui.NyanHome.HANDOFF_SESSION,session);
+            island.handoff();
+            ui.postDelayed(dismiss,VoiceIsland.HANDOFF_MS+20);
+            sendBroadcast(request,"dev.fio.livi.NYAN_CONTROL");
         }));
     }
 
@@ -345,8 +377,9 @@ public final class VoiceService extends AccessibilityService {
             if(event.isCanceled())cancel();
             else if(event.getEventTime()-holdDown>=HOLD_MS)hold.run();
             else {
-                Runnable failure=shortFailure;
+                Runnable failure=shortFailure,visual=shortVisual;
                 endHold();
+                if(visual!=null)visual.run();
                 if(failure!=null)failure.run();
             }
         }
@@ -356,10 +389,12 @@ public final class VoiceService extends AccessibilityService {
             case START:
                 endHold();
                 long ticket=control.ticket();
-                if(chatEnabled()){
+                int mode=holdMode(this);
+                if(handoffEnabled(mode)){
                     holdDown=event.getDownTime();
                     deciding=new CountDownLatch(1);
-                    hold=()->longPress(ticket);
+                    long selection=holdRevision,epoch=PhoneWindowService.projectionEpoch(),session=PhoneWindowService.handoffSession();
+                    hold=()->longPress(ticket,mode,selection,epoch,session);
                     ui.postDelayed(hold,HOLD_MS);
                 }
                 begin(ticket);
@@ -415,19 +450,21 @@ public final class VoiceService extends AccessibilityService {
             off(this,"ГУ не разрешило запуск микрофона.");
             return;
         }
-        island.processing();
+        // Capture immediately, but do not flash the local assistant while a hold is undecided.
+        if(hold==null)island.processing();
+        else shortVisual=island::processing;
         worker.execute(()->session(ticket,pressed));
     }
 
     private void post(long ticket,Runnable work){
         ui.post(()->{if(control.valid(ticket))work.run();});
     }
-    private void finish(long ticket,String message){
-        finish(ticket,message,false);
+    private void visual(long ticket,Runnable work){
+        post(ticket,()->{if(hold!=null)shortVisual=work;else work.run();});
     }
-    private void finish(long ticket,String message,boolean localFailure){
+    private void finish(long ticket,String message){
         post(ticket,()->{
-            if(localFailure && hold!=null){
+            if(hold!=null){
                 shortFailure=()->finish(ticket,message);
                 return;
             }
@@ -476,8 +513,8 @@ public final class VoiceService extends AccessibilityService {
                 try{pcm=audio.record(()->{
                     VoiceEngine ready=readyEngine();
                     return ready==null?null:ready.asr;
-                },()->post(ticket,island::listening),
-                        value->post(ticket,()->island.level(value)),listening,command,stockResident && question==null);}
+                },()->visual(ticket,island::listening),
+                        value->post(ticket,()->{if(hold==null)island.level(value);}),listening,command,stockResident && question==null);}
                 catch(IOException | IllegalStateException unavailable){
                     if(listening.getAsBoolean()){
                         warn("capture",unavailable);
@@ -490,7 +527,7 @@ public final class VoiceService extends AccessibilityService {
             }
         }finally{selected=choice.getAndSet(closed);}
         if(!valid.getAsBoolean())return null;
-        post(ticket,island::processing);
+        visual(ticket,island::processing);
         if(!audio.available()){
             post(ticket,()->status="Микрофон занят связью");
             finish(ticket,"Микрофон занят связью");
@@ -550,7 +587,7 @@ public final class VoiceService extends AccessibilityService {
             }
             if(refusal!=null){
                 android.util.Log.i("Purragan","Voice request refused "+refusal);
-                finish(ticket,refusal,VoiceAudio.DENIED.equals(refusal));
+                finish(ticket,refusal);
                 return;
             }
             session.prepareVoice(connected);
@@ -559,6 +596,15 @@ public final class VoiceService extends AccessibilityService {
             while(connected.getAsBoolean()){
                 String packet=listen(ticket,audio,valid,connected,question,repeatAnswer);
                 if(packet==null || !connected.getAsBoolean())return;
+                // Capture starts on DOWN, but an undecided gesture must never speak, ask, or actuate the car.
+                CountDownLatch gate=deciding;
+                if(gate!=null){
+                    if(!gate.await(HOLD_MS+300,TimeUnit.MILLISECONDS)){
+                        post(ticket,this::cancel);
+                        return;
+                    }
+                    if(!connected.getAsBoolean())return;
+                }
                 boolean asking=packet.startsWith("?");
                 String target=asking?engine.nlu.pendingTarget():packet;
                 if(target.contains("trunk")){
@@ -593,15 +639,6 @@ public final class VoiceService extends AccessibilityService {
                 }
                 if(packet.isEmpty()){finish(ticket,"Не удалось понять команду");return;}
                 if(!connected.getAsBoolean())return;
-                // Capture starts on DOWN, but an undecided gesture must never actuate the car.
-                CountDownLatch gate=deciding;
-                if(gate!=null){
-                    if(!gate.await(HOLD_MS+300,TimeUnit.MILLISECONDS)){
-                        post(ticket,this::cancel);
-                        return;
-                    }
-                    if(!connected.getAsBoolean())return;
-                }
                 VoiceActions.Result action=VoiceActions.dispatch(this,null,packet,connected);
                 if(!connected.getAsBoolean())return;
                 String outcome=action.outcome;
@@ -631,7 +668,7 @@ public final class VoiceService extends AccessibilityService {
         }catch(Exception failure){
             warn("session",failure);
             if(!mic(this))post(ticket,()->off(this,"Нужен доступ к микрофону."));
-            else finish(ticket,"Не удалось выполнить команду",true);
+            else finish(ticket,"Не удалось выполнить команду");
         }finally{
             try{
                 if(engine!=null){

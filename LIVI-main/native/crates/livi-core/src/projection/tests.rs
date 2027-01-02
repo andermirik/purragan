@@ -2493,3 +2493,33 @@ async fn a_picked_clock_waits_for_apply() {
     rig.p.hold_clock(back);
     assert!(waiting(&rig), "a picked time always sets the seconds");
 }
+
+#[tokio::test]
+async fn stale_handoff_is_not_retargeted_to_the_replacement_carplay_session() {
+    let mut rig = Rig::new();
+    rig.connect(1, true);
+    rig.want(Front::Projection);
+    rig.drain();
+    let url = "shortcuts://run-shortcut?name=Call%20Dot";
+    let captured = rig.hub.watch().borrow().sessions.carplay_session.unwrap();
+    assert_eq!(captured, 1);
+    rig.p.open_cp_app(captured, url);
+    assert_eq!(rig.drain(), [stack(1, StackCmd::RequestUi(url.into()))]);
+    rig.p.close_by_link(Link::Cp(1));
+    rig.connect(2, true);
+    rig.want(Front::Projection);
+    rig.drain();
+    assert_eq!(rig.hub.watch().borrow().sessions.carplay_session, Some(2));
+    rig.p.open_cp_app(captured, url);
+    rig.p.cp_home(captured);
+    assert!(rig.drain().is_empty());
+    rig.p.open_cp_app(2, url);
+    assert_eq!(rig.drain(), [stack(2, StackCmd::RequestUi(url.into()))]);
+    rig.p.cp_home(2);
+    assert_eq!(rig.drain(), [stack(2, knob(KnobState { home: true, ..Default::default() }))]);
+    rig.want(Front::Livi);
+    rig.drain();
+    rig.p.open_cp_app(2, url);
+    rig.p.cp_home(2);
+    assert!(rig.drain().is_empty());
+}

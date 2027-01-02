@@ -15,7 +15,8 @@ final class VoiceSettings {
     private final PlaySettings host;
     private final LinearLayout row;
     private final Switch control;
-    private final TextView state,recover;
+    private final TextView state,recover,holdHint;
+    private final LinearLayout holdDashboard;
     private final VoiceFiles files;
     private boolean waitingForKeyAccess;
     private String detail="";
@@ -33,19 +34,31 @@ final class VoiceSettings {
         host.voiceDucking();
         host.section("Запуск и память");
         host.toggle("Держать модели в памяти",VoiceService.KEEP,VoiceService.KEEP_DEFAULT);
-        SharedPreferences options=host.getSharedPreferences(PlaySettings.PREFERENCES,0);
-        Switch enabled=new Switch(host);
-        LinearLayout chat=host.switchRow("ChatGPT при удержании",options.getBoolean(VoiceService.GPT,false),enabled);
-        LinearLayout dash=host.toggle("Возвращать карту и музыку",VoiceService.DASH,true);
-        Runnable visibility=()->dash.setVisibility(options.getBoolean(VoiceService.GPT,false)?View.VISIBLE:View.GONE);
-        visibility.run();
-        chat.setOnClickListener(v->{
-            enabled.toggle();
-            options.edit().putBoolean(VoiceService.GPT,enabled.isChecked()).apply();
-            chat.setContentDescription("ChatGPT при удержании"+(enabled.isChecked()?", включено":", выключено"));
-            visibility.run();
-        });
+        int mode=VoiceService.holdMode(host);
+        host.section("Удержание микрофона");
+        host.segments(new String[]{"Выкл.","Открыть GPT","Голос ChatGPT","Звонок Dot"},mode,this::changeHold);
+        holdHint=host.note(holdHintWithReceiver(mode));
+        holdDashboard=host.toggle("Возвращать карту и музыку",VoiceService.DASH,true);
+        holdDashboard.setVisibility(mode==VoiceService.HOLD_OFF?View.GONE:View.VISIBLE);
         refresh();
+    }
+    private static String holdHint(int mode){
+        switch(mode){
+            case VoiceService.HOLD_LEGACY:return "Открытие ChatGPT, как раньше. Удерживайте микрофон 0,7 с; для разговора нужен автостарт на iPhone.";
+            case VoiceService.HOLD_CHATGPT:return "Удерживайте 0,7 с. Назовите команду iPhone «Speak to ChatGPT Voice».";
+            case VoiceService.HOLD_DOT:return "Удерживайте 0,7 с. Назовите команду iPhone «Call Dot» и выберите нужного Dot.";
+            default:return "Короткое нажатие запускает Purragan.";
+        }
+    }
+    private static String holdHintWithReceiver(int mode){
+        return holdHint(mode)+(mode>=VoiceService.HOLD_CHATGPT && !ReceiverInstaller.ready
+                ?" Сначала обновите приёмник до test103.":"");
+    }
+    private void changeHold(int mode){
+        VoiceService.selectHoldMode(host,mode);
+        int selected=VoiceService.holdMode(host);
+        holdHint.setText(holdHintWithReceiver(selected));
+        holdDashboard.setVisibility(selected==VoiceService.HOLD_OFF?View.GONE:View.VISIBLE);
     }
     private static VoiceFiles catalog(PlaySettings host){
         try{return VoicePack.catalog(host);}
@@ -108,6 +121,7 @@ final class VoiceSettings {
     }
 
     void refresh(){
+        holdHint.setText(holdHintWithReceiver(VoiceService.holdMode(host)));
         boolean enabled=VoiceService.enabled(host);
         boolean busy=VoicePack.busy;
         boolean restoring=VoiceService.restoring();

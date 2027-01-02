@@ -30,7 +30,9 @@ class StockSourceBinder extends android.os.Binder {
     'android/content/Intent.java': '''package android.content;
 public class Intent {
  public String action,pkg,notification; public String getAction(){return action;}
- public int state;
+ public int state;public long token;
+ public long getLongExtra(String k,long fallback){assert k.equals("handoff_session");return token==0?fallback:token;}
+ public Intent putExtra(String k,long n){assert k.equals("handoff_session");token=n;return this;}
  public int getIntExtra(String k,int fallback){return state;}
  public Intent(String a){action=a;}
  public Intent setPackage(String p){pkg=p;return this;}
@@ -108,7 +110,7 @@ public class Log {public static int warnings;public static int w(String tag,Stri
  public static int hints;
  public static boolean visible(){return false;}
  public static void notifyHint(android.content.Context c,boolean v){if(v)hints++;}
- '''+phone_windows+''' public static final String WIFI_SESSION="dev.univ.nyanplay.WIFI_SESSION"; public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION"; public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";}''',
+ '''+phone_windows+''' public static final String WIFI_SESSION="dev.univ.nyanplay.WIFI_SESSION"; public static final String BLUETOOTH_SESSION="dev.univ.nyanplay.BLUETOOTH_SESSION"; public static final String PHONE_WINDOWS="dev.univ.nyanplay.PHONE_WINDOWS";public static final String HANDOFF_SESSION="handoff_session";}''',
     'dev/univ/nyanplay/DeviceShell.java': '''package dev.univ.nyanplay;
 class DeviceShell {
  static boolean available,conflict,queryFailure;static int calls;
@@ -240,6 +242,19 @@ public class PriorityTest {
   broadcasts(overlay,"foreground","foreground","foreground","foreground","foreground","background");
   overlay.onRebind(window);overlay.audio(2);overlay.onDestroy();value("0");
   assert overlay.watcher==null && android.os.Handler.jobs.isEmpty();
+  // Local settings and a unique receiver binding are independent. Stale unbinds
+  // must not erase a replacement CarPlay token, even while the settings stay open.
+  PhoneWindowService tokens=start("0",PlaySettings.HYBRID);
+  tokens.onBind(window);long originalEpoch=PhoneWindowService.projectionEpoch();
+  android.content.Intent first=new android.content.Intent(dev.univ.nyanui.NyanHome.PHONE_WINDOWS).putExtra("handoff_session",101L);
+  android.content.Intent second=new android.content.Intent(dev.univ.nyanui.NyanHome.PHONE_WINDOWS).putExtra("handoff_session",102L);
+  tokens.onBind(first);assert PhoneWindowService.handoffSession()==101 && PhoneWindowService.projectionEpoch()>originalEpoch;
+  long previousEpoch=PhoneWindowService.projectionEpoch();tokens.onBind(second);
+  assert PhoneWindowService.handoffSession()==102 && PhoneWindowService.projectionEpoch()>previousEpoch;
+  tokens.onUnbind(first);tokens.onBind(first);assert PhoneWindowService.handoffSession()==102 && PhoneWindowService.visible();
+  tokens.onUnbind(window);assert PhoneWindowService.handoffSession()==102 && PhoneWindowService.visible();
+  tokens.onUnbind(second);assert PhoneWindowService.handoffSession()==0 && !PhoneWindowService.visible();
+  tokens.onDestroy();settle();
   PhoneWindowService actual=start("0",PlaySettings.HYBRID);
   actual.onBind(session);value("1");broadcasts(actual);
   actual.onBind(window);actual.onUnbind(window);value("1");

@@ -71,6 +71,7 @@ public class LiviActivity extends NativeActivity {
     private volatile boolean kiosk;
     private boolean resumed;
     private int projectionKind;
+    private long carplaySession;
     private dev.univ.nyanui.NyanHome home;
     private android.app.Dialog splash;
     private boolean original, nativeReady, streaming, cameraVisible;
@@ -184,18 +185,51 @@ public class LiviActivity extends NativeActivity {
             if(!isDestroyed() && !isFinishing())followPhoneWindows();
         }
     };
-    private final android.content.ServiceConnection phoneWindows = new android.content.ServiceConnection() {
-        @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {phoneWindowsConnected=true;}
-        @Override public void onServiceDisconnected(android.content.ComponentName name) {
-            phoneWindowsConnected=false;
-            if(mediaSession!=null)mediaSession.cancelVoice();
-        }
-        @Override public void onBindingDied(android.content.ComponentName name) {
-            onServiceDisconnected(name);
-            if(phoneWindowsBound){unbindService(this);phoneWindowsBound=false;}
-            if(!isDestroyed() && !isFinishing())followPhoneWindows();
-        }
-    };
+    private static final java.util.concurrent.atomic.AtomicLong lastHandoffSession =
+            new java.util.concurrent.atomic.AtomicLong();
+    private long handoffSession;
+    private android.content.ServiceConnection phoneWindows;
+    private void closePhoneWindows(){
+        android.content.ServiceConnection previous=phoneWindows;
+        boolean bound=phoneWindowsBound;
+        phoneWindows=null;
+        phoneWindowsBound=phoneWindowsConnected=false;
+        handoffSession=0;
+        cancelDashboard();
+        if(bound)unbindService(previous);
+    }
+    private android.content.ServiceConnection phoneWindowConnection(){
+        return new android.content.ServiceConnection(){
+            @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service){
+                if(phoneWindows==this)phoneWindowsConnected=true;
+            }
+            @Override public void onServiceDisconnected(android.content.ComponentName name){
+                renew();
+            }
+            @Override public void onBindingDied(android.content.ComponentName name){
+                renew();
+            }
+            @Override public void onNullBinding(android.content.ComponentName name){
+                if(phoneWindows==this)closePhoneWindows();
+            }
+            private void renew(){
+                if(phoneWindows!=this)return;
+                closePhoneWindows();
+                if(mediaSession!=null)mediaSession.cancelVoice();
+                if(!isDestroyed() && !isFinishing())followPhoneWindows();
+            }
+        };
+    }
+
+    // Protocol alone cannot distinguish consecutive CarPlay links.
+    private boolean projectionSessionChanged(int kind,long session){
+        long next=kind==1?session:0;
+        boolean changed=projectionKind!=kind || carplaySession!=next;
+        if(changed && phoneWindowsBound)closePhoneWindows();
+        projectionKind=kind;
+        carplaySession=next;
+        return changed;
+    }
 
     private void followPhoneWindows() {
         boolean wifi=projectionKind==1 && !original && !isDestroyed() && !isFinishing();
@@ -223,20 +257,29 @@ public class LiviActivity extends NativeActivity {
                 if(!bluetoothPriorityBound)Log.w("Purragan","Bluetooth priority service unavailable");
             } catch(SecurityException unavailable) {Log.w("Purragan","Bluetooth priority service denied");}
         }
-        boolean visible = resumed && streaming && projectionKind == 1 && !original;
+        boolean visible = resumed && streaming && projectionKind == 1 && carplaySession>0 && !original && !isDestroyed() && !isFinishing();
         if (visible == phoneWindowsBound) return;
         if (!visible) {
-            unbindService(phoneWindows);
-            phoneWindowsBound = false;
-            phoneWindowsConnected = false;
+            closePhoneWindows();
             return;
         }
         try {
+            handoffSession=lastHandoffSession.updateAndGet(previous->
+                    Math.max(previous+1,android.os.SystemClock.elapsedRealtimeNanos()));
+            phoneWindows=phoneWindowConnection();
+            // Android compares binding intents without extras. A fresh data URI
+            // also makes the service observe our new session value after rebind.
             phoneWindowsBound = bindService(new Intent(dev.univ.nyanui.NyanHome.PHONE_WINDOWS).setClassName(
-                    "dev.univ.nyanplay", "dev.univ.nyanplay.PhoneWindowService"),
+                    "dev.univ.nyanplay", "dev.univ.nyanplay.PhoneWindowService")
+                    .setData(android.net.Uri.parse("purragan://projection/"+handoffSession))
+                    .putExtra(dev.univ.nyanui.NyanHome.HANDOFF_SESSION,handoffSession),
                     phoneWindows, Context.BIND_AUTO_CREATE);
-            if (!phoneWindowsBound) Log.w("Purragan","Phone window service unavailable");
+            if (!phoneWindowsBound){
+                closePhoneWindows();
+                Log.w("Purragan","Phone window service unavailable");
+            }
         } catch (SecurityException unavailable) {
+            closePhoneWindows();
             Log.w("Purragan","Phone window service denied");
         }
     }
@@ -255,19 +298,24 @@ public class LiviActivity extends NativeActivity {
     }
 
     private boolean chatWindow(){
-        return resumed && streaming && projectionKind==1 && !original && !cameraVisible
+        return resumed && streaming && projectionKind==1 && carplaySession>0 && !original && !cameraVisible
                 && hasWindowFocus() && !isDestroyed() && !isFinishing();
     }
+    private long dashboardSession;
+    private boolean dashboardWindow(){
+        return dashboardSession>0 && dashboardSession==carplaySession && chatWindow();
+    }
     private final Runnable dashboard=()->{
-        if(chatWindow())publish("{\"Vehicle.Cabin.Infotainment.HMI.Key\":\"home\"}");
+        if(dashboardWindow())cpDashboard(dashboardSession);
     };
     // On this iPhone the first Home leaves ChatGPT at the app grid.
     private final Runnable appGrid=()->{
-        if(!chatWindow())return;
+        if(!dashboardWindow())return;
         dashboard.run();
         stage.postDelayed(dashboard,650);
     };
     private void cancelDashboard(){
+        dashboardSession=0;
         if(stage==null)return;
         stage.removeCallbacks(appGrid);
         stage.removeCallbacks(dashboard);
@@ -275,9 +323,30 @@ public class LiviActivity extends NativeActivity {
     private void chat(boolean back){
         cancelDashboard();
         if(!chatWindow())return;
-        publish("{\"Vehicle.Cabin.Infotainment.HMI.CurrentPage\":\"/projection/chatgpt://\"}");
+        requestChat("chatgpt://",back);
+    }
+    private void shortcut(String mode,boolean back){
+        // No arbitrary URL and no legacy fallback: a mismatched request must not
+        // open a different assistant or trigger an unsolicited phone shortcut.
+        String target;
+        if("chatgpt".equals(mode))target="shortcuts://run-shortcut?name=Speak%20to%20ChatGPT%20Voice";
+        else if("dot".equals(mode))target="shortcuts://run-shortcut?name=Call%20Dot";
+        else return;
+        cancelDashboard();
+        if(!chatWindow())return;
+        AudioManager audio=getSystemService(AudioManager.class);
+        // Recheck local audio ownership after delivery, even if the shell was idle.
+        if(audio==null || audio.getMode()!=AudioManager.MODE_NORMAL || audio.isBluetoothScoOn())return;
+        requestChat(target,back);
+    }
+    private void requestChat(String target,boolean back){
+        long session=carplaySession;
+        openCpApp(session,target);
         // requestUI has no app-specific acknowledgement. Yield to any user interaction.
-        if(back)stage.postDelayed(appGrid,3500);
+        if(back){
+            dashboardSession=session;
+            stage.postDelayed(appGrid,3500);
+        }
     }
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
         cancelDashboard();
@@ -324,7 +393,14 @@ public class LiviActivity extends NativeActivity {
                 return;
             }
             if(dev.univ.nyanui.NyanHome.CHATGPT.equals(i.getAction())){
-                chat(i.getBooleanExtra("dashboard",true));
+                if(!i.hasExtra(dev.univ.nyanui.NyanHome.HANDOFF_SESSION) ||
+                        handoffSession>0 && i.getLongExtra(dev.univ.nyanui.NyanHome.HANDOFF_SESSION,0)==handoffSession)
+                    chat(i.getBooleanExtra("dashboard",true));
+                return;
+            }
+            if(dev.univ.nyanui.NyanHome.CALL_SHORTCUT.equals(i.getAction())){
+                if(handoffSession>0 && i.getLongExtra(dev.univ.nyanui.NyanHome.HANDOFF_SESSION,0)==handoffSession)
+                    shortcut(i.getStringExtra("mode"),i.getBooleanExtra("dashboard",true));
                 return;
             }
             boolean answer=dev.univ.nyanui.NyanHome.ANSWER_CALL.equals(i.getAction());
@@ -389,6 +465,8 @@ public class LiviActivity extends NativeActivity {
     static native void seekStep(int steps);
 
     static native void publish(String json);
+    private static native void openCpApp(long session,String target);
+    private static native void cpDashboard(long session);
 
     private static native void surface(int plane, Surface surface);
 
@@ -429,6 +507,7 @@ public class LiviActivity extends NativeActivity {
         controls.addAction(dev.univ.nyanui.NyanHome.WIFI_PROBE);
         controls.addAction("dev.fio.livi.VOICE_DUCK");
         controls.addAction(dev.univ.nyanui.NyanHome.CHATGPT);
+        controls.addAction(dev.univ.nyanui.NyanHome.CALL_SHORTCUT);
         controls.addAction(dev.univ.nyanui.NyanHome.ANSWER_CALL);
         controls.addAction(dev.univ.nyanui.NyanHome.END_CALL);
         registerReceiver(voicePause, controls,
@@ -775,14 +854,13 @@ public class LiviActivity extends NativeActivity {
         sendBroadcast(event, "dev.fio.livi.NYAN_CONTROL");
     }
 
-    private void projection(int kind, boolean video, boolean camera) {
+    private void projection(int kind, boolean video, boolean camera,long session) {
         runOnUiThread(() -> {
             boolean first = !nativeReady;
             nativeReady = true;
-            boolean changed = projectionKind != kind;
+            boolean changed = projectionSessionChanged(kind,session);
             if (changed && mediaSession != null) mediaSession.cancelVoice();
             if(changed)assistantDuck.clear();
-            projectionKind = kind;
             cameraVisible = camera;
             streaming = kind != 0 && video && !camera;
             if(changed || !streaming)cancelDashboard();

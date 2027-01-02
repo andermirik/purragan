@@ -70,5 +70,5 @@ function voice(name){
 }
 const documents={settings:settings(),assistant:voice('index'),icons:voice('island')}
 const script='const nav='+quote(rails)+',documents='+quote(documents)+';\n'+read('shell.js')
-const html=read('shell.html').replace('/*shell*/',()=>read('shell.css')).replace('/*app*/',()=>script)
+const html=read('shell.html').replace('HANDOFF_AVATAR',()=>b64(res+'drawable-nodpi/voice_handoff.png')).replace('/*shell*/',()=>read('shell.css')).replace('/*app*/',()=>script)
 fs.writeFileSync('Purragan.html',html)

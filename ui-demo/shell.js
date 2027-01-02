@@ -1,13 +1,13 @@
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)]
 var railFor=[1,3,7,6,0,2,4,5]
-const paths=[['Эквалайзер','Обработка','Баланс','iPhone','Запуск','Super Race'],['Кнопка на руле','Память','ChatGPT','Музыка','Громкость','Ответы'],['Диагностика звука','Кнопки громкости','Время','Микрофон','Сеть','ADB'],['Приложение','Голосовой пакет','История версий'],
+const paths=[['Эквалайзер','Обработка','Баланс','iPhone','Запуск','Super Race'],['Кнопка на руле','Память','Удержание микрофона','Музыка','Громкость','Ответы'],['Диагностика звука','Кнопки громкости','Время','Микрофон','Сеть','ADB'],['Приложение','Голосовой пакет','История версий'],
  ['Источник Wi-Fi','Параметры сети','Панель приложений','Частота кадров'],['Усиление','Уровень DSP','Обработка','Проверка'],['Кресло','Super Race','Super Purr','Старт-стоп','Имя машины'],['Подключение','Помощь','Во время CarPlay']]
 const go=(p,t)=>'jump('+p+','+t+')'
 const svg=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
 $('#directory').innerHTML=svg("M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z")+'Все разделы ГУ'
 $('.map').innerHTML=paths.map((items,i)=>`<div class="branch path" data-page="${i}"><button class="root" onclick="jump(${i},${i===2?2:0})">${nav[railFor[i]][1]}${nav[railFor[i]][0]}</button><div class="line">${items.map((s,t)=>`<button onclick="${go(i,t)}">${s}</button>`).join('')}</div></div>`).join('')
 $('.map').append(...nav.map((_,j)=>all('.branch')[railFor.indexOf(j)]))
-const other=['Wi-Fi, панель приложений и частота кадров','Эквалайзер, баланс, iPhone и запуск','Автоусиление, профиль голоса и проверка','Кнопка, память, ChatGPT и отклик','Кресло, режимы движения, старт-стоп и имя машины','Точка доступа и проверка Wi-Fi','Приложение, голосовой пакет и история','Звук, кнопки громкости, CarPlay, микрофон, Wi-Fi и ADB']
+const other=['Wi-Fi, панель приложений и частота кадров','Эквалайзер, баланс, iPhone и запуск','Автоусиление, профиль голоса и проверка','Кнопка, память, голосовые вызовы и отклик','Кресло, режимы движения, старт-стоп и имя машины','Точка доступа и проверка Wi-Fi','Приложение, голосовой пакет и история','Звук, кнопки громкости, CarPlay, микрофон, Wi-Fi и ADB']
 function directory(i=-1){
  $('#all').innerHTML=nav.map(([title,img],j)=>{
  const tag=railFor.includes(j)?'button':'div'
@@ -65,6 +65,7 @@ function ready(values){
 function restore(){
  clearInterval(timer)
  editor=notesOpen=false
+ if(state?.holdMode!==defaults.holdMode)holdModeChanged()
  state=structuredClone(defaults)
  scenario(4)
 }
@@ -150,7 +151,30 @@ function mountHud(node,css){
 }
 const talk=$('#talk')
 talk.innerHTML=svg('M8 6a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6')
-let pendingTalk,holdTimer,held
+let pendingTalk,holdTimer,held,holdGeneration=0
+function holdModeChanged(){holdGeneration++}
+const handoffPreview=$('#handoffPreview')
+let handoffAnimation,handoffDismiss
+function hideHandoff(){
+ clearTimeout(handoffDismiss)
+ handoffAnimation?.cancel()
+ handoffAnimation=null
+ handoffPreview.hidden=true
+}
+function showHandoff(){
+ hideHandoff()
+ handoffPreview.hidden=false
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  const small='translateX(-50%) scale(.91)',full='translateX(-50%) scale(1)'
+  handoffAnimation=handoffPreview.animate([
+   {opacity:0,transform:small,offset:0,easing:'cubic-bezier(.22,1,.36,1)'},
+   {opacity:1,transform:full,offset:280/1330},
+   {opacity:1,transform:full,offset:1080/1330,easing:'cubic-bezier(.4,0,.7,1)'},
+   {opacity:0,transform:small,offset:1}
+  ],{duration:1330,fill:'both'})
+ }
+ handoffDismiss=setTimeout(hideHandoff,1330)
+}
 function voiceReady(){
  const intent=pendingTalk
  pendingTalk=null
@@ -165,11 +189,12 @@ talk.onpointerdown=e=>{
  if(!e.isPrimary||e.button!==0)return
  held=false
  talk.setPointerCapture(e.pointerId)
- if(state?.gpt && !overlay.querySelector('#pending:not([hidden])')){
-  talk.classList.add('holding')
+ const mode=state?.holdMode,selection=holdGeneration
+ if(mode && !overlay.querySelector('#pending:not([hidden])')){
   holdTimer=setTimeout(()=>{
    held=true
-   steer('handoff')
+   if(state?.holdMode!==mode || holdGeneration!==selection)return
+   showHandoff()
   },700)
  }
 }
@@ -180,7 +205,7 @@ function releaseTalk(){
 talk.onpointerup=talk.onpointercancel=talk.onlostpointercapture=releaseTalk
 talk.oncontextmenu=e=>e.preventDefault()
 talk.onclick=e=>{
- if(!held||!e.detail)steer('press')
+ if(!held||!e.detail){hideHandoff();steer('press')}
  held=false
 }
 window.addEventListener('keydown',e=>{
@@ -204,6 +229,7 @@ function openTab(id){
  const leavingIcons=!$('#icons').hidden
  if(!tabs.some(b=>b.dataset.tab===id))id='settings'
  if(id!=='assistant'){pendingTalk=null;releaseTalk()}
+ hideHandoff()
  if(id!=='assistant'&&!$('#assistant').hidden)$('#assistant').contentWindow.leaveDemo?.()
  for(const b of tabs){
   const active=b.dataset.tab===id, pane=document.getElementById(b.dataset.tab)

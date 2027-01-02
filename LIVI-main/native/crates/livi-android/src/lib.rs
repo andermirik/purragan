@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use jni::errors::LogErrorAndDefault;
 use jni::objects::{JClass, JObject, JString};
-use jni::sys::{jboolean, jfloat, jint};
+use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{EnvUnowned, JValue, jni_sig, jni_str};
 use livi_core::{Exit, Helper, Installer, Instance, OutputBackend, Paths, Resources};
 use livi_helper::in_process::{Host, InProcessHelper};
@@ -139,7 +139,7 @@ fn start(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("[android] clipboard: {e}");
         }
     });
-    livi_ui::set_projection_sink(|projection, streaming, camera| {
+    livi_ui::set_projection_sink(|projection, streaming, camera, session| {
         let kind = match projection {
             Some(livi_ui::Protocol::Carplay) => 1,
             Some(livi_ui::Protocol::Androidauto) => 2,
@@ -148,7 +148,7 @@ fn start(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
         if blink::present() {
             blink::projection(kind);
         }
-        if let Err(e) = projection_state(kind, streaming, camera) {
+        if let Err(e) = projection_state(kind, streaming, camera, session) {
             eprintln!("[android] projection: {e}");
         }
     });
@@ -267,13 +267,14 @@ fn call(method: &jni::strings::JNIStr, flag: bool) -> jni::errors::Result<()> {
     })
 }
 
-fn projection_state(kind: u8, streaming: bool, camera: bool) -> jni::errors::Result<()> {
+fn projection_state(kind: u8, streaming: bool, camera: bool, session: Option<u64>) -> jni::errors::Result<()> {
     activity::with(|env, activity| {
         env.call_method(
             activity,
             jni_str!("projection"),
-            jni_sig!("(IZZ)V"),
-            &[JValue::Int(jint::from(kind)), JValue::Bool(streaming), JValue::Bool(camera)],
+            jni_sig!("(IZZJ)V"),
+            &[JValue::Int(jint::from(kind)), JValue::Bool(streaming), JValue::Bool(camera),
+              JValue::Long(session.and_then(|id| i64::try_from(id).ok()).unwrap_or(0))],
         )
         .map(drop)
     })
@@ -399,6 +400,33 @@ extern "system" fn Java_dev_fio_livi_LiviActivity_publish<'caller>(
         .with_env(|env| json.try_to_string(env))
         .resolve::<LogErrorAndDefault>();
     livi_core::publish_from_host(&json);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_fio_livi_LiviActivity_openCpApp<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    session: jlong,
+    target: JString<'caller>,
+) {
+    if session <= 0 {
+        return;
+    }
+    let target = env
+        .with_env(|env| target.try_to_string(env))
+        .resolve::<LogErrorAndDefault>();
+    livi_core::open_cp_app_from_host(session as u64, target);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_fio_livi_LiviActivity_cpDashboard<'caller>(
+    _env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    session: jlong,
+) {
+    if session > 0 {
+        livi_core::cp_home_from_host(session as u64);
+    }
 }
 
 #[unsafe(no_mangle)]

@@ -991,13 +991,6 @@ $('#replay').onclick=()=>{
 }
 window.toggleTalk=intent=>{
   if(task)return cancel()
-  if(intent==='handoff'){
-    stop()
-    fadeChime()
-    showResult('ChatGPT в CarPlay · Демо',{calls:[call('carplay')]},true,state)
-    hud.dataset.phase='handoff'
-    return
-  }
   if(offline)$('#replay').click()
   else $('#mic').click()
 }

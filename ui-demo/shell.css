@@ -41,3 +41,7 @@ header .wrap{min-height:68px}
  .line button{flex:auto}
  .explain span{font-size:13px}
 }
+
+/* Icon-only request indicator above the native climate strip; no hit target. */
+#handoffPreview{position:absolute;left:50%;bottom:16.5278%;width:5.8333%;aspect-ratio:112/88;transform:translateX(-50%);border-radius:999px;background:linear-gradient(180deg,#1a1b1ef0,#0e0f11f5);display:grid;place-items:center;pointer-events:none;z-index:4}
+#handoffPreview img{width:51.8%;height:auto;object-fit:contain;display:block}

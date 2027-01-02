@@ -11,6 +11,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -26,6 +27,9 @@ final class VoiceIsland {
     private final float scale;
     private final int resultWidth;
     private final WindowManager.LayoutParams layout;
+    private final GradientDrawable face;
+    private boolean miniature;
+    static final long HANDOFF_MS=1330;
     private LinearLayout question;
     private ValueAnimator reveal, rotation;
     private Meter meter;
@@ -40,7 +44,7 @@ final class VoiceIsland {
         row.setGravity(Gravity.CENTER);
         row.setMinimumHeight(px(86));
         row.setPadding(px(32),px(12),px(32),px(12));
-        GradientDrawable face=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        face=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xeb1a1b1e,0xf00e0f11});
         face.setCornerRadius(px(43));
         face.setStroke(Math.max(1,px(1)),0x38ffffff);
@@ -64,6 +68,15 @@ final class VoiceIsland {
         question=null;
         meter=null;
         row.removeAllViews();
+        if(miniature){
+            miniature=false;
+            row.setMinimumHeight(px(86));
+            row.setPadding(px(32),px(12),px(32),px(12));
+            row.setBackground(face);
+            row.setAlpha(1);
+            row.setScaleX(1);
+            row.setScaleY(1);
+        }
     }
 
     private boolean show(boolean touchable){
@@ -117,17 +130,45 @@ final class VoiceIsland {
         show(false);
     }
 
-    void chatGPT(){
+    /** A request indicator, not an acknowledgement from the phone. Same artwork for either route. */
+    void handoff(){
         clear();
-        Glyph icon=new Glyph(row.getContext(),"chat","");
-        row.addView(icon,px(50),px(50));
-        label("ChatGPT");
-        if(!show(false) || !ValueAnimator.areAnimatorsEnabled())return;
-        icon.enter(0);
+        Context context=row.getContext();
+        int resource=context.getResources().getIdentifier("voice_handoff","drawable",context.getPackageName());
+        if(resource==0){hide();return;}
+        miniature=true;
+        row.setMinimumHeight(px(59));
+        row.setPadding(px(18),px(10),px(18),px(10));
+        GradientDrawable bubble=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xf01a1b1e,0xf50e0f11});
+        bubble.setCornerRadius(px(30));
+        row.setBackground(bubble);
+        ImageView avatar=new ImageView(context);
+        avatar.setImageResource(resource);
+        avatar.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        row.addView(avatar,px(39),px(39));
+        boolean animate=ValueAnimator.areAnimatorsEnabled();
+        // Set the invisible first frame before the WindowManager can draw anything.
+        handoffFrame(animate?0f:1f);
+        if(!show(false) || !animate)return;
         reveal=ValueAnimator.ofFloat(0,1);
-        reveal.setDuration(420);
-        reveal.addUpdateListener(animation->icon.enter(animation.getAnimatedFraction()));
+        reveal.setInterpolator(new android.view.animation.LinearInterpolator());
+        reveal.setDuration(HANDOFF_MS);
+        reveal.addUpdateListener(animation->{
+            float elapsed=animation.getAnimatedFraction()*HANDOFF_MS;
+            float amount=1f;
+            if(elapsed<280f){float remaining=1f-elapsed/280f;amount=1f-remaining*remaining*remaining;}
+            else if(elapsed>1080f){float t=(elapsed-1080f)/250f;amount=Math.max(0f,1f-t*t*t);}
+            handoffFrame(amount);
+        });
         reveal.start();
+    }
+
+    private void handoffFrame(float amount){
+        row.setAlpha(amount);
+        float size=.91f+.09f*amount;
+        row.setScaleX(size);
+        row.setScaleY(size);
     }
 
     boolean message(String text){

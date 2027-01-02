@@ -399,6 +399,10 @@ impl Projection {
         let local_video = self.local_video.filter(|_| main != Front::Projection);
         let sessions = Sessions {
             active,
+            carplay_session: position.and_then(|i| match self.sessions[i].link {
+                Link::Cp(id) => Some(id),
+                _ => None,
+            }),
             video,
             held: !self.cp_signals.video_allowed()
                 && (local_video.is_some() || video && active == Some(Protocol::Airplay)),

@@ -20,9 +20,13 @@ public final class PhoneWindowService extends Service {
     private final Binder token = new Binder();
     private static final String BT_SOURCE_STATE="system.ca.btsource.state";
     private static final String BT_OWNED="bt_priority_owned", BT_PREVIOUS="bt_priority_previous";
-    private boolean projecting,legacyProjection;
+    private boolean projecting,legacyProjection,localProjection;
+    private long receiverProjection,latestProjection;
     private static volatile boolean projectionVisible;
+    private static volatile long projectionEpoch,handoffSession;
     static boolean visible(){return projectionVisible;}
+    static long projectionEpoch(){return projectionEpoch;}
+    static long handoffSession(){return handoffSession;}
     private volatile boolean bluetoothSession;
     private final PhoneKey phoneKey=new PhoneKey();
     private final Binder stockSource=new StockSourceBinder(this,()->bluetoothSession);
@@ -153,6 +157,7 @@ public final class PhoneWindowService extends Service {
         if(projecting==visible)return;
         projecting=visible;
         projectionVisible=visible;
+        projectionEpoch++;
         windows.removeCallbacks(repeatHint);
         if(visible){
             // SDKLoader can register after the Activity resumes. Its first
@@ -186,8 +191,21 @@ public final class PhoneWindowService extends Service {
             else phoneKey.stop();
             bluetoothPriority();
         } else {
-            legacyProjection=action==null;
-            projection(active);
+            long session=dev.univ.nyanui.NyanHome.PHONE_WINDOWS.equals(action)
+                    ?intent.getLongExtra(dev.univ.nyanui.NyanHome.HANDOFF_SESSION,0):0;
+            if(session>0){
+                // The receiver binds with a unique data URI so Android cannot reuse
+                // a previous Intent's extras. Local windows also bind without a token.
+                if(active){
+                    if(session<=latestProjection && receiverProjection!=session)return;
+                    if(receiverProjection!=session){latestProjection=session;receiverProjection=session;handoffSession=session;projectionEpoch++;}
+                }else if(receiverProjection==session){receiverProjection=0;handoffSession=0;projectionEpoch++;}
+                else return; // A late unbind from the previous receiver must not clear the new one.
+            }else{
+                localProjection=active;
+                legacyProjection=action==null;
+            }
+            projection(localProjection || receiverProjection!=0);
             // Explicit window bindings never infer the absence of a BT session:
             // Android may reconnect these two bindings in either order.
             if(legacyProjection)bluetoothPriority();
@@ -213,6 +231,8 @@ public final class PhoneWindowService extends Service {
         wifiAuto.close();
         phoneKey.stop();
         bluetoothSession=false;
+        localProjection=false;
+        if(receiverProjection!=0){receiverProjection=0;handoffSession=0;projectionEpoch++;}
         projection(false);
         bluetoothPriority();
         preferences.unregisterOnSharedPreferenceChangeListener(routeListener);

@@ -781,6 +781,8 @@ pub struct VideoPlayback {
 #[serde(rename_all = "camelCase")]
 pub struct Sessions {
     pub active: Option<Protocol>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carplay_session: Option<u64>,
     pub video: bool,
     pub held: bool,
     pub position: u32,
@@ -945,6 +947,7 @@ mod tests {
     fn sessions_name_the_protocol_as_the_ui_does() {
         let sessions = Sessions {
             active: Some(Protocol::Androidauto),
+            carplay_session: None,
             video: true,
             held: false,
             position: 1,

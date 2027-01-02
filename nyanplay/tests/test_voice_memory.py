@@ -8,8 +8,8 @@ root = Path(__file__).resolve().parents[1]
 stubs = {
     'android.Manifest': 'public class Manifest {public static class permission {public static final String RECORD_AUDIO="mic";}}',
     'android.content.pm.PackageManager': 'public class PackageManager {public static final int PERMISSION_GRANTED=0;}',
-    'dev.univ.nyanui.NyanHome': 'public class NyanHome {public static final String CHATGPT="dev.fio.livi.CHATGPT";}',
-    'android.content.Intent': 'public class Intent {String action;boolean back;public Intent(){} public Intent(String action){this.action=action;} public Intent setPackage(String p){assert p.equals("dev.fio.livi");return this;}public Intent putExtra(String k,boolean b){assert k.equals("dashboard");back=b;return this;}}',
+    'dev.univ.nyanui.NyanHome': 'public class NyanHome {public static final String CHATGPT="dev.fio.livi.CHATGPT",CALL_SHORTCUT="dev.fio.livi.CALL_SHORTCUT",HANDOFF_SESSION="handoff_session";}',
+    'android.content.Intent': 'public class Intent {String action,mode;boolean back;long session;public Intent(){} public Intent(String action){this.action=action;} public Intent setPackage(String p){assert p.equals("dev.fio.livi");return this;}public Intent putExtra(String k,boolean b){assert k.equals("dashboard");back=b;return this;}public Intent putExtra(String k,String s){assert k.equals("mode");mode=s;return this;}public Intent putExtra(String k,long n){assert k.equals("handoff_session");session=n;return this;}}',
     'android.content.ActivityNotFoundException': 'public class ActivityNotFoundException extends RuntimeException {}',
     'android.provider.Settings': 'public class Settings {public static final String ACTION_ACCESSIBILITY_SETTINGS="access";}',
     'android.view.View': '''public class View {
@@ -46,8 +46,8 @@ stubs = {
  public void dismiss(){}
 }''',
     'android.content.Context': '''public class Context {
- public int chats;public boolean back;
- public void sendBroadcast(Intent i,String p){assert i.action.equals("dev.fio.livi.CHATGPT") && p.equals("dev.fio.livi.NYAN_CONTROL");chats++;back=i.back;}
+ public int chats;public boolean back;public String lastAction,lastMode;public long lastSession;
+ public void sendBroadcast(Intent i,String p){assert (i.action.equals("dev.fio.livi.CHATGPT") || i.action.equals("dev.fio.livi.CALL_SHORTCUT")) && p.equals("dev.fio.livi.NYAN_CONTROL");chats++;back=i.back;lastAction=i.action;lastMode=i.mode;lastSession=i.session;}
  public final SharedPreferences prefs=new SharedPreferences();
  public Context getApplicationContext(){return this;}
  public SharedPreferences getSharedPreferences(String name,int mode){return prefs;}
@@ -61,6 +61,7 @@ stubs = {
  public int getInt(String key,int fallback){return (Integer)getOrDefault(key,fallback);}
  public SharedPreferences edit(){return this;}
  public SharedPreferences putBoolean(String key,boolean value){put(key,value);return this;}
+ public SharedPreferences putInt(String key,int value){put(key,value);return this;}
  public SharedPreferences putString(String key,String value){put(key,value);return this;}
  public boolean getBoolean(String key,boolean fallback){return (Boolean)getOrDefault(key,fallback);}
  public String getString(String key,String fallback){return (String)getOrDefault(key,fallback);}
@@ -154,7 +155,7 @@ import java.io.*;
 import java.util.concurrent.*;
 import java.util.function.*;
 
-class PhoneWindowService {static boolean showing;static boolean visible(){return showing;}}
+class PhoneWindowService {static boolean showing;static long epoch=1,session=0;static boolean visible(){return showing;}static long projectionEpoch(){return epoch;}static long handoffSession(){return session;}}
 class PlaySettings extends Context {
  static final String PREFERENCES="test";
  int visits;
@@ -163,14 +164,17 @@ class PlaySettings extends Context {
  final java.util.List<TextView> rows=new java.util.ArrayList<>();
  TextView state;
  LinearLayout switchRow(String title,boolean on,Switch control){return title.startsWith("ChatGPT")?new LinearLayout():toggle;}
- TextView musicHint;
+ TextView musicHint,holdNote;
  TextView note(String text){
-  TextView v=new TextView();v.setText(text);if(text.isEmpty())musicHint=v;if(!rows.isEmpty() && rows.size()==2)state=v;return v;
+  TextView v=new TextView();v.setText(text);if(text.isEmpty())musicHint=v;if(text.startsWith("Короткое нажатие")||text.startsWith("Удерживайте")||text.startsWith("Открытие ChatGPT"))holdNote=v;if(!rows.isEmpty() && rows.size()==2)state=v;return v;
  }
  TextView row(String name,String value,Runnable tap){
   TextView v=new TextView();v.setText(value);v.parent=new LinearLayout();
   v.parent.setOnClickListener(view->tap.run());rows.add(v);return v;
  }
+ interface Choice{void pick(int index);}
+ Choice holdChoice;int holdSelected;String[] holdLabels;
+ LinearLayout segments(String[] options,int selected,Choice change){holdLabels=options;holdSelected=selected;holdChoice=change;return new LinearLayout();}
  void section(String title){}
  boolean pauseShown;
  void voiceDucking(){pauseShown=true;}
@@ -319,8 +323,10 @@ class VoiceIsland {
  static int questions,messages,hides;
  static boolean visible=true;
  VoiceIsland(Context c){}
- static int logos;
+ static int logos,processings,listenings;
+ static final long HANDOFF_MS=1330;
  void chatGPT(){logos++;}
+ void handoff(){logos++;}
  boolean message(String text){messages++;return visible;}
  boolean question(String text,boolean retry,String[] choices,IntConsumer select,boolean speech){
   if(retry){
@@ -329,8 +335,8 @@ class VoiceIsland {
   questions++;choice=select;return visible;
  }
  void level(float sample){}
- void listening(){}
- void processing(){}
+ void listening(){listenings++;}
+ void processing(){processings++;}
  static volatile String preview;
  void pending(String packet){preview=packet;}
  static int partials;
@@ -512,6 +518,12 @@ public class MemoryTest {
   VoiceSettings.Updates updates=new VoiceSettings.Updates(host);
   ReceiverInstaller.ready=false;
   VoiceSettings page=new VoiceSettings(host);assert host.pauseShown;
+  assert host.holdSelected==0 && java.util.Arrays.equals(host.holdLabels,new String[]{"Выкл.","Открыть GPT","Голос ChatGPT","Звонок Dot"});
+  host.holdChoice.pick(3);assert VoiceService.holdMode(host)==3 && !host.prefs.getBoolean(VoiceService.GPT,true);
+  assert host.holdNote.text.contains("Call Dot") && host.holdNote.text.contains("test103");
+  ReceiverInstaller.ready=true;page.resume();assert !host.holdNote.text.contains("test103");
+  host.holdChoice.pick(1);assert VoiceService.holdMode(host)==1 && host.prefs.getBoolean(VoiceService.GPT,false);
+  host.holdChoice.pick(0);assert VoiceService.holdMode(host)==0 && !host.prefs.getBoolean(VoiceService.GPT,true);
   ReceiverInstaller.ready=true;page.resume();
   assert host.rows.size()==3:"duplicate package entry";
   TextView recover=host.rows.get(2),download=host.rows.get(0),discard=host.rows.get(1);
@@ -758,6 +770,69 @@ public class MemoryTest {
   PhoneWindowService.showing=false;advance(700);live.onKeyEvent(new KeyEvent(1));
   assert live.chats==3 && VoiceActions.calls==priorActions+1;
   VoiceAudio.denials=0;
+  PhoneWindowService.showing=true;
+  ReceiverInstaller.ready=true;PhoneWindowService.session=101;
+  // Short taps retain native Purragan in every mode; holds dispatch one route after recorder release.
+  for(int mode=0;mode<=3;mode++){
+   live.prefs.putInt("voice_carplay_hold_mode",mode);
+   int calls=VoiceActions.calls,sends=live.chats;
+   key(live);advance(0);assert live.chats==sends && VoiceActions.calls==calls+1:"short press mode "+mode;
+   if(mode==0)continue;
+   calls=VoiceActions.calls;
+   int priorVisuals=VoiceIsland.processings+VoiceIsland.listenings;
+   VoiceAudio.recording=new CountDownLatch(1);VoiceAudio.resume=new CountDownLatch(1);
+   assert live.onKeyEvent(new KeyEvent(0));assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
+   Handler.now+=700;while(Handler.dispatch()){}
+   assert live.chats==sends:"sent before microphone release";
+   assert VoiceIsland.processings+VoiceIsland.listenings==priorVisuals:"intermediate HUD during hold";
+   VoiceAudio.resume.countDown();advance(0);assert live.onKeyEvent(new KeyEvent(1));
+   assert live.chats==sends+1 && VoiceActions.calls==calls:"hold duplicated Purragan command";
+   assert live.lastAction.equals(mode==1?"dev.fio.livi.CHATGPT":"dev.fio.livi.CALL_SHORTCUT");
+   assert mode==1?live.lastMode==null:live.lastMode.equals(mode==2?"chatgpt":"dot");
+   assert live.lastSession==101:"cross-process session token";
+   VoiceAudio.recording=null;
+  }
+  // test102 has no new receiver-ready flag or native session token. Legacy still works.
+  ReceiverInstaller.ready=false;PhoneWindowService.session=0;
+  live.prefs.putInt("voice_carplay_hold_mode",1);
+  int legacyBefore=live.chats,legacyLogo=VoiceIsland.logos;
+  VoiceAudio.recording=new CountDownLatch(1);VoiceAudio.resume=new CountDownLatch(1);
+  assert live.onKeyEvent(new KeyEvent(0));assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
+  Handler.now+=700;while(Handler.dispatch()){};VoiceAudio.resume.countDown();advance(0);
+  live.onKeyEvent(new KeyEvent(1));assert live.chats==legacyBefore+1 && VoiceIsland.logos==legacyLogo+1;
+  assert live.lastAction.equals("dev.fio.livi.CHATGPT") && live.lastMode==null && live.lastSession==0;
+  VoiceAudio.recording=null;PhoneWindowService.session=101;
+  // New Shortcut selection on old receiver does not dispatch, show a false logo, or fall back.
+  live.prefs.putInt("voice_carplay_hold_mode",3);
+  int beforeOld=live.chats,beforeLogo=VoiceIsland.logos;
+  VoiceAudio.recording=new CountDownLatch(1);VoiceAudio.resume=new CountDownLatch(1);
+  assert live.onKeyEvent(new KeyEvent(0));assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
+  Handler.now+=700;while(Handler.dispatch()){};VoiceAudio.resume.countDown();advance(0);
+  live.onKeyEvent(new KeyEvent(1));assert live.chats==beforeOld && VoiceIsland.logos==beforeLogo;
+  assert VoiceService.label().contains("test103");
+  VoiceAudio.recording=null;ReceiverInstaller.ready=true;
+  // A mode change while the cancelled recorder drains must never dispatch the new or stale route.
+  live.prefs.putInt("voice_carplay_hold_mode",3);
+  VoiceAudio.recording=new CountDownLatch(1);VoiceAudio.resume=new CountDownLatch(1);
+  assert live.onKeyEvent(new KeyEvent(0));assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
+  Handler.now+=700;while(Handler.dispatch()){};live.prefs.putInt("voice_carplay_hold_mode",2);
+  VoiceAudio.resume.countDown();advance(0);live.onKeyEvent(new KeyEvent(1));assert live.chats==beforeOld;
+  VoiceAudio.recording=null;
+  // Same mode after a disconnect/reconnect is not the previous session.
+  VoiceService.selectHoldMode(live,3);
+  VoiceAudio.recording=new CountDownLatch(1);VoiceAudio.resume=new CountDownLatch(1);
+  assert live.onKeyEvent(new KeyEvent(0));assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
+  Handler.now+=700;while(Handler.dispatch()){}
+  PhoneWindowService.showing=false;PhoneWindowService.epoch++;PhoneWindowService.session=0;
+  PhoneWindowService.showing=true;PhoneWindowService.epoch++;PhoneWindowService.session=102;
+  VoiceAudio.resume.countDown();advance(0);live.onKeyEvent(new KeyEvent(1));assert live.chats==beforeOld:"stale request reached new projection";
+  VoiceAudio.recording=null;
+  // An ABA selection during recorder drain must not revive the old gesture.
+  VoiceAudio.recording=new CountDownLatch(1);VoiceAudio.resume=new CountDownLatch(1);
+  assert live.onKeyEvent(new KeyEvent(0));assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
+  Handler.now+=700;while(Handler.dispatch()){};VoiceService.selectHoldMode(live,2);VoiceService.selectHoldMode(live,3);
+  VoiceAudio.resume.countDown();advance(0);live.onKeyEvent(new KeyEvent(1));assert live.chats==beforeOld:"mode ABA revived stale hold";
+  VoiceAudio.recording=null;
   VoiceService.off(live,"");advance(0);
   assert !MicSession.active();
   accessLoss();
@@ -767,8 +842,19 @@ public class MemoryTest {
   System.out.println("OK voice access loss during warm-up, verification, stock handoff, rebind and disable");
   System.out.println("OK voice session: touch during prompt and capture, stale reply, retry, hint, hidden question");
   System.out.println("OK voice memory: idle, warm-up, command, cancel, disable, restart, disconnect");
+  System.out.println("OK microphone hold: all four short-tap modes, exact separate routes, no old receiver fallback, no flash, stale mode cancellation");
  }
  public static void main(String[] args)throws Exception{
+  Context selection=new Context();
+  assert VoiceService.holdMode(selection)==0;
+  selection.prefs.putBoolean(VoiceService.GPT,true);assert VoiceService.holdMode(selection)==1;
+  selection.prefs.putInt(VoiceService.HOLD_MODE,0);assert VoiceService.holdMode(selection)==0;
+  selection.prefs.putInt(VoiceService.HOLD_MODE,99);assert VoiceService.holdMode(selection)==0;
+  selection.prefs.putString(VoiceService.HOLD_MODE,"3");assert VoiceService.holdMode(selection)==0;
+  VoiceService.selectHoldMode(selection,3);assert VoiceService.holdMode(selection)==3 && !selection.prefs.getBoolean(VoiceService.GPT,true);
+  VoiceService.selectHoldMode(selection,2);assert VoiceService.holdMode(selection)==2;
+  VoiceService.selectHoldMode(selection,1);assert VoiceService.holdMode(selection)==1 && selection.prefs.getBoolean(VoiceService.GPT,false);
+  VoiceService.selectHoldMode(selection,-1);assert VoiceService.holdMode(selection)==0;
   Context volumeOwner=new Context();
   assert VoiceService.volume(volumeOwner)==100 && VoiceService.duckPercent(volumeOwner)==75;
   assert VoiceService.outputLevel(volumeOwner,true)==0;

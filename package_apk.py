@@ -20,8 +20,8 @@ ET.register_namespace('android',android)
 tree=ET.parse(repo/'android/app/src/main/AndroidManifest.xml')
 m=tree.getroot()
 m.set('package','dev.fio.livi')
-m.set('{'+android+'}versionCode','110102')
-m.set('{'+android+'}versionName','11.0.0-univ-test102')
+m.set('{'+android+'}versionCode','110103')
+m.set('{'+android+'}versionName','11.0.0-univ-test103')
 sdk=ET.Element('uses-sdk',{'{'+android+'}minSdkVersion':'28','{'+android+'}targetSdkVersion':'28'})
 m.insert(0,sdk)
 for permission in list(m.findall('uses-permission')):
@@ -99,7 +99,7 @@ with zipfile.ZipFile(stage/'unsigned.apk','a',zipfile.ZIP_DEFLATED) as z:
     for p in (gst/'assets').rglob('*'):
         if p.is_file():z.write(p,'assets/'+p.relative_to(gst/'assets').as_posix())
 run(bt/'zipalign','-f','4',stage/'unsigned.apk',stage/'aligned.apk')
-out=base/'LIVI-UNI-V-test102.apk'
+out=base/'LIVI-UNI-V-test103.apk'
 run('java','-jar',bt/'lib/apksigner.jar','sign',
     '--ks',env['SIGN_STORE'],'--ks-pass','file:'+env['SIGN_PASS_FILE'],
     '--out',out,stage/'aligned.apk')

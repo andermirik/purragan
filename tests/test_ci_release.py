@@ -121,5 +121,21 @@ class ReleaseGate(unittest.TestCase):
         self.assertNotIn('contents: write', before + sign)
 
 
+class ReceiverPackaging(unittest.TestCase):
+    def test_shortcut_receiver_minimum_version_and_packaging_agree(self):
+        root=Path(__file__).resolve().parents[1]
+        receiver=ci.ci_sign.expected()[1]
+        version=int(receiver['versionCode'])
+        self.assertGreaterEqual(version, 110103,
+            'Old receiver versions cannot handle the new signed shortcut action')
+        package=(root/'package_apk.py').read_text()
+        self.assertIn(f"versionCode','{version}'", package)
+        suffix=f'test{version-110000}'
+        self.assertIn(f"versionName','11.0.0-univ-{suffix}'", package)
+        out=f'LIVI-UNI-V-{suffix}.apk'
+        self.assertIn(f"out=base/'{out}'", package)
+        self.assertIn(f'cp ../{out} assets/receiver.apk', (root/'nyanplay/build.sh').read_text())
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -205,6 +205,26 @@ impl Projection {
         }
     }
 
+    fn current_cp_window(&self, id: SessionId) -> bool {
+        id != 0 && self.front_main() == Front::Projection
+            && self.active().is_some_and(|s| s.link == Link::Cp(id) && s.video)
+    }
+
+    pub(super) fn open_cp_app(&self, id: SessionId, target: &str) {
+        if self.current_cp_window(id) && matches!(target,
+            "chatgpt://" | "shortcuts://run-shortcut?name=Speak%20to%20ChatGPT%20Voice"
+            | "shortcuts://run-shortcut?name=Call%20Dot")
+        {
+            self.cp.stack(id, StackCmd::RequestUi(target.into()));
+        }
+    }
+
+    pub(super) fn cp_home(&self, id: SessionId) {
+        if self.current_cp_window(id) {
+            self.cp_key(id, Key::Home);
+        }
+    }
+
     pub(super) fn cp_key(&self, id: SessionId, key: Key) {
         let none = KnobState::default();
         let cmd = match key {

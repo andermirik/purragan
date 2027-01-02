@@ -13,6 +13,8 @@ public class Context {
  public <T>T getSystemService(Class<T> c){return c.cast(wm);}
  public Context getResources(){return this;}
  public android.util.DisplayMetrics getDisplayMetrics(){return new android.util.DisplayMetrics();}
+ public String getPackageName(){return "dev.univ.nyanplay";}
+ public int getIdentifier(String name,String type,String pkg){assert name.equals("voice_handoff") && type.equals("drawable");return 71;}
 }''',
 'android.util.DisplayMetrics': 'public class DisplayMetrics {public int widthPixels=1920,heightPixels=720;}',
 'android.util.Log': 'public class Log {public static int w(String k,String s){return 0;}}',
@@ -81,7 +83,7 @@ public class WindowManager {
 import android.content.Context;
 public class View {
  public static final int VISIBLE=0,INVISIBLE=4,GONE=8;
- public int visibility,width,height,invalidations;public float alpha=1;
+ public int visibility,width,height,invalidations,minHeight;public float alpha=1,scaleX=1,scaleY=1;
  public Object parent;final Context context;
  boolean enabled=true;
  public interface Click {void click(View v);} public Click listener;
@@ -90,7 +92,7 @@ public class View {
  public void setVisibility(int n){visibility=n;} public Object getParent(){return parent;}
  public void setEnabled(boolean b){enabled=b;} public boolean isEnabled(){return enabled;}
  public void setPadding(int... n){} public void setBackground(Object o){} public void setBackgroundColor(int n){}
- public void setMinimumHeight(int n){} public void setAlpha(float a){alpha=a;} public void setTranslationY(float y){}
+ public void setMinimumHeight(int n){minHeight=n;} public void setAlpha(float a){alpha=a;} public void setScaleX(float v){scaleX=v;} public void setScaleY(float v){scaleY=v;} public void setTranslationY(float y){}
  public int getHeight(){return height;} public int getWidth(){return width;}
  public void invalidate(){invalidations++;}
  protected void onDraw(android.graphics.Canvas c){}
@@ -112,6 +114,12 @@ public class LinearLayout extends View {
   public int leftMargin,rightMargin,topMargin,w,h;
   public LayoutParams(int w,int h){this.w=w;this.h=h;}
  }
+}''',
+'android.widget.ImageView': '''
+public class ImageView extends android.view.View {
+ public enum ScaleType{FIT_CENTER} public int resource;
+ public ImageView(android.content.Context c){super(c);}
+ public void setImageResource(int id){resource=id;} public void setScaleType(ScaleType t){}
 }''',
 'android.widget.TextView': '''
 public class TextView extends android.view.View {
@@ -284,10 +292,17 @@ public class IslandTest {
   inspect(wm);assert answers.size()==3;
   answers.get(2).performClick();assert selected.equals(Arrays.asList(1,3,2));
   View stale=answers.get(2);
-  island.chatGPT();inspect(wm);assert labels.equals(Arrays.asList("ChatGPT"));
-  ValueAnimator lastPrompt=ValueAnimator.latest;
-  lastPrompt.tick(.5f);assert meter.alpha<1 && meter.draw().stack==0;
+  island.handoff();inspect(wm);assert labels.isEmpty() && answers.isEmpty():"handoff must be icon only";
+  assert (wm.flags&FLAG_NOT_TOUCHABLE)!=0 && meter instanceof ImageView;
+  assert ((ImageView)meter).resource==71 && meter.width==59 && meter.height==59;
+  assert row.minHeight==89 && row.alpha==0 && row.scaleX<1 && row.scaleY==row.scaleX;
+  ValueAnimator lastPrompt=ValueAnimator.latest;assert lastPrompt.getDuration()==1330;
+  lastPrompt.tick(.1f);assert row.alpha>0 && row.alpha<1 && row.scaleX>.91f;
+  lastPrompt.tick(.3f);assert row.alpha==1 && row.scaleX==1;
+  lastPrompt.tick(.9f);assert row.alpha>0 && row.alpha<1 && row.scaleX<1;
+  lastPrompt.tick(1);assert row.alpha==0;
   island.hide();assert lastPrompt.cancelled;stale.performClick();assert selected.size()==3 && wm.root==null;
+  assert row.alpha==1 && row.scaleX==1 && row.minHeight==129;
   ValueAnimator.enabled=false;
   island.processing();inspect(wm);assert meter.draw().lines==2;
   assert island.question("Без анимации",false,four,selected::add);
