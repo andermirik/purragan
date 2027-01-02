@@ -1,0 +1,166 @@
+name: Purragan APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Dev APK or retry an unpublished version on main
+        type: choice
+        options: [dev, release]
+        default: dev
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: purragan-apk-${{ inputs.mode || 'release' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    permissions:
+      contents: read
+      actions: read
+    if: github.repository == 'andermirik/purragan' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: &release-files |
+            nyanplay/AndroidManifest.xml
+            nyanplay/ReceiverInstaller.java
+            nyanplay/res/values/updates.xml
+            voice/parts.txt
+            ci_sign.py
+            ci_release.py
+            release.py
+          sparse-checkout-cone-mode: false
+      - id: plan
+        env:
+          MODE: ${{ inputs.mode || 'release' }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B ci_release.py plan "$MODE"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.mode != 'skip'
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha: ${{ steps.digest.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Android build tools
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-28' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          python3 -m venv toolchain/frida-host
+          toolchain/frida-host/bin/python -m pip install frida==17.32.3 frida-tools==14.13.2
+          file=frida-inject-17.32.3-android-arm64.xz
+          curl --retry 3 -fsSL "https://github.com/frida/frida/releases/download/17.32.3/$file" -o "toolchain/$file"
+          echo "58c79f124ecaec9e1b2993ceb7d8b37aeb7138cf30fd9362316b136bf90865c2  toolchain/$file" | sha256sum --check
+      - name: Build with a disposable signing key
+        run: ./dev.sh apk
+      - name: Test signing both APKs with a second disposable key
+        if: needs.plan.outputs.mode == 'dev'
+        run: python3 -B tests/check_ci_sign.py nyanplay/Purragan.apk
+      - id: digest
+        run: echo "sha=$(sha256sum nyanplay/Purragan.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: dev-${{ github.sha }}-${{ github.run_attempt }}
+          path: nyanplay/Purragan.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    permissions:
+      contents: read
+      actions: read
+    needs: [plan, build]
+    if: needs.plan.outputs.mode == 'release' && github.ref == 'refs/heads/main'
+    environment: purragan-release-signing
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha: ${{ steps.digest.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: *release-files
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: input
+      - name: Check exact app, main and signing environment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          echo "$SHA  input/Purragan.apk" | sha256sum --check
+          sdkmanager 'build-tools;36.0.0'
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
+          python3 -B ci_release.py before-sign
+      - name: Sign receiver, embed it and sign Purragan
+        env:
+          PURRAGAN_KEYSTORE_BASE64: ${{ secrets.PURRAGAN_KEYSTORE_BASE64 }}
+          PURRAGAN_KEYSTORE_PASSWORD: ${{ secrets.PURRAGAN_KEYSTORE_PASSWORD }}
+        run: python3 -I -B ci_sign.py
+      - id: digest
+        run: echo "sha=$(sha256sum signed/Purragan.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: signed-${{ github.sha }}-${{ github.run_attempt }}
+          path: signed/Purragan.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: sign
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: *release-files
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          merge-multiple: true
+          path: signed
+      - name: Check signed artifact
+        env:
+          SHA: ${{ needs.sign.outputs.sha }}
+        run: |
+          set -euo pipefail
+          echo "$SHA  signed/Purragan.apk" | sha256sum --check
+          sdkmanager 'build-tools;36.0.0'
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
+      - name: Verify both APKs, tag and publish Latest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B ci_release.py publish
