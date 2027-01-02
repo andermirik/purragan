@@ -26,10 +26,12 @@ public class SharedPreferences extends java.util.HashMap<String,Object> {
  public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){listeners.remove(l);}
  public boolean getBoolean(String k,boolean fallback){Object v=get(k);return v==null?fallback:java.lang.Boolean.TRUE.equals(v) || java.lang.Integer.valueOf(1).equals(v);}
  public int getInt(String k,int fallback){return containsKey(k)?(Integer)get(k):fallback;}
+ public long getLong(String k,long fallback){return containsKey(k)?(Long)get(k):fallback;}
  public String getString(String k,String fallback){return containsKey(k)?(String)get(k):fallback;}
  public boolean contains(String k){return containsKey(k);}
  public SharedPreferences edit(){return this;}
  public SharedPreferences putInt(String k,int v){put(k,v);changes.add(k);return this;}
+ public SharedPreferences putLong(String k,long v){put(k,v);changes.add(k);return this;}
  public SharedPreferences putBoolean(String k,boolean v){put(k,v);changes.add(k);return this;}
  public SharedPreferences putString(String k,String v){put(k,v);changes.add(k);return this;}
  public SharedPreferences remove(String k){super.remove(k);changes.add(k);return this;}
@@ -42,6 +44,7 @@ public class SharedPreferences extends java.util.HashMap<String,Object> {
 'android.util.Log':'public class Log {public static void w(String a,String b){}}',
 'android.os.SystemClock':'''public class SystemClock {
  static long now;public static long elapsedRealtime(){return now;}
+ public static long elapsedRealtimeNanos(){return now*1000000;}
  public static void sleep(int n){now+=n;}
 }''',
 'android.net.wifi.SupplicantState':'public enum SupplicantState {COMPLETED}',
@@ -59,7 +62,8 @@ public class SharedPreferences extends java.util.HashMap<String,Object> {
 }''',
 'android.net.wifi.WifiManager':'''public class WifiManager {
  public static final int WIFI_STATE_DISABLED=1,WIFI_STATE_ENABLED=3;
- public int state=1,requests,reads;public boolean dhcp=true;
+ public int state=1,requests,reads;public boolean dhcp=true,pendingEnable;
+ public void finishPendingEnable(){if(pendingEnable){pendingEnable=false;state=3;}}
  public WifiConfiguration target=new WifiConfiguration();
  public WifiInfo info=new WifiInfo();
  public int getWifiState(){return state;}
@@ -98,7 +102,7 @@ class MainActivity {static boolean ap=true;static boolean hotspot(){return ap;}}
 class InternetSession {static boolean active(Context c){return false;}}
 class DeviceShell {
  static String quote(String s){return s;}
- static boolean supported,lose,drop;
+ static boolean supported,lose,drop,delayEnable,rejectStop;
  static int calls,stops,stopFailures;
  static Runnable duringStop;
  static String readData(Context c,String command,String header,int timeout,java.util.function.BooleanSupplier valid){
@@ -106,10 +110,10 @@ class DeviceShell {
     assert command.contains("/system/framework/wifi-service.jar");
     calls++;
     if(command.contains(" inspect "))return "{mode}";
-    if(command.contains(" stop ")){stops++;if(duringStop!=null){Runnable r=duringStop;duringStop=null;r.run();}if(stopFailures>0){stopFailures--;throw new IllegalStateException();}c.wifi.state=1;return "{accepted}";}
+    if(command.contains(" stop ")){stops++;if(duringStop!=null){Runnable r=duringStop;duringStop=null;r.run();}if(stopFailures>0){stopFailures--;throw new IllegalStateException();}if(rejectStop)return "{rejected}";c.wifi.pendingEnable=false;c.wifi.state=1;return "{accepted}";}
     assert command.contains(" start ");
     if(!supported)return "{mode}";
-    c.wifi.state=3;
+    if(delayEnable)c.wifi.pendingEnable=true;else c.wifi.state=3;
     if(drop)MainActivity.ap=false;
     return lose?"TIMEOUT":"{mode,current,accepted}";
  }

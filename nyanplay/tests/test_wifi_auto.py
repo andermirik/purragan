@@ -23,6 +23,7 @@ src['android.os.Handler']='''public class Handler {
 src['android.os.SystemClock']='''public class SystemClock {
  public static long now;public static Runnable duringSleep;
  public static long elapsedRealtime(){return now;}
+ public static long elapsedRealtimeNanos(){return now*1000000;}
  public static void sleep(int n){now+=n;if(duringSleep!=null){Runnable r=duringSleep;duringSleep=null;r.run();}}
 }'''
 src['dev.univ.nyanplay.AutoTest']='''
@@ -42,7 +43,7 @@ public class AutoTest {
   c.prefs.putBoolean(WifiTrial.FLAG,true).putBoolean(WifiAuto.FLAG,true).commit();
   assert new WifiTrial(c).remember(c.wifi.target);return c;
  }
- static void reset(){DeviceShell.supported=true;DeviceShell.drop=false;DeviceShell.lose=false;MainActivity.ap=true;}
+ static void reset(){DeviceShell.supported=true;DeviceShell.drop=false;DeviceShell.lose=false;DeviceShell.delayEnable=false;DeviceShell.rejectStop=false;MainActivity.ap=true;}
  public static void main(String[] args){
   reset();Context c=phone();c.prefs.putBoolean(WifiAuto.FLAG,false).commit();
   int reads=c.wifi.reads;
@@ -104,6 +105,33 @@ public class AutoTest {
   other=new WifiTrial(c);other.connect(c.wifi.target);assert c.wifi.state==3;
   c.prefs.putBoolean(WifiTrial.FLAG,false).commit();settle();
   assert c.wifi.state==1 && !c.prefs.contains("trial_owner"):"master flag left manual connection active";
+  a.close();settle();
+  c=phone();a=new WifiAuto(c);a.session(true);settle();WifiAuto.stop(c);settle();
+  int stoppedRequests=c.wifi.requests;
+  c.prefs.putString(WifiTrial.TARGET_SSID,c.wifi.target.SSID).commit();settle();
+  c.prefs.putBoolean(WifiAuto.FLAG,false).commit();settle();
+  c.prefs.putBoolean(WifiAuto.FLAG,true).commit();settle();
+  assert c.wifi.requests==stoppedRequests:"profile/flag edit restarted stopped session";
+  a.session(false);a.session(true);settle();assert c.wifi.requests==stoppedRequests+1;
+  a.close();settle();
+
+  c=phone();c.prefs.putBoolean(WifiAuto.FLAG,false).commit();
+  c.prefs.putInt("trial_boot",android.provider.Settings.Global.boot).putInt("trial_id",42).commit();
+  c.wifi.state=3;c.wifi.info.id=42;c.wifi.info.ip=1;
+  a=new WifiAuto(c);WifiAuto.stop(c);settle();
+  assert c.wifi.state==1 && !new WifiTrial(c).owned():"same-boot upgrade legacy trial stuck";
+  a.close();settle();
+
+  c=phone();a=new WifiAuto(c);a.session(true);Context late=c;
+  DeviceShell.delayEnable=true;SystemClock.duringSleep=()->WifiAuto.stop(late);
+  settle();c.wifi.finishPendingEnable();
+  assert c.wifi.state==1 && !new WifiTrial(c).owned():"late enable survived cancel before ENABLING";
+  a.close();settle();reset();
+
+  c=phone();a=new WifiAuto(c);a.session(true);settle();
+  DeviceShell.rejectStop=true;WifiAuto.stop(c);settle();
+  assert new WifiTrial(c).owned():"unaccepted stop lost ownership";
+  DeviceShell.rejectStop=false;WifiAuto.stop(c);settle();assert !new WifiTrial(c).owned();
   a.close();settle();
   System.out.println("OK auto Wi-Fi: flags, exact profile, once per session, busy, cancellation, reconnect and ownership");
  }

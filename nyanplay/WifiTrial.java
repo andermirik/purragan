@@ -53,10 +53,22 @@ final class WifiTrial {
     }
     private String startedOwner;
     String owner(){return startedOwner;}
+    private long nextRequest(){
+        return Math.max(SystemClock.elapsedRealtimeNanos(),prefs.getLong("trial_sequence",0)+1);
+    }
+    String ownedTokenForStop(){
+        if(!owned())return null;
+        String owner=prefs.getString("trial_owner",null);
+        if(owner!=null && prefs.getLong("trial_request",-1)>=0)return owner;
+        if(owner==null)owner=java.util.UUID.randomUUID().toString();
+        long sequence=nextRequest();
+        return prefs.edit().putString("trial_owner",owner).putLong("trial_request",sequence)
+                .putLong("trial_sequence",sequence).commit()?owner:null;
+    }
     boolean owned(){return boot>=0 && prefs.getInt("trial_boot",-1)==boot && prefs.getInt("trial_id",-1)>=0;}
     static void release(SharedPreferences prefs){
         if(prefs.contains("trial_id"))prefs.edit().remove("trial_boot").remove("trial_id")
-                .remove("trial_owner").remove("trial_automatic").apply();
+                .remove("trial_owner").remove("trial_automatic").remove("trial_request").apply();
     }
     private void clear(){release(prefs);}
 
@@ -80,7 +92,7 @@ final class WifiTrial {
         String command="if [ \"$(id -u)\" != 0 ]; then echo NYAN_HAL ROOT_REQUIRED; else CLASSPATH="
                 +DeviceShell.quote(app.getApplicationInfo().sourceDir+":/system/framework/wifi-service.jar")
                 +" /system/xbin/su 1000 /system/bin/app_process /system/bin dev.univ.nyanplay.WifiHalRunner "
-                +action+" "+expires+" "+prefs.getInt("trial_id",-1)+"; fi";
+                +action+" "+expires+" "+prefs.getInt("trial_id",-1)+" "+prefs.getLong("trial_request",-1)+"; fi";
         String frame=DeviceShell.readData(app,command,"NYAN_HAL",12,
                 ()->!"start".equals(action) || (valid.getAsBoolean() && enabled() && !InternetSession.active(app) && MainActivity.hotspot()));
         if(!frame.startsWith("{"))throw new IllegalStateException();
@@ -163,8 +175,10 @@ final class WifiTrial {
             }
             if(!matches(target)){status="Сохранённая сеть изменилась. Выберите её заново.";return;}
             startedOwner=java.util.UUID.randomUUID().toString();
+            long sequence=nextRequest();
             if(boot<0 || !prefs.edit().putInt("trial_boot",boot).putInt("trial_id",target.networkId)
-                    .putString("trial_owner",startedOwner).putBoolean("trial_automatic",automatic).commit()){
+                    .putString("trial_owner",startedOwner).putBoolean("trial_automatic",automatic)
+                    .putLong("trial_request",sequence).putLong("trial_sequence",sequence).commit()){
                 clear();status="Не удалось сохранить состояние для отключения Wi-Fi.";return;
             }
             rollback=true;
@@ -177,10 +191,6 @@ final class WifiTrial {
                 while(valid.getAsBoolean() && wifi.getWifiState()==WifiManager.WIFI_STATE_DISABLED && SystemClock.elapsedRealtime()<deadline)
                     SystemClock.sleep(250);
                 status="Не получен ответ на включение Wi-Fi.";
-                if(wifi.getWifiState()==WifiManager.WIFI_STATE_DISABLED){
-                    rollback=false;
-                    status+=" Проверьте состояние кнопкой «Завершить тест».";
-                }
                 return;
             }
             if(!out.optBoolean("accepted")){
@@ -221,16 +231,23 @@ final class WifiTrial {
     }
     void stop(String reason){
         if(!owned())return;
+        if(ownedTokenForStop()==null){status=reason+" Не удалось сохранить состояние завершения Wi-Fi.";return;}
         try {
             WifiInfo info=wifi.getConnectionInfo();
             if(InternetSession.active(app) || (info!=null && info.getNetworkId()>=0 && info.getNetworkId()!=prefs.getInt("trial_id",-1))){
                 clear();status=reason+" Выбрана другая сеть. Wi-Fi оставлен включённым.";return;
             }
-            if(wifi.getWifiState()!=WifiManager.WIFI_STATE_DISABLED){
+            {
                 JSONObject out=execute("stop");
                 if("CHANGED".equals(out.optString("error"))){
                     status=reason+" Сеть изменилась или недоступна. Wi-Fi оставлен включённым.";
                     return;
+                }
+                if(!out.optBoolean("accepted")){
+                    status=reason+" Команда выключения Wi-Fi не подтверждена. Повторите завершение.";return;
+                }
+                if(out.optBoolean("superseded")){
+                    clear();status=reason+" Более новое подключение Wi-Fi сохранено.";return;
                 }
             }
             if(await(WifiManager.WIFI_STATE_DISABLED)){

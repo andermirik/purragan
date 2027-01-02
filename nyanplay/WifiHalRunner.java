@@ -8,11 +8,27 @@ import org.json.JSONObject;
 // No HAL writes, chip reconfiguration, SSIDs or credentials.
 public final class WifiHalRunner {
     public static void main(String[] args)throws Exception {
+        boolean mutation="start".equals(args[0]) || "stop".equals(args[0]);
+        if(!mutation){run(args,null);return;}
+        try(WifiCommandLock order=new WifiCommandLock(Long.parseLong(args[3]))){
+            run(args,order);
+        }catch(Exception failure){
+            System.out.println("NYAN_HAL "+new JSONObject().put("error","WIFI")
+                    .put("reason",failure.getClass().getSimpleName()));
+        }
+    }
+    private static void run(String[] args,WifiCommandLock order)throws Exception {
         JSONObject out=new JSONObject();
         String phase="HAL";
         try {
             String action=args[0];
             boolean start="start".equals(action);
+            if(order!=null){
+                if(start && !order.canStart()){out.put("error","CANCELLED");return;}
+                if(!start && !order.stopping()){
+                    out.put("accepted",true).put("superseded",true);return;
+                }
+            }
             if(!"stop".equals(action)){
                 WifiHal.Result r=WifiHal.inspect();
                 out.put("chip",r.chip).put("mode",r.mode).put("ap",r.ap).put("sta",r.sta)
@@ -43,6 +59,7 @@ public final class WifiHalRunner {
                 return;
             }
             phase="DISPATCH";
+            if(start)order.starting();
             boolean accepted=(Boolean)api.getMethod("setWifiEnabled",String.class,boolean.class).invoke(wifi,"android",start);
             out.put("accepted",accepted);
         } catch(Exception | LinkageError failure){

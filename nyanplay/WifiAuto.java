@@ -17,7 +17,7 @@ final class WifiAuto {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable tick=this::tick;
     private volatile long generation;
-    private boolean session,attempted,working,closed,cleanup,cleanupFailed;
+    private boolean session,attempted,stopped,working,closed,cleanup,cleanupFailed;
     private String owner;
     private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,key)->{
         if(FLAG.equals(key) || WifiTrial.FLAG.equals(key) || WifiTrial.TARGET_ID.equals(key)
@@ -38,18 +38,22 @@ final class WifiAuto {
     private boolean valid(long expected){return !closed && generation==expected && enabled();}
     private void changed(){
         generation++;
-        attempted=false;
+        attempted=stopped;
         cleanup=true;
         cleanupFailed=false;
         if(!prefs.getBoolean(WifiTrial.FLAG,false) && owner==null)
-            owner=prefs.getString("trial_owner",null);
+            owner=new WifiTrial(app).ownedTokenForStop();
         main.removeCallbacks(tick);
-        if(!enabled())status="Автоподключение выключено.";
+        if(stopped)status="Автоподключение остановлено до следующей сессии CarPlay.";
+        else if(!enabled())status="Автоподключение выключено.";
+        else status=session?"CarPlay подключён. Ожидаем точку iPhone…":
+                "Автоподключение включено. Ожидаем CarPlay.";
         main.postDelayed(tick,2000);
     }
     void session(boolean active){
         if(session==active)return;
         session=active;
+        if(active)stopped=false;
         generation++;
         attempted=false;
         cleanup=true;
@@ -65,9 +69,10 @@ final class WifiAuto {
         if(temporary)controller=new WifiAuto(context);
         controller.generation++;
         controller.attempted=true;
+        controller.stopped=true;
         controller.cleanup=true;
         controller.cleanupFailed=false;
-        if(controller.owner==null)controller.owner=controller.prefs.getString("trial_owner",null);
+        if(controller.owner==null)controller.owner=new WifiTrial(controller.app).ownedTokenForStop();
         controller.main.removeCallbacks(controller.tick);
         status="Автоподключение остановлено до следующей сессии CarPlay.";
         controller.tick();
