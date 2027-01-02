@@ -32,7 +32,8 @@ aside small{margin-left:auto;color:#96979d;font-size:12px}
 #options button[aria-pressed=true]{background:color-mix(in srgb,var(--tone) 9%,#19191b);box-shadow:inset 0 0 0 2px var(--tone)}
 #options button[aria-pressed=true] span{color:var(--tone)}
 #options button[aria-pressed=true]::after{content:'';position:absolute;right:11%;top:12%;width:7px;height:7px;border-radius:50%;background:var(--tone)}
-.note{margin-top:22px;color:#a6a7ad;font-size:13px;letter-spacing:-.05px;text-align:center}
+#restoreArt{color:#ffb36b;background:none;display:block;margin:0 auto 6px;padding:4px 10px;font-size:14px}
+.note{margin-top:12px;color:#a6a7ad;font-size:13px;letter-spacing:-.05px;text-align:center}
 .stage{display:grid;grid-template-rows:minmax(0,1fr) clamp(100px,19vh,200px);background:#000;isolation:isolate;position:relative;overflow:hidden}
 .scene{display:flex;align-items:center;justify-content:flex-end;flex-direction:column;position:relative;min-width:0}
 .model{position:absolute;top:10%;font:italic 700 min(7vw,11vh,148px)/1 Arial,sans-serif;letter-spacing:-.06em;color:#202023;transform:scaleX(1.25) skew(-7deg);user-select:none}

@@ -55,7 +55,24 @@ final class UpdatePanel extends android.content.ContextWrapper {
         history=new LinearLayout(host);
         history.setOrientation(LinearLayout.VERTICAL);
     }
-    void attachHistory(LinearLayout list){list.addView(history,-1,-2);}
+    void showHistory(){
+        if(history.getParent()!=null)return;
+        if(history.getChildCount()==0){
+            Toast.makeText(host,loading?"Загружаем список…":"Проверьте обновления для загрузки истории.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ScrollView scroll=new ScrollView(host);
+        scroll.addView(history);
+        LinearLayout container=new LinearLayout(host);
+        container.addView(scroll,-1,-1);
+        dev.univ.nyanui.NyanDialog dialog=new dev.univ.nyanui.NyanDialog(host,"История версий","",container);
+        dialog.setOnDismissListener(d->scroll.removeView(history));
+        dialog.show();
+    }
+
+    private void changes(String version,StringBuilder notes){
+        new dev.univ.nyanui.NyanDialog(host,"Что нового · "+own.versionName+" → "+version,notes.toString()).show();
+    }
     private LinearLayout column(LinearLayout parent){
         LinearLayout view=new LinearLayout(host);
         view.setOrientation(LinearLayout.VERTICAL);
@@ -259,6 +276,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
             return;
         }
         boolean first=true;
+        StringBuilder newer=new StringBuilder();
         for(int i=0;i<list.length();i++){
             JSONObject r=list.optJSONObject(i);
             if(r==null || r.optBoolean("draft") || r.optBoolean("prerelease"))continue;
@@ -284,6 +302,10 @@ final class UpdatePanel extends android.content.ContextWrapper {
             String date=ReleaseNotes.date(r.optString("published_at"));
             String detail=(date.isEmpty()?"":date+"    ·    ")+String.format(java.util.Locale.ROOT,"%.1f МБ",size/1e6);
             String notes=ReleaseNotes.plain(r.isNull("body")?"":r.optString("body"));
+            if(order!=null && order>0){
+                if(newer.length()>0)newer.append("\n\n");
+                newer.append("Purragan ").append(version).append("\n").append(notes);
+            }
             LinearLayout parent;
             if(first && order!=null && order<0){
                 installed();
@@ -294,9 +316,14 @@ final class UpdatePanel extends android.content.ContextWrapper {
                 String heading=checkBuild?"Сверьте сборку "+version:offer?"Purragan "+version:order==0&&!stale?"У вас последняя версия. Можно мурчать.":"Версия "+version;
                 line(parent,heading,31,NyanHome.WHITE,0);
                 line(parent,detail,20,Glass.SECONDARY,4);
+                if(order!=null && order>0){
+                    TextView range=line(parent,"Что нового с "+own.versionName+"  ›",23,Glass.ACCENT,8);
+                    range.setMinHeight(screen.px(62));
+                    range.setFocusable(true);
+                    range.setOnClickListener(v->changes(version,newer));
+                }
                 first=false;
             }else{
-                if(history.getChildCount()==0)line(history,"История версий",27,NyanHome.WHITE,28);
                 TextView title=line(history,"",23,NyanHome.WHITE,0);
                 title.setMinHeight(screen.px(74));
                 parent=column(history);
@@ -332,7 +359,7 @@ final class UpdatePanel extends android.content.ContextWrapper {
             if(offer && !stale){
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,screen.px(68));
                 lp.topMargin=screen.px(16);
-                parent.addView(Glass.button(screen,checkBuild?"Скачать и проверить сборку":"Установить "+version,true,()->download(url,size,digest)),lp);
+                parent.addView(Glass.button(screen,checkBuild?"Скачать и проверить сборку":"Скачать "+version,true,()->download(url,size,digest)),lp);
             }
         }
         if(first){installed();line(rows,"Доступных версий пока нет",22,Glass.SECONDARY,16);}

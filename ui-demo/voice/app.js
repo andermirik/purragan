@@ -3,8 +3,11 @@ import {initial, apply, describe, climateRange, seatMax, fanMax} from './sim.js'
 import {zones} from './cabin.js'
 import {microphoneSession, startRecording, NoSpeechError} from './audio.js'
 
-const $ = selector => document.querySelector(selector)
-const $$ = selector => document.querySelectorAll(selector)
+// Keep a single interactive HUD above the head unit, outside the test console.
+const root=parent.mountHud(document.querySelector('#assistantHud'),
+  [...document.querySelectorAll('head style')].map(style=>style.textContent.replaceAll(':root',':host')).join('\n'))
+const $ = selector => root.querySelector(selector) || document.querySelector(selector)
+const $$ = selector => [...root.querySelectorAll(selector),...document.querySelectorAll(selector)]
 const icon = name => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#symbol-'+name+'"/></svg>'
 $$('[data-icon]').forEach(node => node.outerHTML = icon(node.dataset.icon))
 const retryVersions = ['v28','v33']
@@ -47,11 +50,12 @@ if(offline){
 parent.assistantMode(offline)
 const groupedChoices = groupedVersions.includes(version)
 const call = (name, args = {}) => ({name, arguments: args})
+const quarterExample='Открой окно на четверть'
 const examples = {
   dialog: [
     ['warm-pair','Включи обогрев руля и водительского сиденья'],
     ...(groupedChoices ? [['rear-window','Открой заднее окно'], ['side-windows','Открой правые окна на четверть']] : []),
-    ...(version !== 'v16' ? [['quarter','Открой окно на четверть'], ['percent','Открой окно на 25%']] : []),
+    ...(version !== 'v16' ? [['quarter',quarterExample], ['percent','Открой окно на 25%']] : []),
     ['glass','Включи обогрев стекла'], ['wheel','Согрей руль'],
     ['seat','Включи подогрев сиденья'], ['rear','Подогрей одно заднее кресло на максимум'],
     ['window','Открой окно'], ['profile','Вызови профиль кресла'],
@@ -125,8 +129,8 @@ function control(field, label, value, command, active, changes) {
   title.textContent = label
   const badge = document.createElement('b')
   badge.textContent = value
-  if (['status','wheel','windshield','ventilation','recall'].includes(command.name)) {
-    b.innerHTML = toolIcon(command)
+  if (command.name!=='seat' && command.name!=='window') {
+    b.innerHTML = resultIcon([command],state,false)
   }
   b.append(title, badge)
   if (changes.includes(field)) b.classList.add('flash')
@@ -141,74 +145,6 @@ const placeGroups = {
   left_pair:positions.filter((_,i) => i%2 === 0), right_pair:positions.filter((_,i) => i%2 === 1)
 }
 const targets = key => Object.hasOwn(placeGroups,key) ? placeGroups[key] : [key]
-
-// Location lives in the marker, so the profile can face the same way throughout.
-function seatIcon(detail) {
-  return `<svg class="chair" viewBox="0 0 48 48" aria-hidden="true">
-    <path opacity=".68" d="M4 8Q3.2 4 7 3.2l2.6-.5q3.4-.7 4.4 3l1 4q.4 1.6-1.2 2l-7 1.6q-1.3.3-1.6-1Z
-      M6.8 18q-.4-1.7 1.3-2.1l4.5-1q3.9-.9 5.4 3.5l2.6 8.6q1.2 4.1 5.2 3.6l11.7-1.5q6.5-.8 6.5 5.8V37q0 1.5-1.5 1.5H22q-9.2 0-11.4-8.6Z"/>
-    <path d="M7.4 3.1l2.2-.4q3.4-.7 4.4 3l1 4q.4 1.6-1.2 2l-3.6.8Z
-      M10.7 15.3l1.9-.4q3.9-.9 5.4 3.5l2.6 8.6q1.2 4.1 5.2 3.6l11.7-1.5q6.5-.8 6.5 5.8v.1H24q-6.1 0-8.3-6Z"/>
-    <rect opacity=".62" x="17" y="42" width="24" height="3" rx="1.5"/>
-    ${detail}
-  </svg>`
-}
-
-function heatedSeat(level, before = level) {
-  if (level === undefined) return seatIcon('')
-  const waves = Array.from({length:Math.max(level,before)}, (_,i) => {
-    const lit = i < level
-    const x = 32 + (i - ((lit ? level : before) - 1) / 2) * 7
-    const change = !lit ? 'fade' : i >= before ? 'rise' : ''
-    return `<path class="heat-line ${lit ? 'lit' : ''} ${change}" d="M${x} 24c4.8-6.2-4.8-9 0-15"/>`
-  })
-  return seatIcon(waves.join(''))
-}
-
-function ventilatedSeat() {
-  const blades = Array.from({length:5}, (_,i) =>
-    `<path transform="rotate(${i * 72})" d="M-1-3Q-6-10 0-10.5C6-11 5-9 3-7L1-3Z"/>`)
-  return seatIcon(`<g transform="translate(32 16)"><g class="seat-fan">
-    <circle r="2"/>${blades.join('')}</g></g>`)
-}
-
-// Window travel is measured down from the top of the frame. The glass stays below the gap.
-function windowIcon(zone, open, id, before = open) {
-  const rear = zone.startsWith('rear')
-  const right = zone === 'passenger' || zone === 'rear_right'
-  const frame = rear
-    ? 'M10 4H32C51 4 61 12 71 33Q74 40 67 40H9Q4 40 4 35L5 9Q5 4 10 4Z'
-    : 'M5 33C19 13 29 4 49 4H66Q71 4 71 9L72 35Q72 40 67 40H9Q1 40 5 33Z'
-  const mirror = right ? 'translate(76 0) scale(-1 1)' : ''
-  if (open === undefined) {
-    return `<svg class="outline" viewBox="0 0 76 48" aria-hidden="true">
-      <g transform="${mirror}"><path d="${frame}"/><path d="M37 12 23 34m23-22L32 34"/></g>
-    </svg>`
-  }
-  const top = 4 + 36 * open / 100
-  const moving = before !== open
-  const travel = moving ? ` class="travel" style="--from:${.36 * (before-open)}px"` : ''
-  return `<svg class="pane" viewBox="0 0 76 48" aria-hidden="true">
-    <defs>
-      <clipPath id="${id}"><path d="${frame}"/></clipPath>
-      <linearGradient id="${id}-tint" x2=".3" y2="1">
-        <stop stop-color="#c5efff"/><stop offset="1" stop-color="#529edd"/>
-      </linearGradient>
-    </defs>
-    <g transform="${mirror}">
-      <path d="${frame}" fill="#10151b"/>
-      <g clip-path="url(#${id})">
-        <g${travel}><g class="glass" transform="translate(0 ${top})">
-          <rect width="76" height="36" fill="url(#${id}-tint)"/>
-          <path d="M36 0H46L24 36H14ZM50 0H53L31 36H28Z" fill="#fff" opacity=".42"/>
-          <path d="M0 1H76" stroke="#d7f3ff" stroke-width="2"/>
-        </g></g>
-      </g>
-      <path d="${frame}" fill="none" stroke="currentColor" stroke-width="2.8"/>
-    </g>
-    <path d="M4 46H72" stroke="currentColor" opacity=".6" stroke-width="3" stroke-linecap="round"/>
-  </svg>`
-}
 
 // The same four positions identify the target in a question and in its result.
 function placeMap(kind, selected, values, island=false) {
@@ -231,7 +167,7 @@ function windowControl(zone, title, changes, previous) {
     glass.textContent = 'Стекло ' + (100 - current) + '%'
     button.append(glass)
   }
-  button.insertAdjacentHTML('afterbegin', windowIcon(zone,current,'pane-'+zone,previous.windows[zone]))
+  button.insertAdjacentHTML('afterbegin', islandGlyph('window',{zone,percent:current,before:previous.windows[zone]}))
   return button
 }
 
@@ -319,7 +255,7 @@ function panel(changes = [], previous = state) {
     for (const [zone,title] of Object.entries(zones)) {
       const v = state.levels[zone]
       const chair = control(zone,title,v || 'Выкл.',call('seat',{zone,state:level(v,seatMax(zone))}),v > 0,changes)
-      chair.insertAdjacentHTML('afterbegin',heatedSeat(v,previous.levels[zone]))
+      chair.insertAdjacentHTML('afterbegin',islandGlyph('seat',{zone,level:v,before:previous.levels[zone]}))
       grid.append(chair)
     }
     section('Кресло водителя')
@@ -467,16 +403,20 @@ async function sayTemperature(engine, t, r) {
     audioError('Не удалось озвучить температуру. Показание на экране.')
   }
 }
-// One set of controls for voice and text. Only voice detaches from the page.
+// Voice, text and the walkthrough share the same island.
 const hud = $('#assistantHud')
 const hudMic = $('#hudMic')
 function refreshDismiss() {
   for (const node of $$('#hudDismiss .icon, #abort .icon')) node.outerHTML = islandGlyph('close')
 }
 refreshDismiss()
-window.addEventListener('storage', event => {
-  if (event.key === 'island.close') refreshDismiss()
-})
+window.refreshArt=()=>{
+  refreshDismiss()
+  if(!offline)$('#mic').innerHTML=islandGlyph('mic')
+  panel()
+  $('#feedback').hidden=true
+}
+if(!offline)$('#mic').innerHTML=islandGlyph('mic')
 const meter = $('#meter path')
 const levels = Array(27).fill(0)
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -522,32 +462,6 @@ function closeHud() {
   delete hud.dataset.tone
 }
 
-// All paths are local UI assets. Transcript and simulator messages are plain text.
-const temperature = 'M9 13.5V5a3 3 0 0 1 6 0v8.5a5 5 0 1 1-6 0ZM12 10v7m0 0h.01M18 5h3m-3 4h2'
-const fan = 'M10 10c-4-7 6-10 6-5 0 2-2 3-2 5m0 0c7-4 10 6 5 6-2 0-3-2-5-2m0 0c4 7-6 10-6 5 0-2 2-3 2-5m0 0c-7 4-10-6-5-6 2 0 3 2 5 2M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0'
-const heat = 'M8 16c3-4-3-4 0-8m4 8c3-4-3-4 0-8m4 8c3-4-3-4 0-8'
-const windshield = 'M2 6Q12 1 22 6L19 20Q12 18 5 20Z' + heat
-const symbols = {
-  windshield, defog:windshield, rear_glass:'M3 5H21V19H3Z'+heat,
-  engine:temperature, climate:temperature, delta:temperature,
-  fan, fan_delta:fan, direction:fan, hvac:fan, auto:fan, recirc:fan,
-  camera:'M2 8H6L8 5H16L18 8H22V20H2ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
-  carplay:'M2 5H22V19H2ZM10 9l5 3-5 3Z',
-  range:'M3 21h12M5 21V4h8v17M5 10h8m0 3h2c4 0 0 6 4 6q2 0 2-2V9l-4-4m1 2v3h3',
-  trunk:'M2 17v-6l4-2 8 1 4 3h3v4M2 17h2m4 0h8m4 0h1M8 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0m12 0a2 2 0 1 1-4 0 2 2 0 1 1 4 0M6 9 2 4h7',
-  spoiler:'M2 6h20l-2 3H4ZM7 9v5m10-5v5M3 18l2-4h14l2 4v2H3Z',
-  roof:'M3 15h18M5 12l14-6v6M5 15v4m14-4v4',
-  shade:'M3 4H21V20H3ZM3 10H21M9 14l3 3 3-3'
-}
-function toolIcon({name, arguments:a}) {
-  const key = name === 'status' ? a.item : name
-  if (key === 'ventilation') return ventilatedSeat()
-  if (Object.hasOwn(symbols,key)) {
-    return '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="'+symbols[key]+'"/></svg>'
-  }
-  return icon(({wheel:'wheel', seat:'seat', ac:'snow', recall:'sliders'})[key] || 'check')
-}
-
 // Use the simulator's final state, including grouped and repeated actions.
 function resultTone({name,arguments:a}) {
   if (name === 'seat') return state.levels[a.zone] ? 'warm' : 'off'
@@ -566,10 +480,10 @@ function packetTone(calls, island=false) {
   })
   return tones.every(t => t === tones[0]) ? tones[0] : 'mixed'
 }
-function resultIcon(calls, id, previous) {
+function resultIcon(calls, previous, locations=true) {
   const {name} = calls[0]
   if (name === 'ventilation' && calls.length === 1) {
-    return (id === 'log' ? ventilatedSeat() : islandGlyph(name)) + placeMap(name,['driver'],{driver:state.ventilation})
+    return islandGlyph(name,{off:!state.ventilation}) + (locations?placeMap(name,['driver'],{driver:state.ventilation}):'')
   }
   if ((name === 'seat' || name === 'window') && calls.every(c => c.name === name)) {
     const selected = calls.flatMap(c => targets(c.arguments.zone))
@@ -578,23 +492,40 @@ function resultIcon(calls, id, previous) {
     const shared = values => selected.every(z => values[z] === values[selected[0]]) ? values[selected[0]] : undefined
     const value = shared(state[key])
     const before = shared(previous[key])
-    const glyph = id !== 'log'
-      ? islandGlyph(name,{zone:selected[0],level:value,percent:value,before})
-      : name === 'seat' ? heatedSeat(value,before)
-      : windowIcon(selected[0],value,id+'-window',before)
-    return glyph + placeMap(name,selected,state[key],id!=='log')
+    return islandGlyph(name,{zone:selected[0],level:value,percent:value,before}) + placeMap(name,selected,state[key],true)
   }
-  if (id !== 'log') {
-    if (isFan(name)) return islandGlyph(name,{level:state.fan})
-    const a = calls[0].arguments
-    const key = name === 'status' ? a.item : name
-    if (isTemperature(key)) {
-      const field = key === 'engine' ? 'engine' : 'climate'
-      return islandGlyph(key,{degrees:state[field],before:previous[field]})
-    }
-    return islandGlyph(key, {off:resultTone(calls[0]) === 'off', mode:a.mode})
+  if (isFan(name)) return islandGlyph(name,{level:state.fan})
+  const a = calls[0].arguments
+  const key = name === 'status' ? a.item : name
+  if (isTemperature(key)) {
+    const field = key === 'engine' ? 'engine' : 'climate'
+    return islandGlyph(key,{degrees:state[field],before:previous[field]})
   }
-  return calls.length === 1 ? toolIcon(calls[0]) : icon('check')
+  return islandGlyph(key, {off:resultTone(calls[0]) === 'off', mode:state.direction})
+}
+
+// VoiceIsland.Glyph.describe uses the final setting, including resolved levels.
+function caption(group){
+  const {name,arguments:a}=group[0], off=resultTone(group[0])==='off'
+  const details={
+    wheel:['Обогрев руля'],ventilation:['Вентиляция','Уровень '+state.ventilation],
+    windshield:['Лобовое стекло','Обогрев'],rear_glass:['Заднее стекло','Обогрев'],
+    defog:['Обдув лобового'],auto:['Авторежим'],ac:['Кондиционер'],hvac:['Климат'],
+    recirc:['Рециркуляция','Включена'],direction:['Обдув',outlets[state.direction]],
+    recall:['Профиль кресла '+state.active,'Команда принята']
+  }
+  if(isFan(name))return ['Вентилятор','Скорость '+state.fan]
+  if(isTemperature(name))return ['Температура',String(state.climate).replace('.',',')+' °C']
+  if(name==='seat'){
+    const selected=group.map(c=>c.arguments.zone)
+    const label=selected.length===1?zones[a.zone]:selected.length===4?'Все кресла':
+      Object.entries(placeGroups).find(([,z])=>z.length===selected.length&&z.every(k=>selected.includes(k)))?.[0]
+    const rows={front:'Спереди',rear:'Сзади',left_pair:'Слева',right_pair:'Справа'}
+    return [rows[label]||label||(selected.length===2?'По диагонали':'Три кресла'),'Подогрев '+(off?'выкл.':state.levels[a.zone])]
+  }
+  if(!details[name])return null
+  const [title,value='Включён']=details[name]
+  return [title,off?'Выкл.':value]
 }
 
 // A pair of seats or windows at the same setting shares one location map.
@@ -607,13 +538,15 @@ function hudActions(calls, previous) {
     if (!groups.has(key)) groups.set(key,[])
     groups.get(key).push(c)
   }
-  if (groups.size === 1) return resultIcon(calls,'hud',previous)
-  return [...groups.values()].map((group,i) =>
-    `<span class="hud-action" data-tone="${packetTone(group,true)}" style="--order:${i}">${resultIcon(group,'hud-'+i,previous)}</span>`
-  ).join('')
+  return [...groups.values()].map((group,i)=>{
+    const text=caption(group)
+    const symbol=resultIcon(group,previous)
+    if(!text && groups.size===1)return symbol
+    const copy=text?`<span class="reading"><small>${text[0]}</small><b>${text[1]}</b></span>`:''
+    return `<span class="hud-action" data-tone="${packetTone(group,true)}" style="--order:${i}">${symbol}${copy}</span>`
+  }).join('')
 }
 
-// Combine matching seat commands only for the small display. The log stays verbatim.
 function seatResult(calls) {
   const places = [...new Set(calls.map(c => c.arguments.zone))]
   const level = zone => state.levels[zone]
@@ -687,9 +620,13 @@ function status(text = '', phase, hint = '') {
     $('#micHint').textContent=waiting?'Выберите ответ':'Воспроизвести пример'
   }else{
     $('#mic').setAttribute('aria-label', recording ? 'Завершить запись' : waiting ? 'Ответить голосом' : 'Начать запись')
-    $('#mic use').setAttribute('href','#symbol-'+(recording ? 'stop' : 'mic'))
+    $('#mic').innerHTML=recording?icon('stop'):islandGlyph('mic')
   }
-  if (task?.mic) {
+  if(task?.demo){
+    $('#mic').disabled=true
+    $('#micHint').textContent=waiting?'Выберите ответ на экране':'Демо без микрофона'
+  }
+  if (task) {
     hud.dataset.phase = phase
     hudMic.classList.remove('hearing')
     if (recording) resetMeter(waiting)
@@ -698,9 +635,11 @@ function status(text = '', phase, hint = '') {
     hudMic.title = hudMic.disabled ? text : recording ? 'Завершить запись' : 'Ответить голосом'
     hudMic.setAttribute('aria-label', hudMic.title)
     hudMic.innerHTML = islandGlyph(phase === 'asking' ? 'audio' : 'mic')
+    hudMic.hidden=phase==='waiting'&&(offline||!!task.demo)
   }
   $('#text').placeholder = waiting ? 'Введите ответ' : 'Введите команду'
-  $('#text').disabled = $('.send').disabled = !!task && !waiting
+  $('#text').disabled = $('.send').disabled = !!task && (!waiting||!!task.demo)
+  $('#replay').textContent=task?'Отменить':'Демо диалога'
   for (const b of $$('[data-quick]')) b.disabled = !!task
   for (const b of $$('#choices button')) b.disabled = !waiting
 }
@@ -725,12 +664,12 @@ function stop(cancel = true) {
   const t = task
   if (!t) return
   task = null
-  clearInterval(t.timer)
+  clearTimeout(t.timer)
   t.controller.abort()
   t.recording?.cancel()
   releaseMic(t)
   silence(t)
-  if (!offline && cancel && t.ticket) {
+  if (!offline && !t.demo && cancel && t.ticket) {
     fetch('/api/run', {method:'POST', keepalive:true,
       headers:{'Content-Type':'application/json','X-Purragan-Ticket':t.ticket},
       body:JSON.stringify({button:'cancel'})}).catch(e => console.warn('Вопрос закроется по таймеру', e.name))
@@ -747,7 +686,7 @@ const labels = {execute:'Команда', reject:'Не удалось опред
   unavailable:'Команда недоступна в этой комплектации.',
   stale:'Вопрос уже закрыт. Повторите команду.', timeout:'Время ответа истекло. Повторите команду.'}
 function showTiming(t, r) {
-  $('#timing').textContent = offline ? 'Пример v33' : r ? Math.round((t.first?.ms || 0) + (t.missed?.ms || 0) + r.ms)+' мс' : 'Стенд'
+  $('#timing').textContent = offline || t?.demo ? 'Пример v33' : Number.isFinite(r?.ms) ? Math.round((t.first?.ms || 0) + (t.missed?.ms || 0) + r.ms)+' мс' : 'Стенд'
   if (!r) return
   const parts = [t.first, t.missed, r].filter(Boolean).map(turn =>
     Object.entries(turn.timing).map(([k,ms]) => ({asr:'GigaAM', nlu:version || 'Модель', tts:'Синтез'}[k]+' '+ms+' мс')).join(' · '))
@@ -759,8 +698,8 @@ function feedback(message, error, r, t, executed = [], previous = state) {
   if (success) {
     const mark = document.createElement('span')
     mark.className = 'action-icon'
-    mark.innerHTML = resultIcon(r.calls,'log',previous)
-    mark.dataset.tone = packetTone(r.calls)
+    mark.innerHTML = hudActions(r.calls,previous)
+    mark.dataset.tone = packetTone(r.calls,true)
     $('#message').prepend(mark)
   }
   $('#message').className = error ? 'error' : success ? 'success' : ''
@@ -781,16 +720,16 @@ function fail(t, e) {
   stop()
   feedback(e.message, true, null, t)
 }
-function tick(t) {
+function expireQuestion(t) {
+  if (t !== task || !t.waiting) return
+  stop()
+  feedback(labels.timeout,false,null,t)
+}
+function awaitingAnswer(t) {
   if (t !== task || !t.waiting) return false
-  const left = Math.ceil((t.deadline - performance.now()) / 1000)
-  if (left <= 0) {
-    stop()
-    feedback(labels.timeout,false,null,t)
-    return false
-  }
-  $('#seconds').textContent = left+' с'
-  return true
+  if (performance.now() < t.deadline) return true
+  expireQuestion(t)
+  return false
 }
 function ask(t, r) {
   const repeat = t.first?.question === r.question
@@ -818,7 +757,7 @@ function ask(t, r) {
       button.insertAdjacentHTML('afterbegin',placeMap(kind,targets(key)))
     }
     button.onclick = () => {
-      if (!tick(t)) return
+      if (!awaitingAnswer(t)) return
       unlock()
       t.choice = label
       send(t, {button:id})
@@ -828,9 +767,13 @@ function ask(t, r) {
   choices.classList.toggle('places', fullCabin)
   choices.replaceChildren(...buttons)
   $('#question').hidden = false
-  if (!tick(t)) return
-  t.timer = setInterval(() => tick(t), 150)
+  if (!awaitingAnswer(t)) return
+  t.timer = setTimeout(() => expireQuestion(t), r.remaining_ms)
   status(repeat ? 'Повторяю вопрос' : t.mic ? 'Уточнение' : 'Задаю вопрос…', 'asking')
+  if (t.demo){
+    setTimeout(()=>{if(task===t&&t.waiting)status('Выберите ответ','waiting')},900)
+    return
+  }
   if (offline) return status('Выберите ответ','waiting')
   if (!t.mic) $('#text').focus({preventScroll:true})
   const wait = () => status(t.mic ? 'Выберите ответ или нажмите микрофон' : 'Выберите ответ, введите его или нажмите микрофон', 'waiting')
@@ -841,7 +784,7 @@ function ask(t, r) {
       return
     }
     playSpeech(t, r.pcm || t.first.pcm, () => {
-      if (!tick(t)) return
+      if (!awaitingAnswer(t)) return
       if (t.mic && !document.hidden) listen(t)
       else wait()
     })
@@ -882,10 +825,10 @@ function complete(t, r) {
   } else confirmSuccess()
 }
 async function send(t, body) {
-  if (t !== task || (t.ticket && !tick(t))) return
+  if (t !== task || (t.ticket && !awaitingAnswer(t))) return
   const audio = body instanceof ArrayBuffer
   t.waiting = false
-  clearInterval(t.timer)
+  clearTimeout(t.timer)
   silence(t)
   t.recording?.discard()
   t.recording = null
@@ -895,9 +838,13 @@ async function send(t, body) {
     t.opening = false
   }
   $('#question').hidden = true
-  status(audio ? 'Распознаю…' : 'Обрабатываю…', 'processing')
+  if (!t.demo || !t.first) status(audio ? 'Распознаю…' : 'Обрабатываю…', 'processing')
   // Only replay snapshots for built-in examples. Never infer free speech offline.
-  if(offline){
+  if(offline||t.demo){
+    if(t.demo && !t.first){
+      await new Promise(resolve=>setTimeout(resolve,850))
+      if(t!==task)return
+    }
     const row=t.first?snapshots[t.first.text]?.answers?.[body.button]:snapshots[body.text]
     if(!row)return fail(t,new Error('Выберите команду из быстрых тестов.'))
     const r={calls:[],text:body.text||'',timing:{},...row}
@@ -920,7 +867,7 @@ async function send(t, body) {
   } catch (e) { fail(t,e) }
 }
 function submit(text) {
-  if (!text || (task && !task.waiting)) return
+  if (!text || task?.demo || (task && !task.waiting)) return
   if (task) unlock()
   $('#text').value = ''
   send(task || begin(), {text})
@@ -965,7 +912,7 @@ async function finishRecording(t) {
   }
 }
 async function listen(t) {
-  if (t !== task || t.opening || (t.ticket && !tick(t))) return
+  if (t !== task || t.opening || (t.ticket && !awaitingAnswer(t))) return
   const ticket = t.ticket
   silence(t)
   t.opening = true
@@ -1023,7 +970,38 @@ function cancel() {
   }
   stop()
   feedback('Отменено',false)
+  showResult('Отменено',{status:'cancel'},false)
 }
+// Demonstrate listening without requesting permission or sending audio.
+$('#replay').onclick=()=>{
+  if(task)return cancel()
+  const t=begin()
+  t.demo=true
+  status('','listening')
+  resetMeter(false)
+  const start=performance.now()
+  function frame(now){
+    if(task!==t)return
+    const elapsed=now-start
+    if(elapsed>=1750)return send(t,{text:quarterExample})
+    showLevel(Math.abs(Math.sin(elapsed/69)*Math.cos(elapsed/167))*.95)
+    setTimeout(()=>requestAnimationFrame(frame),30)
+  }
+  requestAnimationFrame(frame)
+}
+window.toggleTalk=intent=>{
+  if(task)return cancel()
+  if(intent==='handoff'){
+    stop()
+    fadeChime()
+    showResult('ChatGPT в CarPlay · Демо',{calls:[call('carplay')]},true,state)
+    hud.dataset.phase='handoff'
+    return
+  }
+  if(offline)$('#replay').click()
+  else $('#mic').click()
+}
+window.cancelVoice=cancel
 $('#abort').onclick = cancel
 hudMic.onclick = () => $('#mic').click()
 $('#hudDismiss').onclick = cancel
@@ -1055,3 +1033,4 @@ panel()
 $('#stand').inert = false
 
 window.leaveDemo=()=>{stop();fadeChime()}
+parent.voiceReady()

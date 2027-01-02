@@ -65,7 +65,7 @@ class BluetoothEqService extends Context {
  static class Binding {
   volatile boolean quiet;
   int edits;
-  boolean duck(boolean enabled){if(quiet!=enabled){quiet=enabled;edits++;}return true;}
+  boolean duck(int percent){boolean enabled=percent>0;if(quiet!=enabled){quiet=enabled;edits++;}return true;}
  }
  static BluetoothEqService activeMusic(){return instance!=null && instance.boundToken==instance.generation?instance:null;}
  boolean current(int t){return instance==this && generation==t;}
@@ -76,7 +76,7 @@ class BluetoothEqService extends Context {
  final Handler results=new Handler();
  final Binding binding=new Binding();
  Boolean supported; String track="no";
- int requests,boundToken,generation;
+ int requests,boundToken,generation,monitorToken;
  void request(int ms){requests++;}
 """+methods+boot+"""
  public static void main(String[] args){
@@ -85,15 +85,15 @@ class BluetoothEqService extends Context {
   sync(c,true);assert c.starts==1;
   instance=c;c.restoreProfile(BOOT);
   synchronized(c.binding){
-   voiceDuck(true);voiceDuck(false);
+   voiceDuck(75);voiceDuck(0);
    assert !c.binding.quiet;
   }
   java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(3,java.util.concurrent.TimeUnit.SECONDS);
   assert !c.binding.quiet && c.binding.edits==0;
-  voiceDuck(true);
+  voiceDuck(75);
   java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(3,java.util.concurrent.TimeUnit.SECONDS);
   assert c.binding.quiet;
-  voiceDuck(false);
+  voiceDuck(0);
   java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(3,java.util.concurrent.TimeUnit.SECONDS);
   assert !c.binding.quiet && c.binding.edits==2 && c.prefs.writes==0;
   assert ProfileDsp.calls==0 && c.requests==1;
@@ -133,7 +133,10 @@ class BluetoothEqService extends Context {
   apply(c,ProEq.Profile.CONCERT.eq);
   c.restoreProfile(WAKE);c.coordinate(c.attempt,true);assert ProfileDsp.dsp==3 && custom(c).sameChoice(own);
   assert ProEq.Profile.GALLOP.label.equals("Драйв");
-  c.modeRegistered=true;chooseRace(c,"GALLOP");
+  c.prefs.edit().putString(RACE,"CUSTOM").apply();
+  c.modeRegistered=true;chooseRace(c,"GALLOP",null);
+  assert raceCustom(c).sameChoice(own);
+  c.prefs.map.remove(RACE_CUSTOM); // Recreate the legacy state for the normal-edit path below.
   int writes=c.prefs.writes,requests=c.requests;
   int updates=c.liveUpdates;
   c.track="yes";c.raceChanged();assert c.liveUpdates==updates+1;
@@ -153,23 +156,30 @@ class BluetoothEqService extends Context {
   apply(c,ProEq.Profile.CONCERT.eq);
   assert c.starts==startsBefore+1;
   c.boundToken=c.generation;
-  chooseRace(c,"CUSTOM");assert c.target.sameChoice(own) && !delayedByRace();
+  // Old installations shared CUSTOM. Freeze the old curve on the first normal edit.
+  c.prefs.edit().putString(RACE,"CUSTOM").apply();
+  c.raceChanged();
+  assert c.target.sameChoice(own) && delayedByRace();
   publish("active",Status.READY);
   ProEq replacement=new ProEq(ProEq.Mode.STEREO,0,2,2,2,2,2,2,2,2,2);
   apply(c,replacement);
-  assert pending() && c.starts==startsBefore+2;
+  assert c.target.sameChoice(own) && custom(c).sameChoice(replacement);
+  assert raceCustom(c).sameChoice(own);
   c.restoreProfile(WAKE);
-  assert c.target.sameChoice(replacement);
-  publish("active",Status.READY);
+  assert c.target.sameChoice(own);
+  chooseRace(c,"CUSTOM",replacement);
+  assert c.target.sameChoice(replacement) && delayedByRace();
+  int stable=c.prefs.writes;
+  for(int n=0;n<1000;n++)chooseRace(c,"CUSTOM",replacement);
+  assert stable==c.prefs.writes;
   apply(c,ProEq.Profile.CONCERT.eq,own);
-  assert pending() && c.starts==startsBefore+3;
   c.restoreProfile(WAKE);
-  assert c.target.sameChoice(own) && custom(c).sameChoice(own);
+  assert c.target.sameChoice(replacement) && custom(c).sameChoice(own);
   c.track="no";c.raceChanged();c.coordinate(c.attempt,true);
   assert !c.racing && c.target==ProEq.Profile.CONCERT.eq && ProfileDsp.dsp==3;
-  c.track="yes";c.raceChanged();chooseRace(c,"");
+  c.track="yes";c.raceChanged();chooseRace(c,"",null);
   assert c.target==ProEq.Profile.CONCERT.eq && !c.racing;
-  chooseRace(c,"unknown");assert !c.racing;
+  chooseRace(c,"unknown",null);assert !c.racing;
   c.wifi=true;sync(c,false);assert ProfileDsp.dsp==0;
   c.restoreProfile(WAKE);c.coordinate(c.attempt,true);assert ProfileDsp.dsp==0 && saved(c)==ProEq.Profile.CONCERT.eq;
   int dspCalls=ProfileDsp.calls;
@@ -183,7 +193,7 @@ class BluetoothEqService extends Context {
   assert !enabled(c) && saved(c)==null;
   c.prefs.edit().putBoolean(ENABLED,true).putString(CURVE,own.encode()).apply();
   c.restoreProfile(WAKE);c.coordinate(c.attempt,true);assert saved(c).mode==null && ProfileDsp.dsp==0;
-  chooseRace(c,"GALLOP");c.coordinate(c.attempt,true);assert c.racing && ProfileDsp.dsp==4;
+  chooseRace(c,"GALLOP",null);c.coordinate(c.attempt,true);assert c.racing && ProfileDsp.dsp==4;
   c.track="no";c.raceChanged();c.coordinate(c.attempt,true);assert c.target.mode==null && ProfileDsp.dsp==0;
   apply(c,ProEq.Profile.PURR.eq);assert custom(c).same(own);
   c.prefs.edit().putString(CURVE,"invalid").apply();

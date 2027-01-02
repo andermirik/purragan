@@ -254,11 +254,11 @@ final class SprintPanel {
         if(running())return run.lateStart?"Замер с первого отсчёта":"";
         if(stopped())return "Прервано · "+run.reason;
         if(done())return "";
-        if(run.missedStart)return "Для замера 400 м нужна полная остановка";
+        if(run.missedStart)return run.missedReason;
         if(run.twoHundred>0)return "100–200 за "+measured(run.twoHundred,run.rollingEstimated);
         if(!run.reason.isEmpty() && !run.fromRoll)return run.reason;
         return !Double.isFinite(run.kmh)?"Ждём данные ГУ":run.kmh>0?
-                "Для замера 400 м нужна полная остановка":"Ждём новый отсчёт нулевой скорости";
+                "Нет начала замера · ждём 0 км/ч":"Ждём новый отсчёт нулевой скорости";
     }
 
     private String measured(double t,boolean approximate){return t>0 && approximate?"≈ "+seconds(t):result(t);}

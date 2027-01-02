@@ -50,6 +50,19 @@ use theme_catalog::ThemeId;
 
 pub use ap::ApEvent;
 
+fn assistant_audio() -> &'static watch::Sender<u8> {
+    static STATE: std::sync::OnceLock<watch::Sender<u8>> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| watch::channel(0).0)
+}
+
+pub fn set_assistant_attenuation(percent: u8) {
+    assistant_audio().send_if_modified(|state| {
+        let changed = *state != percent;
+        *state = percent;
+        changed
+    });
+}
+
 static FOREGROUND: std::sync::OnceLock<broadcast::Sender<()>> = std::sync::OnceLock::new();
 
 fn foreground() -> &'static broadcast::Sender<()> {
@@ -460,6 +473,7 @@ pub struct Projection {
     next_index: u32,
     video_owner: Option<Link>,
     levels: Levels,
+    assistant_attenuation: u8,
     duck_level: f64,
     duck_ramp_ms: u32,
     wants: PerScreen<Front>,
@@ -703,6 +717,7 @@ impl Projection {
             next_index: 1,
             video_owner: None,
             levels: Levels::from(&cfg),
+            assistant_attenuation: 0,
             duck_level: 1.0,
             duck_ramp_ms: RAMP_UP_MS,
             wants,
@@ -764,6 +779,8 @@ impl Projection {
         let mut host = Some(self.plane.host_events());
         let mut cluster_created = Some(self.clusters.player_created());
         let mut foreground = foreground().subscribe();
+        let mut assistant = assistant_audio().subscribe();
+        self.assistant_attenuation = *assistant.borrow_and_update();
         let mut back = self
             .phone_back
             .take()
@@ -791,6 +808,10 @@ impl Projection {
                 deadline = Some(deadline.map_or(due, |at| at.min(due)));
             }
             tokio::select! {
+                Ok(()) = assistant.changed() => {
+                    let percent = *assistant.borrow_and_update();
+                    self.assistant_duck(percent);
+                }
                 ev = events.recv() => match ev {
                     Some(ev) => self.on_event(ev),
                     None => return,

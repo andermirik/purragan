@@ -8,7 +8,8 @@ settings = (root / 'PlaySettings.java').read_text()
 vehicle = settings.split('case VEHICLE:', 1)[1].split('break;', 1)[0]
 assert 'new SeatPanel(' in vehicle and 'Voice' not in vehicle
 assert 'page!=VEHICLE && seats!=null' in settings
-assert 'if(page==VEHICLE)seats.resume()' in settings
+resume = settings.split('void onResume()', 1)[1].split('if(page==VEHICLE)', 1)[1].split('}', 1)[0]
+assert 'seats.resume()' in resume and 'readCarName()' in resume
 assert 'seats.pause()' in settings.split('void onPause()', 1)[1].split('super.onPause()', 1)[0]
 refresh = settings.split('private final Runnable refresh=', 1)[1].split('};', 1)[0]
 assert 'seats.refresh()' in refresh and 'seats.resume()' not in refresh
@@ -204,12 +205,11 @@ public class SeatProbe {
  static void active(int expected)throws IOException{
   for(int n=1;n<=3;n++){
    LinearLayout slot=(LinearLayout)keys.get(n-1);
-   ImageView chair=(ImageView)slot.children.get(0);
+   TextView caption=(TextView)slot.children.get(1);
    assert slot.isSelected()==(n==expected):slot.desc;
    assert slot.desc.contains("активен")==(n==expected):slot.desc;
    assert slot.background==(n==expected?Glass.Style.ACTION:Glass.Style.BUTTON):slot.desc;
-   int color=SeatProfiles.read(files,n)>0?NyanHome.WHITE:Glass.SECONDARY;
-   assert chair.color==(n==expected?Glass.ACCENT:color):slot.desc;
+   assert "Выбран".equals(caption.text)==(n==expected):slot.desc;
   }
  }
  static void idle(SeatPanel panel,PlaySettings host){
@@ -237,7 +237,7 @@ public class SeatProbe {
   PlaySettings host=new PlaySettings();
   LinearLayout list=new LinearLayout(host);
   SeatPanel panel=new SeatPanel(host,new NyanHome(),list);
-  inspect(list);
+  inspect(list);keys.add(keys.remove(0));
   assert host.reads==0 && keys.size()==4;
   panel.resume();panel.resume();host.drain();
   assert host.reads==3 && CarServiceAdapter.opened==0;
@@ -247,7 +247,7 @@ public class SeatProbe {
    LinearLayout slot=(LinearLayout)keys.get(i);
    String number=Integer.toString(i+1);
    assert slot.focusable && slot.desc.contains(number);
-   assert slot.children.stream().anyMatch(v->v instanceof ImageView && ((ImageView)v).icon==10);
+   assert slot.children.size()==2 && slot.children.get(1) instanceof TextView;
    assert slot.children.stream().anyMatch(v->v instanceof TextView && number.equals(((TextView)v).text));
   }
   mode(edit,false);active(0);
@@ -322,7 +322,7 @@ public class SeatProbe {
   assert host.reads==reads+1 && CarServiceAdapter.opened==4;
   assert shown("Выберите номер для сохранения") && empty.desc.startsWith("Заменить");
   assert !bad.isSelected() && !bad.desc.contains("активен");
-  assert ((ImageView)((LinearLayout)bad).children.get(0)).color==NyanHome.WHITE;
+  assert "Заменить".equals(((TextView)((LinearLayout)bad).children.get(1)).text);
   edit.tap();active(3);
   edit.tap();panel.pause();panel.resume();host.drain();host.drain();mode(edit,false);
   assert VoiceActions.writes==2 && CarServiceAdapter.opened==4;
@@ -432,7 +432,7 @@ public class SeatProbe {
   PlaySettings host=new PlaySettings();
   LinearLayout list=new LinearLayout(host);
   SeatPanel panel=new SeatPanel(host,new NyanHome(),list);
-  inspect(list);panel.resume();host.drain();
+  inspect(list);keys.add(keys.remove(0));panel.resume();host.drain();
   ImageView edit=(ImageView)keys.get(3);
   assert keys.subList(0,3).stream().noneMatch(v->v.enabled);
   edit.tap();mode(edit,true);

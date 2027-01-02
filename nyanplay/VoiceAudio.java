@@ -21,9 +21,13 @@ final class VoiceAudio {
     private final Context app;
     private volatile boolean interrupted;
     private final boolean pause;
+    private final int attenuation;
+    private final VoiceOutput output=new VoiceOutput();
     private boolean granted,pauseSent;
+    private final android.os.Binder session=new android.os.Binder();
     VoiceAudio(Context app,Runnable lost,boolean pause){
         this.pause=pause;
+        attenuation=pause?0:VoiceService.duckPercent(app);
         this.app=app;
         audio=app.getSystemService(AudioManager.class);
         recorder=new MicInput(audio);
@@ -54,23 +58,38 @@ final class VoiceAudio {
         if(pause){
             pauseSent=ReceiverInstaller.ready;
             if(pauseSent)carPlay(true);
-        }else BluetoothEqService.voiceDuck(true);
+        }else if(attenuation>0){
+            BluetoothEqService.voiceDuck(attenuation);
+            carPlay(true);
+        }
+        if(VoiceService.outputLevel(app,false)>0)output.prepare(app);
         return null;
     }
     private void carPlay(boolean begin){
         try{
-            app.sendBroadcast(new android.content.Intent("dev.fio.livi.VOICE_PAUSE").setPackage("dev.fio.livi")
-                    .putExtra("begin",begin).putExtra("resume",!begin && !interrupted && available()),
-                    "dev.fio.livi.NYAN_CONTROL");
-        }catch(RuntimeException failure){android.util.Log.w("Purragan","CarPlay voice pause unavailable");}
+            android.content.Intent command=new android.content.Intent(pause?
+                    "dev.fio.livi.VOICE_PAUSE":"dev.fio.livi.VOICE_DUCK").setPackage("dev.fio.livi");
+            if(pause)command.putExtra("resume",!begin && !interrupted && available());
+            else{
+                android.os.Bundle extras=new android.os.Bundle();
+                extras.putBinder("session",session);
+                extras.putInt("attenuation",attenuation);
+                command.putExtras(extras);
+            }
+            app.sendBroadcast(command.putExtra("begin",begin),"dev.fio.livi.NYAN_CONTROL");
+        }catch(RuntimeException failure){android.util.Log.w("Purragan","CarPlay audio control unavailable");}
     }
     void release(){
         if(!granted)return;
         granted=false;
-        try{if(!pause)BluetoothEqService.voiceDuck(false);}
-        finally{
+        try{
+            if(attenuation>0)BluetoothEqService.voiceDuck(0);
+        }finally{
             try{audio.abandonAudioFocusRequest(focus);}
-            finally{if(pauseSent)carPlay(false);}
+            finally{
+                try{if(pauseSent || attenuation>0)carPlay(false);}
+                finally{output.close();}
+            }
         }
     }
 
@@ -268,28 +287,48 @@ final class VoiceAudio {
     }
 
     boolean speak(VoiceEngine source,String text,BooleanSupplier valid)throws Exception{
-        if(!valid.getAsBoolean() || VoiceService.volume(app)==0)return false;
-        File[] clips=source.feedback(text);
-        if(clips==null)return false;
-        for(File clip:clips)play(clip,valid);
-        return true;
+        if(!valid.getAsBoolean())return false;
+        int target=VoiceService.outputLevel(app,false);
+        float fallback=VoiceService.volume(app)/100f;
+        if(target==0 && fallback==0)return false;
+        java.util.ArrayList<File> files=new java.util.ArrayList<>();
+        for(String line:text.split("\n")){
+            if(!valid.getAsBoolean())return false;
+            File[] clips=source.feedback(line);
+            if(clips!=null)java.util.Collections.addAll(files,clips);
+        }
+        return play(files,target,fallback,valid);
     }
 
     void play(File file,BooleanSupplier valid)throws Exception{
-        if(!valid.getAsBoolean())return;
-        float gain=VoiceService.volume(app)/100f;
-        if(gain==0)return;
-        MediaPlayer player=new MediaPlayer();
+        play(java.util.Collections.singletonList(file),VoiceService.outputLevel(app,true),
+                VoiceService.volume(app)/100f,valid);
+    }
+
+    private boolean play(java.util.List<File> files,int target,float fallback,BooleanSupplier valid)throws Exception{
+        if(files.isEmpty() || !valid.getAsBoolean() || (target==0 && fallback==0))return false;
+        boolean started=false;
+        float gain=fallback;
         try{
-            player.setAudioAttributes(speech);
-            player.setDataSource(file.getAbsolutePath());
-            player.prepare();
-            if(!valid.getAsBoolean())return;
-            player.setVolume(gain,gain);
-            player.start();
-            long until=SystemClock.elapsedRealtime()+player.getDuration()+1000;
-            while(valid.getAsBoolean() && player.isPlaying() && SystemClock.elapsedRealtime()<until)
-                SystemClock.sleep(20);
-        }finally{player.release();}
+            for(File file:files){
+                if(!valid.getAsBoolean())break;
+                MediaPlayer player=new MediaPlayer();
+                try{
+                    player.setAudioAttributes(speech);
+                    player.setDataSource(file.getAbsolutePath());
+                    player.prepare();
+                    if(!valid.getAsBoolean())break;
+                    if(!started)gain=output.begin(target,fallback,valid);
+                    if(gain==0 || !valid.getAsBoolean())break;
+                    player.setVolume(gain,gain);
+                    player.start();
+                    started=true;
+                    long until=SystemClock.elapsedRealtime()+player.getDuration()+1000;
+                    while(valid.getAsBoolean() && player.isPlaying() && SystemClock.elapsedRealtime()<until)
+                        SystemClock.sleep(20);
+                }finally{player.release();}
+            }
+            return started;
+        }finally{output.restore();}
     }
 }

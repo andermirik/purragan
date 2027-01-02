@@ -90,7 +90,7 @@ final class WifiTrial {
     }
 
     private String apStatus(){
-        return MainActivity.hotspot()?"Точка ГУ активна. Проверьте изображение CarPlay.":"Точка ГУ неактивна. Проверьте «Сеть CarPlay».";
+        return MainActivity.hotspot()?"Точка ГУ активна. Проверьте изображение CarPlay.":"Точка ГУ неактивна. Проверьте «CarPlay».";
     }
     private boolean connected(int target){
         WifiInfo info=wifi.getConnectionInfo();

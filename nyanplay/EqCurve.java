@@ -194,7 +194,7 @@ final class EqCurve extends View {
         paint.setPathEffect(dashes);
         paint.setStrokeWidth(1.75f*scale);
         paint.setColor(0x9cffeddc);
-        canvas.drawPath(path,paint);
+        if(plot.processed())canvas.drawPath(path,paint);
         paint.setPathEffect(null);
         paint.setStrokeCap(Paint.Cap.BUTT);
         paint.setStyle(Paint.Style.FILL);

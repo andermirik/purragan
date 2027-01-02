@@ -50,15 +50,6 @@ public final class IsgMemory extends Service {
         });
         sync(host);
         TextView current=host.note(label());
-        host.note("Выбранное положение сохраняется в Purragan. Применение проверяется по ответу автомобиля, в том числе после ручного переключения.");
-        host.row("ISG в настройках автомобиля","Открыть  ›",()->{
-            try {
-                host.startActivity(new Intent().setClassName("com.incall.apps.vehiclesetting",
-                        "com.incall.apps.vehiclesetting.ui.activity.VehicleActivity").putExtra("VEHICLE_MODEL",524288));
-            }catch(ActivityNotFoundException | SecurityException unavailable){
-                Toast.makeText(host,"Штатный экран автомобиля недоступен",Toast.LENGTH_LONG).show();
-            }
-        });
         return current;
     }
 

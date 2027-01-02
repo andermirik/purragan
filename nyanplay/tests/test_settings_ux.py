@@ -11,6 +11,7 @@ def section(src,a,b):
 test="""
 class Rect {int top;}
 class SettingsPage {
+ View other=new View();
  LinearLayout rows=new LinearLayout();
  SettingsPage scroll=this;
  void scrollTo(int x,int y){}

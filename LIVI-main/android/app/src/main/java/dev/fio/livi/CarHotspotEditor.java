@@ -9,7 +9,7 @@ import android.widget.Toast;
 import dev.univ.nyanui.NyanDialog;
 import java.util.concurrent.CompletableFuture;
 
-// Android edits the system AP. The receiver can use its SSID for Bluetooth.
+// The receiver owns the AP profile. Credentials never cross the activity boundary.
 public final class CarHotspotEditor extends Activity {
     private static final int EDIT=1;
     private boolean outside,returned;
@@ -23,7 +23,85 @@ public final class CarHotspotEditor extends Activity {
             outside=true;
             return;
         }
-        refresh(state!=null && state.getBoolean("returned"));
+        if(getIntent().getBooleanExtra("rename_car",false) && (state==null || !state.getBoolean("returned"))){
+            new Thread(()->{
+                String[] pair=CarHotspot.systemNetwork(this);
+                runOnUiThread(()->{
+                    if(!CarHotspot.currentEditor(this))return;
+                    if(pair==null)systemEditor();
+                    else nameDialog(pair);
+                });
+            },"read-car-name").start();
+        }else refresh(state!=null && state.getBoolean("returned"));
+    }
+
+    private void nameDialog(String[] pair){
+        choices=new NyanDialog(this,"Имя машины","Изменится имя Wi-Fi и Bluetooth. После смены имени может потребоваться переподключение.");
+        android.widget.EditText field=new android.widget.EditText(this);
+        field.setSingleLine(true);
+        field.setText(pair[0]);
+        field.selectAll();
+        choices.field(field);
+        choices.setOnCancelListener(d->finish());
+        choices.action("Отмена",false,choices::cancel);
+        choices.action("Применить",true,()->{
+            String name=field.getText().toString().trim();
+            if(name.isEmpty() || name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>32){
+                field.setError("Имя сети должно занимать от 1 до 32 байт");
+                return;
+            }
+            choices.dismiss();
+            new Thread(()->rename(pair,name),"apply-car-name").start();
+        });
+        choices.show();
+    }
+
+    private void systemEditor(){
+        if(!CarHotspot.currentEditor(this))return;
+        choices=new NyanDialog(this,"Имя машины","ГУ не подтвердило изменение имени. Проверьте название в настройках точки доступа Android.");
+        choices.setOnCancelListener(d->finish());
+        choices.action("Закрыть",false,choices::cancel);
+        choices.action("Открыть Wi-Fi",true,()->{choices.dismiss();edit();});
+        choices.show();
+    }
+
+    private void rename(String[] before,String name){
+        String[] confirmed;
+        synchronized(CarNetwork.CAR){
+            if(!CarHotspot.currentEditor(this))return;
+            try{
+                android.net.wifi.WifiManager wifi=getSystemService(android.net.wifi.WifiManager.class);
+                Class<?> manager=android.net.wifi.WifiManager.class;
+                android.net.wifi.WifiConfiguration config=(android.net.wifi.WifiConfiguration)
+                        manager.getMethod("getWifiApConfiguration").invoke(wifi);
+                if(config==null || !before[0].equals(config.SSID) || !before[1].equals(config.preSharedKey)){
+                    runOnUiThread(()->done("Параметры Wi-Fi изменились. Откройте имя машины заново."));
+                    return;
+                }
+                if(!name.equals(config.SSID)){
+                    config.SSID=name;
+                    if(!CarHotspot.currentEditor(this))return;
+                    manager.getMethod("setWifiApConfiguration",android.net.wifi.WifiConfiguration.class).invoke(wifi,config);
+                }
+                confirmed=CarHotspot.systemNetwork(this);
+                if(confirmed==null || !name.equals(confirmed[0]) || !before[1].equals(confirmed[1])){
+                    runOnUiThread(this::systemEditor);
+                    return;
+                }
+            }catch(ReflectiveOperationException | RuntimeException unavailable){
+                runOnUiThread(this::systemEditor);
+                return;
+            }
+        }
+        if(!CarHotspot.currentEditor(this))return;
+        if(!LiviHotspot.updateCarProfile(this,confirmed) || !CarName.link(this,name,true)){
+            runOnUiThread(()->done("Wi-Fi изменён, но профиль CarPlay не подтверждён. Повторите настройку."));
+            return;
+        }
+        CarName.State result=CarName.apply(this,null);
+        runOnUiThread(()->done(result==CarName.State.MATCH?"Имя машины обновлено":
+                result==CarName.State.OFF?"Wi-Fi обновлён. Имя Bluetooth применится при включении.":
+                "Wi-Fi обновлён. ГУ не подтвердило имя Bluetooth."));
     }
 
     private void edit() {

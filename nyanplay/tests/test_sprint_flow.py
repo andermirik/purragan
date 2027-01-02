@@ -28,6 +28,25 @@ public class SprintFlowTest {
   SystemClock.now+=100000000L;event(manager,Manager.SPEED,value);run.expire(SystemClock.now);
  }
  static void near(double actual,double expected){assert Math.abs(actual-expected)<1e-6:actual+" != "+expected;}
+ static void parking()throws Exception {
+  Sprint run=new Sprint(()->{});
+  SprintSpeed feed=new SprintSpeed(new Context(),run);pump();
+  CarServiceAdapter adapter=CarServiceAdapter.last;Manager manager=new Manager();
+  adapter.connect(manager);pump();
+  speed(manager,run,0); event(manager,Manager.GEAR,new Object[]{0,0});event(manager,Manager.VALID,0);
+  SystemClock.now+=2000000000L;run.expire(SystemClock.now);
+  event(manager,Manager.GEAR,new Object[]{0,1});
+  event(manager,Manager.GEAR,new Object[]{0,2});
+  speed(manager,run,1);event(manager,Manager.GEAR,new Object[]{0,3});
+  speed(manager,run,4);
+  assert run.measuring() && run.estimated && run.lateStart && !run.launchStopped(SystemClock.now);
+  near(run.metres,0);near(run.elapsed,0);
+  for(int n=1;n<=200;n++)speed(manager,run,Math.min(4+n,100));
+  assert run.phase==Sprint.Phase.FINISHED && run.attempt==1 && run.lateStart;
+  near(run.metres,400);near(run.elapsed,19.008);
+  assert manager.registrations.size()==3;
+  feed.close();pump();
+ }
  static void duplicateFault()throws Exception {
   Sprint run=new Sprint(()->{});
   SprintSpeed feed=new SprintSpeed(new Context(),run);pump();
@@ -134,7 +153,7 @@ public class SprintFlowTest {
   assert SprintFlowTest.class.desiredAssertionStatus();Looper.getMainLooper();
   Field field=SprintSpeed.class.getDeclaredField("worker");field.setAccessible(true);worker=(ExecutorService)field.get(null);
   try {
-   scenario(Manager.GEAR);scenario(Manager.VALID);gap();blockedWorker();duplicateFault();
+   scenario(Manager.GEAR);scenario(Manager.VALID);gap();blockedWorker();duplicateFault();parking();
    System.out.println("OK real SprintSpeed + real Sprint: 0->110, GEAR/VALID gaps with fresh111..116 HUD, interrupted measurement retains standing result, 90->101 rolling recovery, reconnect rejects old callbacks, one zero then 400 m, close unsubscribes");
   }finally{worker.shutdownNow();}
  }

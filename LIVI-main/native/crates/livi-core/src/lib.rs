@@ -70,7 +70,7 @@ pub use files::paths::Paths;
 pub use helper::Helper;
 use hub::Hub;
 pub use livi_media::output::{InProcessOutput, OutputBackend};
-pub use projection::foregrounded;
+pub use projection::{foregrounded, set_assistant_attenuation};
 pub use resources::Resources;
 use server::Core;
 use services::Services;

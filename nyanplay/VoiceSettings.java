@@ -10,12 +10,12 @@ import java.io.IOException;
 /** Settings can prepare a session but can never start recording. */
 final class VoiceSettings {
     static final int PERMISSION=84;
-    private static final String TITLE="Помощник Purragan";
+    private static final String TITLE="Включить помощника";
     private static final String REMOVE="Удалить все файлы";
     private final PlaySettings host;
     private final LinearLayout row;
     private final Switch control;
-    private final TextView state,recover,music;
+    private final TextView state,recover;
     private final VoiceFiles files;
     private boolean waitingForKeyAccess;
     private String detail="";
@@ -29,10 +29,10 @@ final class VoiceSettings {
         state=host.note("");
         recover=host.row("Штатный помощник","Вернуть iFlytek",this::returnStock);
         host.note("Кнопка микрофона на руле начинает разговор. Повторное нажатие отменяет команду.");
-        host.row("Голосовой пакет","Открыть обновления",host::openVoiceUpdates);
+        host.section("Музыка и ответы");
+        host.voiceDucking();
+        host.section("Запуск и память");
         host.toggle("Держать модели в памяти",VoiceService.KEEP,VoiceService.KEEP_DEFAULT);
-        host.note("Пока помощник включён, модели остаются в памяти для быстрого отклика. Выключите эту настройку, чтобы выгружать их через минуту простоя.");
-        host.section("ChatGPT в CarPlay");
         SharedPreferences options=host.getSharedPreferences(PlaySettings.PREFERENCES,0);
         Switch enabled=new Switch(host);
         LinearLayout chat=host.switchRow("ChatGPT при удержании",options.getBoolean(VoiceService.GPT,false),enabled);
@@ -45,16 +45,6 @@ final class VoiceSettings {
             chat.setContentDescription("ChatGPT при удержании"+(enabled.isChecked()?", включено":", выключено"));
             visibility.run();
         });
-        host.note("При открытом CarPlay удерживайте кнопку 0,7 с. Для начала разговора включите автостарт в ChatGPT на iPhone. Экран после возврата выбирает CarPlay.");
-        host.section("Музыка во время команды");
-        host.toggle("Ставить музыку на паузу",VoiceService.PAUSE,false);
-        music=host.note("");
-        musicHint();
-        host.section("Отклик");
-        host.voiceVolume();
-        host.note("Громкость ответов и сигнала в процентах. При 0 остаются только сообщения на экране.");
-        host.toggle("Озвучивать уточнения",VoiceService.SPEECH,true);
-        host.toggle("Сигнал при выполнении",VoiceService.SOUND,true);
         refresh();
     }
     private static VoiceFiles catalog(PlaySettings host){
@@ -108,16 +98,7 @@ final class VoiceSettings {
         refresh();
     }
 
-    private void musicHint(){
-        boolean ready=ReceiverInstaller.installed(host);
-        music.setText((ready?"Для паузы по Wi-Fi команда отправляется в CarPlay. ":
-                "Для паузы по Wi-Fi откройте Purragan и дождитесь установки приёмника. ")+
-                "При выключенной паузе активный эквалайзер «10 полос» приглушает музыку на 12 дБ. "+
-                "Без него приглушением управляет ГУ. Пауза по Bluetooth тоже зависит от ГУ.");
-    }
-
     void resume(){
-        musicHint();
         if(waitingForKeyAccess){
             waitingForKeyAccess=false;
             if(VoiceService.connected())VoiceService.enable(host);
@@ -156,8 +137,8 @@ final class VoiceSettings {
         Updates(PlaySettings host){
             this.host=host;
             files=catalog(host);
-            host.section("Голосовой пакет · v33");
-            download=host.row("Русский язык","",this::packageAction);
+            host.section("Русский язык · v33");
+            download=host.row("Файлы пакета","",this::packageAction);
             progress=host.note("");
             discard=host.row("Загруженные части",REMOVE,this::removePackage);
             refresh();

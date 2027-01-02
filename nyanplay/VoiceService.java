@@ -19,6 +19,16 @@ import java.util.function.BooleanSupplier;
 public final class VoiceService extends AccessibilityService {
     static final String ENABLED="voice_enabled",SOUND="voice_signal",SPEECH="voice_questions";
     static final String VOLUME="voice_output_percent";
+    static final String ABSOLUTE="voice_absolute_output",SPEECH_LEVEL="voice_speech_step",PING_LEVEL="voice_signal_step";
+    static final String DUCK="voice_duck_percent",DUCK_LAST="voice_duck_last";
+    static final int DEFAULT_DUCK=75;
+    static final int VR_MIN=3,VR_MAX=20,VR_DEFAULT=10;
+    static volatile String volumeNotice="";
+    static int duckPercent(Context c){return Math.max(0,Math.min(100,prefs(c).getInt(DUCK,DEFAULT_DUCK)));}
+    static int step(Context c,String key){return Math.max(VR_MIN,Math.min(VR_MAX,prefs(c).getInt(key,VR_DEFAULT)));}
+    static int outputLevel(Context c,boolean ping){
+        return prefs(c).getBoolean(ABSOLUTE,false)?step(c,ping?PING_LEVEL:SPEECH_LEVEL):0;
+    }
     static int volume(Context c){return Math.max(0,Math.min(100,prefs(c).getInt(VOLUME,100)));}
     static final String GPT="voice_carplay_chatgpt",DASH="voice_carplay_dashboard";
     private static final long HOLD_MS=700;
@@ -85,7 +95,7 @@ public final class VoiceService extends AccessibilityService {
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences(PlaySettings.PREFERENCES,0);}
     static boolean enabled(Context c){return prefs(c).getBoolean(ENABLED,false);}
     static boolean connected(){return active!=null;}
-    static String label(){return status;}
+    static String label(){return status+volumeNotice;}
     static boolean restoring(){return restoring;}
     static boolean recovering(Context c){return !enabled(c) && VoiceStock.hasRecovery(prefs(c));}
     static boolean mic(Context c){return c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;}
@@ -321,6 +331,8 @@ public final class VoiceService extends AccessibilityService {
         // Queue behind session.finally so the phone gets a free microphone.
         worker.execute(()->ui.post(()->{
             if(control.ticket()!=cancelled || !chatEnabled() || MicSession.inCall())return;
+            island.chatGPT();
+            ui.postDelayed(dismiss,1300);
             sendBroadcast(new Intent(dev.univ.nyanui.NyanHome.CHATGPT).setPackage("dev.fio.livi")
                     .putExtra("dashboard",prefs(this).getBoolean(DASH,true)),"dev.fio.livi.NYAN_CONTROL");
         }));
@@ -590,8 +602,6 @@ public final class VoiceService extends AccessibilityService {
                     }
                     if(!connected.getAsBoolean())return;
                 }
-                String request=packet;
-                post(ticket,()->island.pending(request));
                 VoiceActions.Result action=VoiceActions.dispatch(this,null,packet,connected);
                 if(!connected.getAsBoolean())return;
                 String outcome=action.outcome;
@@ -601,11 +611,7 @@ public final class VoiceService extends AccessibilityService {
                 boolean partial=action.partial || engine.nlu.skipped();
                 post(ticket,()->island.result(action.packet,result,partial,action.samples));
                 try{
-                    boolean spoken=false;
-                    if(reading)for(String line:result.split("\n")){
-                        if(!connected.getAsBoolean())break;
-                        spoken|=audio.speak(engine,line,connected);
-                    }
+                    boolean spoken=reading && audio.speak(engine,result,connected);
                     if(!spoken && prefs(this).getBoolean(SOUND,true))audio.play(engine.signal,connected);
                 }catch(Exception e){warn("feedback",e);}
                 post(ticket,()->{

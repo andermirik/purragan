@@ -53,10 +53,11 @@ class BluetoothEqService extends Context implements ProBinding.Host,ProBinding.E
   return BtSession.parse("{\\"bt\\":\\"142|"+row+"|142\\"}");
  }
  public ProBinding.Engine create(int id,int rate,ProEq eq){assert id==49 && rate==48000;opens++;actual=eq;return this;}
+ public int handle(){return 7;}
  public boolean ownsEffect(){return !lost;} public boolean controlled(){return !lost;}
  public boolean protectedBands(){return !legacy;}
  public void enable(){}
- public void duck(boolean enabled){throw new AssertionError();}
+ public void duck(int percent){throw new AssertionError();}
  public void close(){closed++;}
  public int matchedBands(ProEq t){return actual.same(t)?10:0;}
  public void input(float value){throw new AssertionError("Unexpected global gain change");}

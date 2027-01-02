@@ -4,16 +4,26 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 stubs = {
+    'android.os.Binder': 'public class Binder {}',
+    'android.os.Bundle': 'public class Bundle {public int attenuation;public void putInt(String key,int v){assert key.equals("attenuation");attenuation=v;}public Binder owner;public void putBinder(String key,Binder b){assert key.equals("session");owner=b;}}',
     'android.content.Intent': '''public class Intent {
-        public boolean begin,resume;
-        public Intent(String a){assert a.equals("dev.fio.livi.VOICE_PAUSE");}
+        public boolean begin,resume,duck;public int attenuation;
+        public android.os.Binder owner;
+        public Intent(String a){duck=a.equals("dev.fio.livi.VOICE_DUCK");assert duck || a.equals("dev.fio.livi.VOICE_PAUSE");}
+        public Intent putExtras(android.os.Bundle b){owner=b.owner;attenuation=b.attenuation;return this;}
         public Intent setPackage(String p){assert p.equals("dev.fio.livi");return this;}
         public Intent putExtra(String k,boolean v){if(k.equals("begin"))begin=v;else resume=v;return this;}
     }''',
     'android.content.Context': '''public class Context {
-        public String events="";
+        public int ducks,strength;public String events=""; public android.os.Binder owner;
         public void sendBroadcast(Intent i,String permission){
             assert permission.equals("dev.fio.livi.NYAN_CONTROL");
+            if(i.duck){
+                assert i.owner!=null && i.attenuation>0;ducks++;strength=i.attenuation;
+                if(i.begin){assert owner==null;owner=i.owner;}
+                else{assert owner==i.owner;owner=null;}
+                return;
+            }
             events+=i.begin?"P":i.resume?"R":"X";
         }
         public android.media.AudioManager audio=new android.media.AudioManager();
@@ -33,7 +43,7 @@ stubs = {
         public void setDataSource(String path){}
         public void prepare(){}
         public void setVolume(float l,float r){assert l==r;gain=l;}
-        public void start(){starts++;}
+        public static Runnable onStart;public void start(){starts++;if(onStart!=null)onStart.run();}
         public int getDuration(){return 10;}
         public boolean isPlaying(){return false;}
         public void release(){releases++;}
@@ -47,7 +57,7 @@ stubs = {
         public void abandonAudioFocusRequest(AudioFocusRequest f){assert f==last;last=null;}
     }''',
     'android.media.AudioAttributes': '''public class AudioAttributes { public int usage;
-        public static final int USAGE_ASSISTANCE_NAVIGATION_GUIDANCE=12,USAGE_ASSISTANT=16,CONTENT_TYPE_SPEECH=1;
+        public static final int USAGE_ASSISTANCE_ACCESSIBILITY=11,USAGE_ASSISTANCE_NAVIGATION_GUIDANCE=12,USAGE_ASSISTANT=16,CONTENT_TYPE_SPEECH=1;
         public static class Builder {
             public Builder setUsage(int usage){assert usage==16 || usage==12;attr.usage=usage;return this;}
             public Builder setContentType(int content){assert content==1;return this;}
@@ -94,7 +104,7 @@ stubs = {
     import android.os.SystemClock;
     class BluetoothEqService {
         static boolean ducked;
-        static void voiceDuck(boolean on){assert on!=ducked;ducked=on;}
+        static int strength;static void voiceDuck(int n){assert (n>0)!=ducked;ducked=n>0;strength=n;}
     }
     class HfpGainService {
         static boolean enabled=true;
@@ -105,7 +115,51 @@ stubs = {
         static void update(android.content.Context c,boolean active,java.util.function.BooleanSupplier valid){}
     }
     class ReceiverInstaller {static boolean ready=true;}
-    class VoiceService {static int level=100;static int volume(android.content.Context c){return level;}}
+    class VoiceService {
+        static int level=100,duck=75,voice,ping;
+        static int VR_MIN=3,VR_MAX=20;
+        static String volumeNotice="";
+        static int volume(android.content.Context c){return level;}
+        static int duckPercent(android.content.Context c){return duck;}
+        static int outputLevel(android.content.Context c,boolean signal){return signal?ping:voice;}
+    }
+    class CarServiceAdapter extends android.car.media.CarAudioManager {
+        static volatile CarServiceAdapter active;
+        static volatile java.util.concurrent.CountDownLatch gate;
+        static java.util.concurrent.CountDownLatch entering,closed;
+        static int opens,closes;
+        int now=8,reads,lookups,max=20;
+        long gen=1;
+        boolean denied,ignore,failAfterWrite,wrong,disconnect;
+        String writes="";
+        static CarServiceAdapter open(android.content.Context app,Object listener){
+            opens++;
+            if(gate!=null){
+                entering.countDown();
+                try{gate.await();}catch(InterruptedException e){throw new AssertionError(e);}
+            }
+            return active=new CarServiceAdapter();
+        }
+        void close(){closes++;if(closed!=null)closed.countDown();}
+        boolean isConnected(){return true;}
+        long generation(){return gen;}
+        <T>T manager(String name,Class<T> cls){assert name.equals("audio");lookups++;return cls.cast(this);}
+        public int getVolumeGroupIdForUsage(int u){assert u==16;return 7;}
+        public int[] getUsagesForVolumeGroupId(int id){assert id==7;return wrong?new int[]{16,1}:new int[]{16,11};}
+        public int getGroupMinVolume(int id){return 3;}
+        public int getGroupMaxVolume(int id){return max;}
+        public int getGroupVolume(int id){assert id==7;reads++;if(disconnect)gen++;if(denied)throw new SecurityException();return now;}
+        public void setGroupVolume(int id,int n,int flags){
+            assert id==7 && flags==0;writes+=" "+n;
+            if(ignore)return;
+            now=n;
+            if(failAfterWrite){failAfterWrite=false;throw new IllegalStateException();}
+        }
+        public void setEqMode(int n){throw new AssertionError();}
+        public void setEqBandFreq(int n,float v){throw new AssertionError();}
+        public int getEqMode(){throw new AssertionError();}
+        public float getEqBandFreq(int n){throw new AssertionError();}
+    }
     class VoiceEngine {java.io.File[] feedback(String s){return new java.io.File[]{new java.io.File(s)};}}
     class VoiceAsr {
         int count;java.util.function.IntPredicate speech;
@@ -135,7 +189,7 @@ stubs = {
             m.mode=0;m.sco=true;assert audio.request()!=null && m.requests==0;
             m.sco=false;m.deny=true;assert VoiceAudio.DENIED.equals(audio.request());
             assert !BluetoothEqService.ducked;
-            m.deny=false;assert audio.request()==null && BluetoothEqService.ducked;
+            m.deny=false;assert audio.request()==null && BluetoothEqService.ducked && c.owner!=null;
             for(String scenario:new String[]{"retry","busy","single","sco","cancel"}){
                 AudioRecord.failures=scenario.equals("busy")?3:scenario.equals("single")?2:1;
                 int starts=AudioRecord.starts;
@@ -340,7 +394,74 @@ stubs = {
             assert SystemClock.now-stamp<=125 && AudioRecord.opens==AudioRecord.releases;
             m.sco=false;
             assert !MicSession.active();
-            audio.release();assert m.last==null && !BluetoothEqService.ducked;
+            audio.release();assert m.last==null && !BluetoothEqService.ducked && c.owner==null;
+            assert c.strength==75 && c.ducks==2 && CarServiceAdapter.opens==0;
+            VoiceService.duck=0;
+            VoiceAudio unchanged=new VoiceAudio(c,()->{},false);
+            assert unchanged.request()==null;
+            unchanged.release();assert c.ducks==2 && !BluetoothEqService.ducked;
+            VoiceService.duck=41;VoiceService.voice=13;VoiceService.ping=5;VoiceService.level=35;
+            VoiceAudio fixed=new VoiceAudio(c,()->{},false);
+            assert fixed.request()==null && c.strength==41 && BluetoothEqService.strength==41;
+            java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(3,java.util.concurrent.TimeUnit.SECONDS);
+            CarServiceAdapter a=CarServiceAdapter.active;
+            java.io.File ping=new java.io.File("signal");
+            assert a.reads==0;
+            fixed.play(ping,()->false);assert a.reads==0;
+            int starts=MediaPlayer.starts;
+            MediaPlayer.onStart=()->{assert a.now==13 && MediaPlayer.gain==1f;};
+            assert fixed.speak(new VoiceEngine(),"first\\nsecond",()->true);
+            assert a.now==8 && a.writes.equals(" 13 8") && a.reads==4 && MediaPlayer.starts==starts+2;
+            MediaPlayer.onStart=()->{assert a.now==5;};
+            fixed.play(ping,()->true);
+            assert a.now==8 && a.writes.equals(" 13 8 5 8") && a.lookups==1;
+            a.now=5;a.writes="";a.reads=0;
+            for(int i=0;i<1000;i++)fixed.play(ping,()->true);
+            assert a.writes.isEmpty() && a.lookups==1 && a.reads==1000;
+            a.now=8;
+            MediaPlayer.onStart=()->{valid[0]=false;};valid[0]=true;
+            fixed.play(ping,()->valid[0]);assert a.now==8;
+            MediaPlayer.onStart=()->{throw new IllegalArgumentException();};
+            try{fixed.play(ping,()->true);throw new AssertionError();}catch(IllegalArgumentException ok){}
+            assert a.now==8 && MediaPlayer.opens==MediaPlayer.releases;
+            MediaPlayer.onStart=()->a.now=12;
+            fixed.play(ping,()->true);assert a.now==12;
+            MediaPlayer.onStart=null;
+            a.disconnect=true;a.writes="";
+            fixed.play(ping,()->true);assert MediaPlayer.gain==.35f && a.writes.isEmpty() && !VoiceService.volumeNotice.isEmpty();
+            a.disconnect=false;a.denied=true;a.writes="";
+            fixed.play(ping,()->true);assert MediaPlayer.gain==.35f && a.writes.isEmpty();
+            a.denied=false;a.ignore=true;
+            fixed.play(ping,()->true);assert MediaPlayer.gain==.35f && a.now==12 && a.writes.equals(" 5");
+            a.ignore=false;a.failAfterWrite=true;
+            fixed.play(ping,()->true);assert a.now==12 && MediaPlayer.gain==.35f;
+            MediaPlayer.onStart=()->a.gen++;
+            fixed.play(ping,()->true);assert a.now==5 && VoiceService.volumeNotice.contains("возврат");
+            MediaPlayer.onStart=null;
+            fixed.play(ping,()->true);assert VoiceService.volumeNotice.contains("возврат");
+            a.gen++;a.wrong=true;a.writes="";
+            fixed.play(ping,()->true);assert a.writes.isEmpty() && MediaPlayer.gain==.35f;
+            a.wrong=false;a.max=35;
+            fixed.play(ping,()->true);assert a.writes.isEmpty() && MediaPlayer.gain==.35f;
+            a.max=20;a.now=8;
+            MediaPlayer.onStart=()->a.ignore=true;
+            fixed.play(ping,()->true);assert a.now==5 && VoiceService.volumeNotice.contains("возврат");
+            MediaPlayer.onStart=null;
+            fixed.release();fixed.release();
+            assert CarServiceAdapter.opens==1 && CarServiceAdapter.closes==1 && c.ducks==4;
+            CarServiceAdapter.gate=new java.util.concurrent.CountDownLatch(1);
+            CarServiceAdapter.entering=new java.util.concurrent.CountDownLatch(1);
+            CarServiceAdapter.closed=new java.util.concurrent.CountDownLatch(1);
+            VoiceService.duck=0;
+            VoiceAudio openingAudio=new VoiceAudio(c,()->{},false);
+            assert openingAudio.request()==null;
+            assert CarServiceAdapter.entering.await(3,java.util.concurrent.TimeUnit.SECONDS);
+            openingAudio.play(ping,()->true);assert MediaPlayer.gain==.35f;
+            openingAudio.release();
+            CarServiceAdapter.gate.countDown();
+            assert CarServiceAdapter.closed.await(3,java.util.concurrent.TimeUnit.SECONDS);
+            assert CarServiceAdapter.closes==2 && CarServiceAdapter.active.reads==0;
+            VoiceService.voice=0;VoiceService.ping=0;VoiceService.duck=75;
             ReceiverInstaller.ready=false;
             VoiceAudio legacy=new VoiceAudio(c,()->{},true);
             assert legacy.request()==null;
@@ -363,5 +484,5 @@ with TemporaryDirectory() as work:
         package, cls = name.rsplit('.', 1)
         Path(work, cls+'.java').write_text('package '+package+';\n'+body)
     jar = '../../carplay-test/build/android-9/android.jar'
-    subprocess.run(['javac', '-cp', jar, '-d', work, 'VoiceAudio.java', 'VoiceAsrEndpoint.java', 'MicInput.java','MicSession.java','MicMeter.java', *Path(work).glob('*.java')], check=True)
+    subprocess.run(['javac', '-cp', jar, '-d', work, 'VoiceAudio.java','VoiceOutput.java','compile-only/car/CarAudioManager.java', 'VoiceAsrEndpoint.java', 'MicInput.java','MicSession.java','MicMeter.java', *Path(work).glob('*.java')], check=True)
     subprocess.run(['java', '-ea', '-cp', work+':'+jar, 'dev.univ.nyanplay.AudioTest'], check=True)

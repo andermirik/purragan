@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.univ.nyanplay" android:versionCode="118" android:versionName="1.15.48">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.univ.nyanplay" android:versionCode="119" android:versionName="1.15.49">
  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28"/>
  <uses-feature android:name="android.hardware.wifi" android:required="false"/>
  <uses-permission android:name="android.car.permission.CAR_SPEED"/>

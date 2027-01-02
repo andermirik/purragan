@@ -7,11 +7,25 @@ use super::*;
 impl Projection {
     pub(super) fn level(&self, kind: AudioKind) -> f64 {
         let duck = if kind == AudioKind::Media {
-            self.duck_level
+            // The phone owns navigation ducking. Never undo it on mic release.
+            if self.assistant_attenuation > 0 && self.active().is_some_and(|s| matches!(s.link, Link::Cp(_))) {
+                self.duck_level.min(f64::from(100 - self.assistant_attenuation) / 100.0)
+            } else {
+                self.duck_level
+            }
         } else {
             1.0
         };
         self.levels.get(kind) * duck
+    }
+
+    pub(super) fn assistant_duck(&mut self, percent: u8) {
+        let before = self.level(AudioKind::Media);
+        self.assistant_attenuation = percent;
+        let after = self.level(AudioKind::Media);
+        if after != before {
+            self.push_level(AudioKind::Media, if after < before { 120 } else { 300 });
+        }
     }
 
     pub(super) fn push_level(&self, kind: AudioKind, ramp_ms: u32) {

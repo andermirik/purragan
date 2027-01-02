@@ -3,8 +3,9 @@ process.chdir(__dirname);
 const src='../nyanplay/',res=src+'res/';
 const read=f=>fs.readFileSync(f,'utf8');
 const java=n=>read(src+n+'.java'),app=java('PlaySettings');
-const nav=[...app.matchAll(/new Tab\([^,]+,"([^"]+)","([^"]+)","([^"]+)"/g)].map(m=>m.slice(1));
-assert.equal(nav.length,9);
+const androidTabs=[...app.matchAll(/new Tab\([^,]+,"([^"]+)","([^"]+)","([^"]+)"/g)].map(m=>m.slice(1));
+const nav=androidTabs;
+assert.equal(nav.filter(([name])=>name==='CarPlay').length,1)
 const fromxml=(s,k)=>(s.match(new RegExp('android:'+k+'="([^"]*)"'))||[])[1];
 const icon=n=>{
  const xml=read(res+'drawable/'+n+'.xml'), attr=k=>fromxml(xml,k);
@@ -12,10 +13,11 @@ const icon=n=>{
  for(const m of xml.matchAll(/<path\s+([^>]+)\/>/g)){
   let val=k=>fromxml(m[1],k);
   let fill=val('fillColor')||'none';if(fill.length===9)fill='#'+fill.slice(3)+fill.slice(1,3);
-  const c=n.startsWith('nav')?'currentColor':val('strokeColor');
-  content+='<path d="'+val('pathData')+'" fill="'+fill+'" stroke="'+c+'" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+val('strokeWidth')+'"/>';
+  const c=val('strokeColor')?(n.startsWith('nav')?'currentColor':val('strokeColor')):'none';
+  if(n.startsWith('nav') && fill!=='none')fill='currentColor';
+  content+='<path d="'+val('pathData')+'" fill="'+fill+'" stroke="'+c+'" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(val('strokeWidth')||0)+'"/>';
  }
- return '<svg viewBox="0 0 '+attr('viewportWidth')+' '+attr('viewportHeight')+'">'+content+'</svg>';
+ return '<svg '+(n==='nav_car'?'class="uni-v" aria-hidden="true" ':'')+'viewBox="0 0 '+attr('viewportWidth')+' '+attr('viewportHeight')+'">'+content+'</svg>';
 };
 const profiles=Array.from(java('ProEq').matchAll(/[A-Z]+\("([^"]+)",Mode\.\w+,([0-9,-]+)\)/g),m=>[m[1],m[2].split(',').map(x=>Number(x)/2)]);
 assert.equal(profiles.length,5)
@@ -39,7 +41,7 @@ function settings(){
  let css=read('settings/settings.css')
  for(const [key,file] of Object.entries(assets))css=css.replaceAll(key,b64('assets/'+file+'.png'))
  let js=['controls','updates','race','pages','view'].map(file=>read('settings/'+file+'.js')).join('\n')
- const images=['network','wifi','mic','display','car','race','diagnostics']
+ const images=['wifi','mic','car','race','diagnostics']
  const data={NAVDATA:rails,PRESETBANDS:bands,PRESETCURVES:profiles.map(x=>x[1]),RACEDATA:profiles.map(x=>x[0]),
   VERSIONS:releases,ARTDATA:Object.fromEntries(images.map(k=>[k,'data:image/png;base64,'+logo(k)]))}
  for(const [key,value] of Object.entries(data))js=js.replace(key,()=>quote(value))

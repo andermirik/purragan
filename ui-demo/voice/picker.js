@@ -206,9 +206,18 @@ $('#copy').onclick=async()=>{
     $('textarea').select()
   }
 }
+$('#restoreArt').onclick=()=>{
+  parent.restoreIcons(keys)
+  for(const k of keys){
+    const link=$('aside a[href="#'+k+'"]')
+    link.innerHTML=glyph(k)+names[k]+'<small>'+pad(choice(k))+'</small>'
+  }
+  show(key)
+  $('#feedback').textContent='Восстановлен выбранный набор UNI-V'
+}
 window.addEventListener('storage',e=>{
-  if(!e.key?.startsWith('island.')) return
-  const k=e.key.slice(7)
+  if(!e.key?.startsWith(parent.iconPrefix)) return
+  const k=e.key.slice(parent.iconPrefix.length)
   if(!keys.includes(k)) return
   const link=$('aside a[href="#'+k+'"]')
   link.innerHTML=glyph(k)+names[k]+'<small>'+pad(choice(k))+'</small>'

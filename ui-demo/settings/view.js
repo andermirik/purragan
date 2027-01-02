@@ -11,7 +11,7 @@ ${click(st.hidePlot?'Показать спектр':'Скрыть спектр',
 const note=descLine
 
 let topic=0,isEditor=false
-const pages={2:diagnostics,4:network,5:microphone,6:displayPage,7:vehicle,8:internet}
+const pages={2:diagnostics,4:carPlay,5:microphone,6:vehicle,7:internet}
 function show(p,t,state,editor){
  page=p;topic=t;st=state;isEditor=editor
  if(!editor)discard()
@@ -21,10 +21,11 @@ function send(){parent.sync(st)}
 function draw(){paint(false);send()}
 function paint(jump){
  clearInterval(micTimer)
- const prev=jump?0:($('.scroll,.pair-hu .flow')?.scrollTop||0)
+ const scroller=$(page===1?'.audio-a':'.scroll,.pair-hu .flow')
+ const prev=jump?0:scroller?.scrollTop||0
  const rail='<aside>'+click(icon('back',33)+'Purragan','parent.directory()','back')+nav.map(([title,img],i)=>{
   const id=parent.railFor.indexOf(i)
-  return (i===6?'<div class="rule"></div>':'')+click(img+title,goTo(id,0),'link '+(id===page?'chosen':''))
+  return (id===7?'<div class="rule"></div>':'')+click(img+title,goTo(id,0),'link '+(id===page?'chosen':''))
  }).join('')+'</aside>'
  if(isEditor){
   HU.innerHTML=rail+'<main class="new">'+startEditor()+'</main>'
@@ -36,14 +37,20 @@ function paint(jump){
  }
  if(page in pages){
   const title=nav[parent.railFor[page]][0]
-  const header=page===7?'':`<header><h1>${title}</h1></header>`
+  const header=[4,5,6].includes(page)?'':`<header><h1>${title}</h1></header>`
   HU.innerHTML=rail+`<main class="new extra page-${page}">${header}${pages[page]()}</main>`
   showNames()
   const left=$('.pair-hu .flow')
-  left.scrollTop=jump&&page===7&&topic===4?left.scrollHeight:prev
+  left.scrollTop=jump&&page===6&&topic===4?left.scrollHeight:prev
   return
  }
  HU.innerHTML=rail+'<main><div class="scroll">'+(page?'':eq())+at(page?0:1,settings(),'new')+'</div></main>'
+ if(page===1){
+  const options=$('.audio-a')
+  options.scrollTop=prev
+  if(jump&&topic)options.querySelector(`[data-topic="${topic}"]`)?.scrollIntoView({block:'nearest'})
+  return
+ }
  const sc=$('.scroll')
  if(page===0){
   sc.scrollTop=jump&&topic?sc.scrollHeight:prev
@@ -58,9 +65,7 @@ window.addEventListener('keydown',e=>{
  else if(e.key==='Escape'&&$('.infopop'))draw()
  else parent.keys(e)
 })
-reset()
-Object.assign(st,defaultsHU)
-parent.ready(st)
+parent.ready(initialSettings())
 
 function moveLevel(event){
  const target=event.target

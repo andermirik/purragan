@@ -15,7 +15,7 @@ final class SeatPanel {
     private final PlaySettings host;
     private final NyanHome screen;
     private final LinearLayout[] buttons=new LinearLayout[COUNT];
-    private final ImageView[] icons=new ImageView[COUNT];
+    private final TextView[] captions=new TextView[COUNT];
     private final Integer[] positions=new Integer[COUNT];
     private final ImageView edit;
     private final TextView title,status;
@@ -46,22 +46,23 @@ final class SeatPanel {
         labels.addView(status,note);
         row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
 
-        int seat=drawable("seat_profile");
+        LinearLayout slots=new LinearLayout(host);
+        LinearLayout.LayoutParams area=new LinearLayout.LayoutParams(-1,screen.px(114));
+        area.topMargin=screen.px(14);
+        list.addView(slots,area);
         for(int i=0;i<COUNT;i++){
             int index=i;
             LinearLayout button=buttons[i]=new LinearLayout(host);
             button.setGravity(Gravity.CENTER);
             button.setFocusable(true);
             button.setOnClickListener(v->choose(index));
-            icons[i]=new ImageView(host);
-            icons[i].setImageResource(seat);
-            button.addView(icons[i],screen.px(46),screen.px(46));
-            TextView number=screen.label(String.valueOf(i+1),30,NyanHome.WHITE);
-            number.setPadding(screen.px(10),0,0,0);
-            button.addView(number,-2,-2);
-            LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(screen.px(124),screen.px(80));
-            cell.leftMargin=screen.px(12);
-            row.addView(button,cell);
+            button.setOrientation(LinearLayout.VERTICAL);
+            button.addView(screen.label(String.valueOf(i+1),39,NyanHome.WHITE),-1,screen.px(55));
+            captions[i]=screen.label("",20,Glass.SECONDARY);
+            button.addView(captions[i],-1,screen.px(34));
+            LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-1,1);
+            if(i>0)cell.leftMargin=screen.px(14);
+            slots.addView(button,cell);
         }
         edit=new ImageView(host);
         edit.setFocusable(true);
@@ -118,7 +119,8 @@ final class SeatPanel {
             boolean active=!writing && stored && activeSlot==i+1;
             buttons[i].setSelected(active);
             buttons[i].setBackground(Glass.tap(screen,writing || active?Glass.Style.ACTION:Glass.Style.BUTTON));
-            icons[i].setColorFilter(active?Glass.ACCENT:stored?NyanHome.WHITE:Glass.SECONDARY);
+            captions[i].setText(value==null?"Повторить":writing?(value==0?"Записать":"Заменить"):
+                    active?"Выбран":stored?"Вызвать":value==0?"Свободно":"Ошибка");
             String name="профиль "+(i+1);
             String action;
             if(value==null)action="Повторить чтение профиля "+(i+1);

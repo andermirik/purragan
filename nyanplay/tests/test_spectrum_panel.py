@@ -55,8 +55,7 @@ import static dev.univ.nyanplay.SpectrumTap.Result.*;
 
 class Glass {static final int ACCENT=1;}
 class PlaySettings {
- boolean granted,rationale,raceCustom;
- void allowRaceCustom(boolean enabled){raceCustom=enabled;}
+ boolean granted,rationale;
  int requests,settings,sources,permissions;
  int checkSelfPermission(String permission){permissions++;return granted?0:-1;}
  boolean shouldShowRequestPermissionRationale(String permission){return rationale;}
@@ -142,6 +141,9 @@ class BluetoothEqService {
   if(on){assert observer==null;observer=listener;}
   else{assert observer==listener;observer=null;}
  }
+ static boolean busy,monitor;
+ static boolean spectrumBusy(){return busy;}
+ static BluetoothEqService spectrumSource(){return monitor?instance:activeMusic();}
  static BluetoothEqService activeMusic(){return confirmed(null) && !paused?instance:null;}
  static Consumer<SpectrumTap.Result> callback;
  static void deliver(SpectrumTap.Result result){
@@ -165,7 +167,7 @@ class PanelTest extends BluetoothEqService {
   Runnable restore=undo.action;
   SpectrumPanel panel=new SpectrumPanel(host,editor,prefs);
   panel.refresh(true);
-  assert button.visibility==INVISIBLE && !undo.enabled && !host.raceCustom;
+  assert button.visibility==INVISIBLE && !undo.enabled;
   pending=false;idle=true;
   observer.run();observer.run();
   assert c.jobs.size()==1;
@@ -225,7 +227,7 @@ class PanelTest extends BluetoothEqService {
   button.click();assert prefs.enabled;deliver(DATA);
 
   editor.change.step(3,2);
-  assert writes==1 && undo.enabled && undo.action==restore && host.raceCustom;
+  assert writes==1 && undo.enabled && undo.action==restore;
   c.drain();
   assert button.visibility==INVISIBLE && !c.data && editor.active.text.contains("Применяем");
   pending=false;observer.run();c.jobs.remove().run();deliver(DATA);
@@ -255,6 +257,14 @@ class PanelTest extends BluetoothEqService {
   editor.change.step(3,12);assert c.high && manual!=old;
   undo.click();assert manual==old && saved==ProEq.Profile.PURR.eq && !c.high;
   undo.click();assert manual!=old && c.high;
+  panel.refresh(false);
+  ready=false;pending=false;monitor=true;generation++;busy=true;
+  panel.refresh(true);assert callback==null && button.text.equals("Повторить");
+  assert editor.status.text.contains("занят");
+  busy=false;generation++;panel.refresh(true);deliver(DATA);
+  assert c.data && editor.status.text.contains("без обработки");
+  button.click();assert !c.data && !prefs.enabled;
+  button.click();assert prefs.enabled;deliver(DATA);
   panel.refresh(false);
  }
 }'''

@@ -8,7 +8,30 @@ hotspot = (src / 'CarHotspot.java').read_text()
 guard = hotspot[hotspot.index('    private static CompletableFuture<String[]> asking;'):
                 hotspot.index('    static String[] askNetwork(')]
 stubs = {
+'android/net/wifi/WifiConfiguration': '''public class WifiConfiguration {public String SSID,preSharedKey;}''',
+'android/net/wifi/WifiManager': '''public class WifiManager {
+ public static String name="current"; public static int writes; public static boolean denied;
+ public WifiConfiguration getWifiApConfiguration(){
+   WifiConfiguration c=new WifiConfiguration();c.SSID=name;c.preSharedKey="fixture";return c;
+ }
+ public boolean setWifiApConfiguration(WifiConfiguration c){
+   if(denied)return false;
+   assert c.preSharedKey.equals("fixture");name=c.SSID;writes++;return true;
+ }
+}''',
+'android/widget/EditText': '''public class EditText {
+ public static String text;
+ public EditText(Object c){}
+ public void setText(String s){text=s;}
+ public String getText(){return text;}
+ public void setSingleLine(boolean b){}
+ public void selectAll(){}
+ public void setError(String error){}
+}''',
 'android/content/Intent': '''public class Intent {
+ public boolean rename;
+ public Intent(){}
+ public boolean getBooleanExtra(String key,boolean fallback){return "rename_car".equals(key) && rename;}
  public Intent(String action){assert action.equals("com.android.settings.WIFI_TETHER_SETTINGS");}
  public Intent setPackage(String p){assert p.equals("com.android.settings");return this;}
 }''',
@@ -21,6 +44,9 @@ stubs = {
 'android/app/Activity': '''import android.content.Intent;
 import android.os.Bundle;
 public class Activity {
+ final Intent intent=new Intent();
+ public Intent getIntent(){return intent;}
+ public <T> T getSystemService(Class<T> type){return type.cast(new android.net.wifi.WifiManager());}
  public volatile boolean finished;
  public boolean missing;
  public volatile int launches;
@@ -55,6 +81,8 @@ public class Activity {
 }''',
 'dev/univ/nyanui/NyanDialog':'''public class NyanDialog {
  public static volatile NyanDialog current;
+ public void field(android.widget.EditText f){}
+ public void cancel(){dismiss();}
  public String message;
  java.util.Map<String,Runnable> buttons=new java.util.HashMap<>();
  public NyanDialog(Object a,String title,String m){message=m;assert !m.contains("fixture");}
@@ -76,6 +104,7 @@ class CarHotspot {
  static String[] systemNetwork(Activity a){
   assert editor==a;
   CompletableFuture<String[]> pending=blocked;
+  if(a.getIntent().rename)return new String[]{android.net.wifi.WifiManager.name,"fixture"};
   if(pending==null)return network;
   reading=true;return pending.join();
  }
@@ -151,6 +180,16 @@ public class EditorTest {
   for(Thread t:Thread.getAllStackTraces().keySet())if("car-wifi-read".equals(t.getName()))t.join(1000);
   assert LiviHotspot.saved==CarHotspot.network && "current".equals(CarName.bluetooth);
   assert dialog().message.contains("current");old.onDestroy();current.onDestroy();
+  dev.univ.nyanui.NyanDialog.current=null;
+  CarHotspotEditor named=new CarHotspotEditor();named.getIntent().rename=true;named.onCreate(null);
+  dialog();android.widget.EditText.text="UNI-V";
+  dialog().press("Применить");waitFor(()->named.finished);
+  assert android.net.wifi.WifiManager.writes==1 && CarName.bluetooth.equals("UNI-V");
+  assert LiviHotspot.saved[0].equals("UNI-V");named.onDestroy();
+  CarHotspotEditor refused=new CarHotspotEditor();refused.getIntent().rename=true;refused.onCreate(null);
+  dialog();android.net.wifi.WifiManager.denied=true;android.widget.EditText.text="Other";
+  dialog().press("Применить");dialog().press("Закрыть");
+  assert CarName.bluetooth.equals("UNI-V") && LiviHotspot.saved[0].equals("UNI-V");refused.onDestroy();
   System.out.println("OK car name UI: edit, link, rename, unlink, cached SSID, cancel, storage failure");
  }
 }'''

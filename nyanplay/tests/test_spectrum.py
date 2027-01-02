@@ -35,7 +35,7 @@ class Queue extends ArrayDeque<Runnable>{
 }
 class BluetoothEqService {
  static BluetoothEqService instance;
- enum Status { READY }
+ enum Status { READY,CONFLICT }
  static Status connection=Status.READY;
  static boolean delayedByRace(){return instance.racing;}
  final Queue worker=new Queue(),results=new Queue();
@@ -130,6 +130,18 @@ class BluetoothEqService {
   assert opens==before && activeMusic()==null && musicSession()==0;
   boundToken=generation;playback=2;assert activeMusic()==null;
   assert plot.clear() && !plot.clear();
+  playback=3;connection=Status.CONFLICT;monitorSession=49;monitorToken=generation;
+  assert spectrumSource()==this && activeMusic()==null && musicSession()==0;
+  analyzerBusy=true;
+  spectrumFrame(f,r->{assert r==SpectrumTap.Result.WAIT;});worker.run();results.run();
+  assert opens==before && spectrumBusy();
+  analyzerBusy=false;
+  for(int n=0;n<1000;n++){spectrumFrame(f,this::accept);worker.run();results.run();}
+  assert opens==before+1 && session==49 && f.applied==null;
+  plot.accept(f);plot.prepare(curve,1);
+  assert plot.input(1)>0 && plot.input(1)==plot.preview(1) && !plot.processed();
+  stopSpectrum(f);worker.run();assert opens==closes;
+  generation++;assert spectrumSource()==null;
   System.out.println("OK spectrum: live bins, 1000 frames, compensation, drag, silence, race, stale, permission, diagnostics and release");
  }
  public static void main(String[] args){new BluetoothEqService().test();}

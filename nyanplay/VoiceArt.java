@@ -313,6 +313,16 @@ final class VoiceArt {
             case "carplay":
                 c.drawRoundRect(4,8,44,40,7,7,p);fill();path.moveTo(19,14);path.lineTo(34,24);
                 path.lineTo(19,34);path.close();line(c);break;
+            case "chat":
+                stroke(2.6f);
+                c.rotate((progress-1)*48,24,24);
+                for(int i=0;i<6;i++){
+                    path.moveTo(18,27.46f);path.lineTo(18,15.34f);path.lineTo(27.37f,9.93f);
+                    path.cubicTo(32.4f,7.03f,38.85f,8.75f,41.75f,13.78f);
+                    path.cubicTo(43.55f,16.9f,43.6f,20.8f,41.78f,24);
+                    line(c);c.rotate(60,24,24);
+                }
+                break;
             case "mic":
                 c.drawRoundRect(17,4,31,29,7,7,p);c.drawArc(11,8,37,34,0,180,false,p);
                 c.drawLine(24,34,24,43,p);c.drawLine(18,43,30,43,p);break;

@@ -173,6 +173,7 @@ class VehicleUi extends Context {
  Hint gainNote;
  boolean warning;
  VehicleUi(){vehicle();}
+ void raceHeading(){section("Super Race");}
  void section(String title){section=title;}
  String note(String s){if(s.contains("закрытой трассе") && s.contains("выключен"))warning=true;return s;}
  LinearLayout setting(String title){

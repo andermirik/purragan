@@ -6,12 +6,13 @@ import static dev.univ.nyanplay.BtSession.Status;
 /** Single-worker lifetime. A session number is a short-lived observation, never a preference. */
 final class ProBinding {
     interface Engine {
+        int handle();
         boolean controlled();
         boolean ownsEffect();
         boolean protectedBands();
         int matchedBands(ProEq target);
         void enable();
-        void duck(boolean enabled);
+        void duck(int percent);
         void update(ProEq previous,ProEq next);
         void close();
     }
@@ -24,16 +25,22 @@ final class ProBinding {
     private BtSession session;
     private ProEq curve;
     private int lift;
-    private boolean ducked;
-    synchronized boolean duck(boolean enabled){
-        if(ducked==enabled)return true;
-        ducked=enabled;
+    private int ducked;
+    private boolean retryWithoutDuck;
+    synchronized boolean duck(int percent){
+        if(ducked==percent)return true;
+        ducked=percent;
         try{
-            if(engine!=null)engine.duck(enabled);
+            if(engine!=null)engine.duck(percent);
+            if(percent==0 && retryWithoutDuck){
+                retryWithoutDuck=false;
+                return engine!=null;
+            }
             return true;
         }catch(RuntimeException | LinkageError failure){
             // Even a partially applied stereo change must not leave the music quiet.
-            ducked=false;
+            // If replacement also fails, retry once after the command at normal gain.
+            retryWithoutDuck=percent>0;
             release();
             return false;
         }
@@ -59,9 +66,8 @@ final class ProBinding {
             // The HU may drop the entire effect chain on wake but reuse the
             // same process and session number. Re-read before creating a replacement.
             boolean same=candidate.same(session);
-            boolean controlled=same && candidate.effects==1 && engine.controlled();
-            if(same && (candidate.effects==0 ||
-                    candidate.effects==1 && !controlled && engine.ownsEffect())){
+            boolean controlled=same && engine.controlled();
+            if(same && (!candidate.contains(engine.handle()) || !controlled && engine.ownsEffect())){
                 release();
                 candidate=null;
             }else if(same){
@@ -87,7 +93,7 @@ final class ProBinding {
         }
         if(candidate==null)return attach(host,target,valid,false);
         if(candidate.status!=Status.READY)return candidate.status;
-        if(candidate.effects!=0)return Status.CONFLICT;
+        if(candidate.processorBusy)return Status.CONFLICT;
         Engine pending=host.create(candidate.id,candidate.rate,target);
         try{
             if(!valid.getAsBoolean())return Status.IDLE;
@@ -95,14 +101,22 @@ final class ProBinding {
             BtSession after=host.read();
             if(after.status!=Status.READY)return after.status;
             if(!candidate.same(after))return Status.IDLE;
-            if(after.effects!=1)return after.effects>1?Status.CONFLICT:Status.UNKNOWN;
+            if(!after.contains(pending.handle()))return after.processorBusy?Status.CONFLICT:Status.UNKNOWN;
+            if(!pending.ownsEffect())return Status.CONFLICT;
             synchronized(this){
                 if(!valid.getAsBoolean())return Status.IDLE;
-                if(ducked)pending.duck(true);
+                if(ducked>0){
+                    try{pending.duck(ducked);}
+                    catch(RuntimeException | LinkageError failure){
+                        retryWithoutDuck=true;
+                        throw failure;
+                    }
+                }
                 pending.enable();
                 if(!pending.controlled())return Status.CONFLICT;
                 session=after;
                 curve=target;
+                retryWithoutDuck=false;
                 engine=pending;
                 pending=null;
             }
@@ -138,7 +152,7 @@ final class ProBinding {
     synchronized String inspect(BtSession sample,ProEq target){
         if(sample.status!=Status.READY)return sample.status.message;
         if(!sample.same(session) || engine==null)return "На текущем потоке нет EQ Purragan";
-        if(sample.effects!=1 || !engine.controlled())return "Нет контроля над эффектом сессии";
+        if(!sample.contains(engine.handle()) || !engine.controlled())return "Нет контроля над эффектом сессии";
         int count=engine.matchedBands(target.compensated(lift));
         if(count<0)return "Параметры обработки отличаются от профиля";
         return "Bluetooth  ·  "+count+" из "+ProEq.COUNT+" полос совпадают\n"+details();

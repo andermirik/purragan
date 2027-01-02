@@ -338,7 +338,40 @@ public final class SprintIntegrityTest {
             assert run.maxGapMs==gap && run.attempt==1 && !run.measuring();
         }
     }
+    private static void parkingDeparture(){
+        for(int fault=0;fault<8;fault++){
+            Sprint run=new Sprint(()->{});
+            run.gear(0);run.validity(true);sample(run,0,0);
+            run.gear(1);
+            if(fault==1)sample(run,.1,1);
+            if(fault==2)run.validity(false);
+            if(fault==3)run.gear(-1);
+            if(fault==4)run.resetFeed("lost","waiting");
+            if(fault==5)run.missed("invalid",ns(.1));
+            if(fault==6)run.unavailable("lost speed");
+            run.gear(2);
+            if(fault==7)sample(run,.2,6);
+            run.gear(3);run.validity(true);sample(run,.3,4);
+            assert run.measuring()==(fault==0):fault;
+            assert !run.launchStopped(ns(.3));
+        }
+        for(int crawl=0;crawl<3;crawl++){
+            Sprint quiet=new Sprint(()->{});
+            quiet.gear(0);quiet.validity(true);sample(quiet,0,0);
+            quiet.gear(1);quiet.gear(2);
+            if(crawl!=0)sample(quiet,.1,crawl);
+            quiet.expire(ns(1));quiet.gear(3);sample(quiet,1.1,4);
+            assert quiet.measuring() && quiet.estimated && quiet.lateStart;
+            assert !quiet.launchStopped(ns(1.1));
+        }
+        Sprint run=new Sprint(()->{});
+        run.gear(0);run.validity(true);sample(run,0,0);run.gear(3);sample(run,.1,1);
+        run.expire(ns(2));sample(run,2.1,4);
+        assert run.measuring() && run.lateStart && run.estimated;
+        near(run.metres,0);near(run.elapsed,0);
+    }
     public static void main(String[] args){
+        parkingDeparture();
         if(!SprintIntegrityTest.class.desiredAssertionStatus())throw new AssertionError("Run with -ea");
         String[] names={"rollingDip","invalidVALID","unknownGEAR","initialRejected","stopAndRearm","finishInsideStop",
                 "sparseStop","spacedZeros","sparseStopBlockers","shortStop","latePrerequisites",

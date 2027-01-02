@@ -7,6 +7,9 @@ import static dev.univ.nyanplay.BtSession.Status;
 
 public final class ProEqTest {
     private static final String TRACK="T:49:00000001:00000003:44100:3";
+    private static final String DP=" I:7 S:49 Y:7261676f-6d75-7369-6364-28e2fd3ac39e C:1";
+    private static final String TAP=" I:8 S:49 Y:e46b26a0-dddd-11db-8afd-0002a5d5c51b C:1";
+    private static final String EQ=" I:9 S:49 Y:0bed4300-ddd6-11db-8f34-0002a5d5c51b C:1";
     private static BtSession session(String row){
         return BtSession.parse("{\"bt\":\"142|H "+row+" |142\"}");
     }
@@ -15,13 +18,14 @@ public final class ProEqTest {
         int creates,reads,closed,checks;
         boolean active,failed,legacy;
         public boolean protectedBands(){return !legacy;}
-        BtSession before=session(TRACK),after=session(TRACK+" E:49:1");
+        BtSession before=session(TRACK),after=session(TRACK+" E:49:1"+DP);
+        public int handle(){return 7;}
         public BtSession read(){return reads++==0?before:after;}
         public ProBinding.Engine create(int id,int rate,ProEq eq){
             assert id==49 && rate==44100;creates++;return this;
         }
         public void enable(){active=true;}
-        public void duck(boolean enabled){operations.add("duck"+enabled);}
+        public void duck(int percent){operations.add("duck"+percent);}
         boolean lost; public boolean ownsEffect(){return !lost;} public boolean controlled(){return active && !lost;}
         public int matchedBands(ProEq target){checks++;return failed?9:10;}
         public void input(float value){operations.add("in"+value);}
@@ -34,6 +38,9 @@ public final class ProEqTest {
     }
 
     public static void main(String[] args)throws Exception{
+        assert ProEq.duckGain(0)==0 && ProEq.duckGain(100)==-96;
+        assert Math.abs(ProEq.duckGain(75)+12.0412)<.001;
+        for(int i=1;i<=100;i++)assert ProEq.duckGain(i)<ProEq.duckGain(i-1);
         if(args.length>0){System.out.println(BtSession.COMMAND);return;}
         for(boolean lost:new boolean[]{false,true}){
             Fake effect=new Fake(){
@@ -143,14 +150,14 @@ public final class ProEqTest {
             assert restored.attach(missing,flat,()->true,true)==(replaced?Status.CONFLICT:Status.READY);
             assert missing.closed==1 && missing.creates==(replaced?1:2);
         }
-        assert wake.duck(true);
-        assert wake.duck(true);
-        assert reset.operations.equals(Arrays.asList("ducktrue"));
+        assert wake.duck(38);
+        assert wake.duck(38);
+        assert reset.operations.equals(Arrays.asList("duck38"));
         wake.release();
         Fake fresh=new Fake();
         assert wake.attach(fresh,flat,()->true)==Status.READY;
-        assert wake.duck(false) && wake.duck(false);
-        assert fresh.operations.equals(Arrays.asList("ducktrue","duckfalse"));
+        assert wake.duck(0) && wake.duck(0);
+        assert fresh.operations.equals(Arrays.asList("duck38","duck0"));
         assert fresh.reads==2 && fresh.creates==1;
         int checkpoint=f.reads;
         assert b.inspect(f.after,flat).contains("10 из 10");
@@ -179,7 +186,7 @@ public final class ProEqTest {
         f.failed=true;
         try{b.attach(f,p,()->true);throw new AssertionError();}
         catch(IllegalStateException expected){assert !f.active && f.closed==1;}
-        for(String row:new String[]{"",TRACK.replace(":49:",":57:"),TRACK+" E:49:2",TRACK}){
+        for(String row:new String[]{"",TRACK.replace(":49:",":57:"),TRACK+" E:49:2"+TAP+EQ,TRACK+" E:49:1"+DP.replace("I:7","I:17"),TRACK}){
             Fake stale=new Fake();stale.after=session(row);
             assert b.attach(stale,p,()->true)!=Status.READY && stale.closed==1 && !stale.active;
         }
@@ -201,7 +208,38 @@ public final class ProEqTest {
         catch(IllegalStateException expected){assert !music.active && music.closed==1;}
         assert live.step(p,8)==0;
         Fake conflict=new Fake();
-        conflict.before=session(TRACK+" E:49:1");
+        conflict.before=session(TRACK+" E:49:1"+DP);
+        for(String chain:new String[]{" E:49:1"+EQ," E:49:1"+TAP," E:49:2"+EQ+TAP," E:49:2"," E:90:1"+DP.replace("S:49","S:90")}){
+            ProBinding shared=new ProBinding();
+            Fake processor=new Fake();
+            processor.before=session(TRACK+chain);
+            processor.after=session(TRACK+" E:49:3"+EQ+DP+TAP);
+            assert shared.attach(processor,p,()->true)==Status.READY;
+            assert processor.after.analyzerBusy && processor.after.identified;
+            assert shared.duck(38) && shared.duck(0);
+            processor.after=session(TRACK+" E:49:2"+DP+EQ);
+            assert shared.attach(processor,p,()->true,true)==Status.READY;
+            assert processor.creates==1 && !processor.after.analyzerBusy;
+            assert shared.inspect(processor.after,p).contains("10 из 10");
+        }
+        ProBinding restart=new ProBinding();
+        Fake broken=new Fake(){public void duck(int percent){throw new IllegalStateException();}};
+        assert restart.attach(broken,p,()->true)==Status.READY;
+        assert !restart.duck(38) && broken.closed==1;
+        Fake rejected=new Fake(){public void duck(int n){throw new IllegalStateException();}};
+        try{restart.attach(rejected,p,()->true);throw new AssertionError();}
+        catch(IllegalStateException expected){assert rejected.closed==1;}
+        assert !restart.duck(0) && restart.duck(0);
+        assert restart.attach(new Fake(),p,()->true)==Status.READY;
+        restart.release();
+        assert restart.duck(38);
+        Fake replacement=new Fake();
+        assert restart.attach(replacement,p,()->true)==Status.READY;
+        assert restart.duck(0) && replacement.operations.equals(Arrays.asList("duck38","duck0"));
+        assert !session(TRACK+" E:49:1"+TAP.replace("S:49","S:10")).identified;
+        assert !session(TRACK+" E:49:2"+TAP+TAP).identified;
+        BtSession partial=session(TRACK+" E:49:2"+(TAP+DP).replace(" S:"," X S:"));
+        assert !partial.identified && partial.analyzerBusy && partial.processorBusy;
         assert b.attach(conflict,p,()->true)==Status.CONFLICT && conflict.creates==0;
         Fake cancelled=new Fake();
         assert b.attach(cancelled,p,()->cancelled.reads<2)==Status.IDLE && cancelled.closed==1;

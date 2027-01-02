@@ -13,6 +13,7 @@ public final class BluetoothEqService extends Service {
     private static final String ENABLED="bt_eq_enabled",CURVE="bt_eq_octaves";
     private static final String CHOICE="bt_eq_profile",CUSTOM="bt_eq_custom";
     static final String RACE="bt_eq_race";
+    private static final String RACE_CUSTOM="bt_eq_race_custom";
     private static final String MODE="is_track_mode";
     private static final String TRACK="android.bluetooth.avrcp-controller.profile.action.TRACK_EVENT";
     private static final String PLAYBACK="android.bluetooth.avrcp-controller.profile.extra.PLAYBACK";
@@ -20,9 +21,10 @@ public final class BluetoothEqService extends Service {
     private static final String OFF="Обработка выключена";
     private static volatile String status=OFF;
     private static volatile BluetoothEqService instance;
-    private static volatile boolean ducked;
-    static void voiceDuck(boolean enabled){
-        ducked=enabled;
+    private static volatile int ducked;
+    static void voiceDuck(int percent){
+        if(ducked==percent)return;
+        ducked=percent;
         BluetoothEqService s=instance;
         if(s==null)return;
         // Never block AudioRecord on effect readback or on the worker's dumpsys.
@@ -51,15 +53,35 @@ public final class BluetoothEqService extends Service {
         return ProEq.restore(p.getString(CHOICE,null),p.getString(CURVE,null));
     }
     static ProEq custom(Context c){
-        String slot=prefs(c).getString(CUSTOM,"");
+        return slot(prefs(c).getString(CUSTOM,""));
+    }
+    private static ProEq slot(String slot){
         int split=slot.indexOf(':');
         if(split<1)return null;
         return ProEq.restore(slot.substring(0,split),slot.substring(split+1));
     }
     static String raceChoice(Context c){return prefs(c).getString(RACE,"");}
-    static void chooseRace(Context c,String key){
-        if(key.equals(raceChoice(c)))return;
-        prefs(c).edit().putString(RACE,key).apply();
+    static ProEq raceCustom(Context c){
+        ProEq curve=slot(prefs(c).getString(RACE_CUSTOM,""));
+        if(curve!=null)return curve;
+        // Older versions shared the normal profile. Preserve its sound on upgrade.
+        if("CUSTOM".equals(raceChoice(c)))return custom(c);
+        return null;
+    }
+    private static void preserveRaceCurve(Context c,SharedPreferences.Editor edit){
+        SharedPreferences store=prefs(c);
+        if(!store.contains(RACE_CUSTOM) && "CUSTOM".equals(raceChoice(c)) && custom(c)!=null)
+            edit.putString(RACE_CUSTOM,store.getString(CUSTOM,""));
+    }
+    static void chooseRace(Context c,String key,ProEq profile){
+        SharedPreferences store=prefs(c);
+        boolean own="CUSTOM".equals(key);
+        String encoded=own?profile.mode.name()+":"+profile.encode():null;
+        if(key.equals(raceChoice(c)) && (!own || encoded.equals(store.getString(RACE_CUSTOM,null))))return;
+        SharedPreferences.Editor edit=store.edit().putString(RACE,key);
+        if(own)edit.putString(RACE_CUSTOM,encoded);
+        else preserveRaceCurve(c,edit);
+        edit.apply();
         BluetoothEqService service=instance;
         if(service!=null)service.raceChanged();
     }
@@ -87,11 +109,12 @@ public final class BluetoothEqService extends Service {
     static boolean confirmed(Context c){return connection==Status.READY && enabled(c) && bluetooth(c);}
     static boolean delayedByRace(){
         BluetoothEqService s=instance;
-        return s!=null && s.racing && s.target!=null && s.target.preset()!=null;
+        return s!=null && s.racing && s.target!=null;
     }
     private static void publish(String message,Status result){
         BluetoothEqService service=instance;
-        int token=result==Status.READY && service!=null?service.boundToken:-1;
+        int token=service==null?-1:result==Status.READY?service.boundToken:
+                result==Status.CONFLICT?service.monitorToken:-1;
         boolean changed=connection!=result || !message.equals(status) || publishedToken!=token;
         publishedToken=token;
         status=message;
@@ -111,6 +134,7 @@ public final class BluetoothEqService extends Service {
             ProEq manual=target.preset()==null?target:restoreCustom!=null?restoreCustom:saved(c);
             if(manual!=null && manual.preset()==null){
                 ProEq.Mode mode=manual.mode==null?ProEq.Mode.STEREO:manual.mode;
+                preserveRaceCurve(c,edit);
                 edit.putString(CUSTOM,mode.name()+":"+manual.encode());
             }
         }
@@ -119,7 +143,7 @@ public final class BluetoothEqService extends Service {
         BluetoothEqService s=instance;
         if(!bluetooth(c) && s==null)return;
         if(s!=null && s.racing && confirmed(c) && s.boundToken==s.generation && s.inRace()){
-            ProEq temporary=ProEq.race(raceChoice(c),custom(c));
+            ProEq temporary=ProEq.race(raceChoice(c),raceCustom(c));
             if(temporary!=null && temporary.sameChoice(s.target))return;
         }
         sync(c,true,PROFILE);
@@ -276,13 +300,31 @@ public final class BluetoothEqService extends Service {
     }
 
     private void warmSpectrum(){
-        if(this==activeMusic() && current(boundToken) && prefs(this).getBoolean(SpectrumPanel.KEY,true)
+        if(!analyzerBusy && this==activeMusic() && current(boundToken) && prefs(this).getBoolean(SpectrumPanel.KEY,true)
                 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)
             spectrum.warm(binding.sessionId());
         else spectrum.close();
     }
 
     private final SpectrumTap spectrum=new SpectrumTap();
+
+    // A verified music track can supply FFT even when Android denies the EQ.
+    // It must never count as a bound processor for compensation, race or duck.
+    private volatile int monitorToken=-1;
+    private int monitorSession;
+    private volatile boolean analyzerBusy;
+    private SpectrumTap.Frame monitorFrame;
+
+    static BluetoothEqService spectrumSource(){
+        BluetoothEqService s=instance;
+        if(s!=null && connection==Status.CONFLICT && s.monitorToken==s.generation && s.worker!=null
+                && s.playback!=PlaybackState.STATE_PAUSED && s.playback!=PlaybackState.STATE_STOPPED)return s;
+        return activeMusic();
+    }
+    static boolean spectrumBusy(){
+        BluetoothEqService s=spectrumSource();
+        return s!=null && s.analyzerBusy;
+    }
 
     // The UI allows only one frame in flight. All effect reads share the EQ worker.
     static BluetoothEqService activeMusic(){
@@ -299,34 +341,42 @@ public final class BluetoothEqService extends Service {
         return s==activeMusic() && ticket==s.boundToken?id:0;
     }
 
-    int spectrumGeneration(){return boundToken;}
+    int spectrumGeneration(){return generation;}
 
     boolean spectrumFrame(SpectrumTap.Frame frame,java.util.function.Consumer<SpectrumTap.Result> done){
         int ticket=generation;
         return worker.post(()->{
             SpectrumTap.Result state=SpectrumTap.Result.WAIT;
-            if(!frame.cancelled && this==activeMusic() && current(ticket)){
+            if(!frame.cancelled && this==spectrumSource() && current(ticket) && !analyzerBusy){
+                boolean inputOnly=monitorToken==ticket;
                 frame.override=delayedByRace();
-                frame.applied=binding.applied();
+                frame.applied=inputOnly?null:binding.applied();
                 frame.protectedBands=binding.protectedBands();
                 // Editing Flat makes a manual preset, which will also receive compensation.
                 frame.lift=automatic && frame.protectedBands?ProEq.manualCompensation(mediaLevel):0;
-                if(frame.applied!=null)
-                    state=spectrum.read(binding.sessionId(),frame);
+                if(inputOnly){
+                    monitorFrame=frame;
+                    state=spectrum.read(monitorSession,frame);
+                }else if(frame.applied!=null)state=spectrum.read(binding.sessionId(),frame);
             }
-            if(frame.cancelled || ticket!=generation || this!=activeMusic()){
+            if(frame.cancelled || ticket!=generation || this!=spectrumSource()){
                 state=SpectrumTap.Result.WAIT;
             }
             SpectrumTap.Result result=state;
             if(!frame.cancelled)results.post(()->{
-                if(!frame.cancelled)done.accept(ticket==generation && this==activeMusic()
+                if(!frame.cancelled)done.accept(ticket==generation && this==spectrumSource()
                         ?result:SpectrumTap.Result.WAIT);
             });
         });
     }
     void stopSpectrum(SpectrumTap.Frame frame){
         frame.cancelled=true;
-        // The worker owns the tap across page changes.
+        if(monitorToken==generation)worker.post(()->{
+            if(monitorFrame==frame){
+                monitorFrame=null;
+                spectrum.close();
+            }
+        });
     }
 
     private final HandlerThread thread=new HandlerThread("purragan-bt-eq");
@@ -450,7 +500,7 @@ public final class BluetoothEqService extends Service {
         boolean curveOnly=reason==null && this==activeMusic();
         ProEq normal=saved(this);
         if(instance!=this || !enabled(this) || !bluetooth(this) || normal==null)return;
-        ProEq race=inRace()?ProEq.race(raceChoice(this),custom(this)):null;
+        ProEq race=inRace()?ProEq.race(raceChoice(this),raceCustom(this)):null;
         ProEq next=race==null?normal:race;
         if(reason==null){
             if(target==null || (racing==(race!=null) && next.sameChoice(target)))return;
@@ -522,11 +572,11 @@ public final class BluetoothEqService extends Service {
         if(before.status!=Status.READY)return before.status.message;
         String result=binding.inspect(before,expected);
         BtSession after=sample(c,same);
-        if(!same.getAsBoolean() || !before.same(after) || before.effects!=after.effects)
+        if(!same.getAsBoolean() || !before.same(after) || !before.chain.equals(after.chain))
             return "Поток изменился во время проверки";
         if(!tone.equals(correction) || boundToken!=attached || tone.equals(MOVING))
             return "Звук меняется. Повторите проверку.";
-        return attached==ticket?result+"\n"+tone:result;
+        return (attached==ticket?result+"\n"+tone:result)+"\n"+before.diagnostics();
     }
 
     private void request(int delay){
@@ -540,14 +590,27 @@ public final class BluetoothEqService extends Service {
         return instance==this && generation==token && enabled(this) && bluetooth(this);
     }
 
+    private void monitor(int token,BtSession track){
+        if(track==null || track.status!=Status.READY || !current(token))return;
+        analyzerBusy=track.analyzerBusy;
+        monitorSession=track.id;
+        monitorToken=token;
+    }
+
     private void report(int token,AudioHistory entry,String message,Status result,boolean retrying){
+        if(result==Status.CONFLICT && monitorToken!=token && current(token)){
+            // Control can be revoked outside attach(). Re-identify only the
+            // input, once, without trying to acquire the processor again.
+            try{monitor(token,sample(this,()->current(token)));}
+            catch(Exception unavailable){/* No verified input for this generation. */}
+        }
         // The debounce handler clears its own queue. Commit this result on a separate handler.
         results.post(()->{
             if(!current(token) || entry!=attempt)return;
             boolean first=entry.needsCheck(),ready=result==Status.READY;
             // READY requires an active Bluetooth MUSIC track in AudioFlinger.
             // A stale AVRCP pause must not veto that newer evidence.
-            if(ready && (playback==PlaybackState.STATE_PAUSED || playback==PlaybackState.STATE_STOPPED))
+            if((ready || result==Status.CONFLICT && monitorToken==token) && (playback==PlaybackState.STATE_PAUSED || playback==PlaybackState.STATE_STOPPED))
                 playback=-1;
             publish(retrying?"Подключаем повторно…":message,retrying?null:result);
             if(ready)worker.post(this::warmSpectrum);
@@ -561,7 +624,9 @@ public final class BluetoothEqService extends Service {
 
     private void check(int token,boolean retry){
         if(!current(token))return;
-        // Visualizer is itself an effect. Keep the existing 0 -> 1 ownership check.
+        // Release our own analyser before checking for another capture client.
+        monitorToken=-1;
+        monitorFrame=null;
         spectrum.close();
         ProEq target=this.target;
         AudioHistory entry=attempt;
@@ -573,9 +638,10 @@ public final class BluetoothEqService extends Service {
                 report(token,entry,"Доступны только 3 полосы",Status.UNAVAILABLE,false);
                 return;
             }
-            ProBinding.Host host=new ProBinding.Host(){
+            class SessionHost implements ProBinding.Host{
+                BtSession last;
                 public BtSession read()throws Exception{
-                    return sample(BluetoothEqService.this,()->current(token));
+                    return last=sample(BluetoothEqService.this,()->current(token));
                 }
                 public MusicProcessor create(int id,int rate,ProEq eq){
                     return MusicProcessor.open(id,rate,eq,legacyOnly,e->worker.post(()->{
@@ -586,10 +652,12 @@ public final class BluetoothEqService extends Service {
                         }
                     }));
                 }
-            };
+            }
+            SessionHost host=new SessionHost();
             Status result=binding.attach(host,target,()->current(token) && target==this.target,entry.needsCheck());
             if(!current(token))return;
             stopTone();
+            analyzerBusy=host.last!=null && host.last.analyzerBusy;
             if(result==Status.READY){
                 boundToken=token;
                 refreshTone();
@@ -599,7 +667,12 @@ public final class BluetoothEqService extends Service {
             boolean retrying=retry && (result.uncertain()
                     || (result==Status.IDLE && (playback==PlaybackState.STATE_PLAYING || late)));
             if(retrying && late)idleRetry=entry;
-            report(token,entry,result==Status.READY?"Активен · "+binding.details():result.message,result,retrying);
+            String message=result==Status.READY?"Активен · "+binding.details():result.message;
+            if(result==Status.CONFLICT && host.last!=null && host.last.status==Status.READY){
+                if(host.last.processorBusy)message="DynamicsProcessing занят · сессия "+host.last.id;
+                monitor(token,host.last);
+            }
+            report(token,entry,message,result,retrying);
             if(retrying)worker.postDelayed(()->check(token,false),1200);
         }catch(Exception | LinkageError failure){
             if(!current(token))return;

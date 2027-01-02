@@ -8,7 +8,7 @@ import static dev.univ.nyanui.NyanHome.*;
 
 abstract class EqPage {
     // Keep the action row and Sony controls in place when the factory presets appear.
-    private static final int CURVE_HEIGHT=320, FACTORY_HEIGHT=52;
+    private static final int CURVE_HEIGHT=392, FACTORY_HEIGHT=52;
     final PlaySettings host;
     final dev.univ.nyanui.NyanHome screen;
     final LinearLayout body;

@@ -50,7 +50,7 @@ final class SpectrumPlot {
 
     void prepare(int[] levels,int drag){
         if(!present)return;
-        if(drag<0 || override){
+        if(applied==null || drag<0 || override){
             forecast=applied;
             previewBand=-1;
         }else if(drag!=previewBand || levels[drag]!=previewLevel){
@@ -59,10 +59,12 @@ final class SpectrumPlot {
             forecast=new ProEq(levels).compensated(lift);
         }
     }
+    boolean processed(){return applied!=null;}
     float marker(int i){return previewBand<0?input(i):level(i,applied);}
     float preview(int i){return level(i,forecast);}
     private float level(int i,ProEq eq){
         if(!present || db[i]<=FLOOR)return 0;
+        if(eq==null)return input(i);
         float gain=eq.gain(i);
         if(joined && i==1)gain=(gain+eq.gain(0))*.5f;
         return scale(db[i]+gain+eq.input(protect));

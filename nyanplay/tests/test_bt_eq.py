@@ -24,5 +24,13 @@ with tempfile.TemporaryDirectory() as work:
     start=time.monotonic()
     got=read(header+noise*1000+row+'    1 effects for session 49\n')
     assert got=='NYAN_BT_EQ {"bt":"142|H T:49:00000001:00000003:44100:3 E:49:1 |142"}',got
-    assert 'TF:49' in read(header+row.replace('         7','    F    7'))
+    details='\tEffect ID 17:\n\t\tSession Status State Engine:\n\t\t00049   000    004   0xf0f0\n\t\tDescriptor:\n'
+    details+='\t\t- TYPE: e46b26a0-dddd-11db-8afd-0002a5d5c51b\n\t\t1 Clients:\n'
+    sample=read(header+row+'    1 effects for session 49\n'+details)
+    assert 'E:49:1 I:17 S:00049 Y:e46b26a0-dddd-11db-8afd-0002a5d5c51b C:1 ' in sample,sample
+    assert '0xf0f0' not in sample
+    unrelated=('    1 effects for session 50\n'+details.replace('00049','00050'))*200
+    assert read(unrelated+header+row+'    1 effects for session 49\n'+details+unrelated)==sample
+    assert read('    1 effects for session 49\n'+details+header+row).count("I:17")==1
+    assert 'TF:49'  in read(header+row.replace('         7','    F    7'))
     print('OK filtered 5000 unrelated lines, FAST and effect count in %.0f ms (host)'%((time.monotonic()-start)*1000))

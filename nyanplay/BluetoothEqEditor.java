@@ -56,7 +56,6 @@ final class BluetoothEqEditor extends EqPage {
         for(int i=0;i<presets.length;i++)select(i,selected.preset()==presets[i],true);
         boolean custom=BluetoothEqService.custom(host)!=null;
         select(presets.length,selected.preset()==null,custom);
-        host.allowRaceCustom(custom);
         enable(undo,previous!=null);
         render();
     }
@@ -76,7 +75,7 @@ final class BluetoothEqEditor extends EqPage {
         else if(race)current="Super Race  ·  "+lastRace;
         active.setText(!lastBluetooth?"10 полос сохранены для Bluetooth":lastPlaying?current:last);
         String hint=lastPlaying?"Музыка по Bluetooth":"Выбран профиль «"+selected.name()+"»";
-        if(lastPlaying && !spectrumHint.isEmpty())hint=spectrumHint;
+        if(!spectrumHint.isEmpty())hint=spectrumHint;
         lastSignal=curve.hasSpectrum();
         boolean live=lastPlaying && lastSignal && spectrumHint.isEmpty();
         legend(live,curve.comparing(),race);

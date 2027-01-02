@@ -40,7 +40,7 @@ final class SpectrumPanel implements Runnable {
     private void toggle(){
         if(!BluetoothEqService.bluetooth(host)){host.showSource();return;}
         if(BluetoothEqService.pending())return;
-        if(!BluetoothEqService.confirmed(host)){
+        if(BluetoothEqService.spectrumBusy() || !BluetoothEqService.confirmed(host) && BluetoothEqService.spectrumSource()==null){
             BluetoothEqService.sync(host,true,"Повторное подключение");
             return;
         }
@@ -92,16 +92,17 @@ final class SpectrumPanel implements Runnable {
             editor.curve.removeCallbacks(changed);
         }
         if(!showing){stop();return;}
-        boolean online=BluetoothEqService.confirmed(host);
+        BluetoothEqService live=BluetoothEqService.spectrumSource();
+        boolean online=BluetoothEqService.confirmed(host) || live!=null;
+        boolean busy=BluetoothEqService.spectrumBusy();
         if(online && permission==null)allowed();
-        BluetoothEqService live=online?BluetoothEqService.activeMusic():null;
         int token=live==null?-1:live.spectrumGeneration();
         if(generation!=token){
             generation=token;
             retried=failed=false;
             if(source!=null)stop();
         }
-        boolean on=online && permission && enabled && !failed;
+        boolean on=online && !busy && permission && enabled && !failed;
         BluetoothEqService next=on && visible()?live:null;
         if(next!=source){
             stop();
@@ -114,8 +115,10 @@ final class SpectrumPanel implements Runnable {
         if(!BluetoothEqService.bluetooth(host))action("К источнику","");
         else if(BluetoothEqService.pending())action("","");
         else if(!online)action(BluetoothEqService.idle()?"Найти музыку":"Повторить","");
+        else if(busy)action("Повторить","Анализатор спектра занят");
         else if(!permission)action(denied?"Права Purragan":"Доступ к аудио","Для спектра нужен доступ к аудио");
-        else if(failed)action("Повторить","Спектр недоступен. Эквалайзер работает.");
+        else if(failed)action("Повторить",BluetoothEqService.confirmed(host)?"Спектр недоступен. Эквалайзер работает.":"Спектр недоступен");
+        else if(!BluetoothEqService.confirmed(host))action(enabled?"Скрыть спектр":"Показать спектр",receiving?"Спектр Bluetooth · без обработки Purragan":"");
         else action(enabled?"Скрыть спектр":"Показать спектр","");
     }
 
@@ -142,11 +145,11 @@ final class SpectrumPanel implements Runnable {
     }
 
     @Override public void run(){
-        if(!visible() || source==null || source!=BluetoothEqService.activeMusic()){stop();return;}
+        if(!visible() || source==null || source!=BluetoothEqService.spectrumSource()){stop();return;}
         if(!source.spectrumFrame(frame,this::render))stop();
     }
     private void render(SpectrumTap.Result result){
-        if(!visible() || source==null || source!=BluetoothEqService.activeMusic()){stop();return;}
+        if(!visible() || source==null || source!=BluetoothEqService.spectrumSource()){stop();return;}
         if(result==SpectrumTap.Result.FAILED){
             if(allowed() && !retried){
                 retried=true;

@@ -34,6 +34,13 @@ final class Sprint {
     private double previous=Double.NaN,creep,rollingStart;
     private boolean gearMissing=true,reverse,invalid,moved,estimatedCandidate;
     private boolean initialSpeed;
+    // A selector crossing R/N can lose the last zero. Remember only evidence
+    // of parking, never a timestamp, speed or permission to operate LC.
+    private boolean inPark,parkedDeparture;
+    private void noteParking(){
+        if(inPark && !gearMissing && validIssue.isEmpty() && speedIssue.isEmpty()
+                && (quietZero || (zeroSince!=0 && kmh==0)))parkedDeparture=true;
+    }
     boolean quietZero,estimated,hundredEligible=true;
     boolean lateStart,rollingEstimated,missedStart,gapRecovered;
     String missedReason="";
@@ -70,6 +77,7 @@ final class Sprint {
         if(!gearMissing)departure++;
         gearMissing=true;reverse=false;gearIssue="Нет данных о передаче";
         validIssue=waiting;
+        inPark=parkedDeparture=false;
         invalid=moved=lostAnchor=false;
         initialSpeed=true;
         speedTime=last=0;
@@ -98,6 +106,7 @@ final class Sprint {
     }
 
     void unavailable(String why){
+        parkedDeparture=false;
         zeroExpiry=0;
         stop(why);
         speedIssue=why;
@@ -107,6 +116,7 @@ final class Sprint {
     // A bad event must never move last forward. Only a fresh, accepted pair
     // can bridge a hole. expire() also runs when the source goes silent.
     void missed(String why,long now){
+        parkedDeparture=false;
         zeroExpiry=0;departure++;
         if(measuring() || starting()){
             // Malformed packets may still be skipped between two normal
@@ -131,7 +141,9 @@ final class Sprint {
             pendingGap=now-last;
             boolean firstGap=tentative()?candidateGap<=GAP:gaps==0;
             if(pendingGap<=RECOVERY_LIMIT && !badSpeed && firstGap && blocked().isEmpty())return;
+            boolean parkedCrawl=parkedDeparture && starting() && !badSpeed && previous>0 && previous<START_KMH;
             unavailable("Нет свежих данных скорости");
+            parkedDeparture=parkedCrawl;
             return;
         }
         if(now-speedTime<=GAP || (Double.isNaN(kmh) && zeroSince==0 && !starting()))return;
@@ -144,13 +156,20 @@ final class Sprint {
             zeroSince=0;
             return;
         }
+        // An on-change source may stay silent through R/N. Never carry
+        // this evidence across an explicit error or an actual reverse move.
+        boolean parked=parkedDeparture;
         unavailable("Нет свежих данных скорости");
+        parkedDeparture=parked;
     }
 
     void gear(int code){
         // C281 gear-shift vector, not the Android GEAR_SELECTION bitmask.
+        inPark=code==0;
         reverse=code==1;
         gearMissing=code<0 || code>=14;
+        if(gearMissing)parkedDeparture=false;
+        noteParking();
         updateBlock();
         if(reverse||gearMissing){zeroExpiry=0;departure++;}
         gearIssue=code==1?"Задний ход":gearMissing?"Нет данных о передаче":
@@ -167,7 +186,9 @@ final class Sprint {
         invalid=!valid;
         validIssue=valid?"":"ГУ не подтверждает скорость";
         updateBlock();
+        if(valid)noteParking();
         if(!valid){
+            parkedDeparture=false;
             zeroExpiry=0;departure++;
             boolean opening=initialSpeed;
             stop(validIssue);
@@ -258,6 +279,7 @@ final class Sprint {
             speedTime=last=time;
             speedIssue="";
             quietZero=true;
+            noteParking();
             return;
         }
         // HAL may change the validity of the last value without advancing its timestamp.
@@ -279,13 +301,16 @@ final class Sprint {
         // Preserve the original low-speed allowance. Beyond it, reject an
         // unconfirmed zero if the rebound exceeds 1 g plus quantization.
         boolean single=zeroSince!=0 && !stationary();
-        if(quietZero || (speed>0 && single)){
+        boolean departing=parkedDeparture && !reverse && speed>0 && speed<=START_KMH+1
+                && blocked().isEmpty() && !measuring() && !starting() && zeroSince==0 && !quietZero;
+        if(speed>=START_KMH || (reverse && speed>0))parkedDeparture=false;
+        if(departing || quietZero || (speed>0 && single)){
             long since=time-(single?zeroSince:last);
             boolean plausible=since>=CONFIRM_REST && speed<=Math.max(START_KMH,1+9.80665*3.6*(time-last)*1e-9);
             quietZero=false;
             // A second zero after silence confirms rest at the new timestamp.
             if(speed==0)moved=false;
-            if(speed>0 && plausible && blocked().isEmpty()){
+            if(speed>0 && (departing || plausible) && blocked().isEmpty()){
                 zeroSince=0;
                 candidate=time;
                 candidateGap=0;
@@ -312,6 +337,7 @@ final class Sprint {
         // Available boundary samples are evidence, not presumed glitches.
         // Integrate the final valid interval before ending the affected clock.
         accept(time,speed);
+        if(speed==0)noteParking();
     }
 
     private void accept(long time,double speed){
@@ -353,7 +379,7 @@ final class Sprint {
             // Preserve the last result during a small nudge. Count all motion from zero.
             if(speed<START_KMH){
                 creep+=interval;
-                if(creep>=400)candidate=0;
+                if(creep>=400){candidate=0;parkedDeparture=false;}
                 return;
             }
             begin(prev);

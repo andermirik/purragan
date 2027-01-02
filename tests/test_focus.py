@@ -3,6 +3,41 @@ from pathlib import Path
 import tempfile,subprocess
 root=Path(__file__).resolve().parents[1]
 files={
+'android/os/RemoteException': 'public class RemoteException extends Exception {}',
+'android/os/IBinder': '''public interface IBinder {
+ interface DeathRecipient {void binderDied();}
+ void linkToDeath(DeathRecipient d,int flags) throws RemoteException;
+ boolean unlinkToDeath(DeathRecipient d,int flags);
+}''',
+'dev/fio/livi/DuckTest': '''import android.os.IBinder;
+import android.os.RemoteException;
+import java.util.ArrayDeque;
+public class DuckTest implements IBinder {
+ DeathRecipient owner;
+ boolean gone;
+ public void linkToDeath(DeathRecipient d,int flags) throws RemoteException {
+  if(gone)throw new RemoteException();
+  assert owner==null;owner=d;
+ }
+ public boolean unlinkToDeath(DeathRecipient d,int flags){assert d==owner;owner=null;return true;}
+ public static void main(String[] args){
+  ArrayDeque<Runnable> main=new ArrayDeque<>();
+  StringBuilder changes=new StringBuilder();
+  AssistantDuck duck=new AssistantDuck(n->changes.append(n).append(","),main::add);
+  DuckTest a=new DuckTest(),b=new DuckTest(),dead=new DuckTest();
+  dead.gone=true;
+  duck.update(dead,45);duck.update(null,45);assert changes.length()==0;
+  duck.update(a,35);for(int i=0;i<1000;i++)duck.update(a,35);
+  a.owner.binderDied();duck.update(b,80);duck.update(a,0);
+  main.remove().run();duck.update(dead,45);
+  assert changes.toString().equals("35,80,") && a.owner==null && b.owner!=null;
+  b.owner.binderDied();main.remove().run();duck.clear();
+  assert changes.toString().equals("35,80,0,") && b.owner==null;
+  duck.update(a,35);duck.clear();duck.update(a,0);
+  assert changes.toString().equals("35,80,0,35,0,") && a.owner==null;
+  System.out.println("OK assistant duck: owner death, session replacement, stale release, 1000 repeats");
+ }
+}''',
 'android/os/SystemClock':'''public class SystemClock {public static long now; public static long uptimeMillis(){return now;}}''',
 'android/os/Build':'''public class Build {public static class VERSION_CODES {public static final int TIRAMISU=33;} public static class VERSION {public static final int SDK_INT=28;}}''',
 'android/os/Looper':'''public class Looper {public static Looper getMainLooper(){return null;}}''',
@@ -135,6 +170,6 @@ with tempfile.TemporaryDirectory() as d:
  java=Path('/opt/homebrew/opt/openjdk/bin')
  src=root/'LIVI-main/android/app/src/main/java/dev/fio/livi'
  jar=root/'toolchain/android/platforms/android-36/android.jar'
- subprocess.run([java/'javac','-cp',jar,'-d',d,*Path(d).rglob('*.java'),src/'LiviMedia.java',src/'ShortPlayback.java',root/'tests/PlaybackTest.java'],check=True)
- for name in ['FocusTest','PlaybackTest']:
+ subprocess.run([java/'javac','-cp',jar,'-d',d,*Path(d).rglob('*.java'),src/'LiviMedia.java',src/'AssistantDuck.java',src/'ShortPlayback.java',root/'tests/PlaybackTest.java'],check=True)
+ for name in ['FocusTest','PlaybackTest','DuckTest']:
   subprocess.run([java/'java','-ea','-cp',d+':'+str(jar),'dev.fio.livi.'+name],check=True)

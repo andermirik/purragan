@@ -381,6 +381,15 @@ extern "system" fn Java_dev_fio_livi_LiviActivity_bluetoothAddress<'caller>(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dev_fio_livi_LiviActivity_assistantAttenuation<'caller>(
+    _env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    percent: jint,
+) {
+    livi_core::set_assistant_attenuation(percent.clamp(0, 100) as u8);
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dev_fio_livi_LiviActivity_publish<'caller>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,

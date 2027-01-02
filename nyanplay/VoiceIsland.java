@@ -113,27 +113,20 @@ final class VoiceIsland {
 
     void processing(){
         clear();
-        waitingMeter(row);
-        if(show(false))animateWait();
+        row.addView(new Glyph(row.getContext(),"mic",""),px(46),px(46));
+        show(false);
     }
 
-    private void waitingMeter(LinearLayout parent){
-        meter=new Meter(row.getContext());
-        meter.waiting=true;
-        parent.addView(meter,px(100),px(34));
-    }
-
-    private void animateWait(){
-        if(!ValueAnimator.areAnimatorsEnabled())return;
-        Meter target=meter;
+    void chatGPT(){
+        clear();
+        Glyph icon=new Glyph(row.getContext(),"chat","");
+        row.addView(icon,px(50),px(50));
+        label("ChatGPT");
+        if(!show(false) || !ValueAnimator.areAnimatorsEnabled())return;
+        icon.enter(0);
         reveal=ValueAnimator.ofFloat(0,1);
-        reveal.setDuration(960);
-        reveal.setInterpolator(new android.view.animation.LinearInterpolator());
-        reveal.setRepeatCount(ValueAnimator.INFINITE);
-        reveal.addUpdateListener(animation->{
-            target.phase=animation.getAnimatedFraction();
-            target.invalidate();
-        });
+        reveal.setDuration(420);
+        reveal.addUpdateListener(animation->icon.enter(animation.getAnimatedFraction()));
         reveal.start();
     }
 
@@ -177,7 +170,9 @@ final class VoiceIsland {
         LinearLayout header=new LinearLayout(context);
         header.setGravity(Gravity.CENTER);
         // Keep the touch targets fixed when the microphone opens.
-        waitingMeter(header);
+        meter=new Meter(context);
+        meter.waiting=true;
+        header.addView(meter,px(100),px(34));
         meter.speaking=speech;
         TextView prompt=title(text,25);
         prompt.setMaxWidth(px(600));
@@ -206,9 +201,7 @@ final class VoiceIsland {
         }
         question=panel;
         row.addView(panel);
-        if(!show(choices.length>0))return false;
-        animateWait();
-        return true;
+        return show(choices.length>0);
     }
 
     private void label(String text){
@@ -216,50 +209,6 @@ final class VoiceIsland {
         title.setMaxWidth(px(560));
         if(row.getChildCount()>0)title.setPadding(px(20),0,0,0);
         row.addView(title);
-    }
-
-    // Only the subject is known before dispatch. Relative levels and even
-    // availability are resolved by the adapter against live vehicle state.
-    void pending(String packet){
-        String[] commands=packet.split(" ");
-        String[] parts=commands[0].split(":");
-        String kind=parts[0];
-        String value=parts[parts.length-1];
-        String subject;
-        switch(kind){
-            case "status":subject="Состояние автомобиля";break;
-            case "window":subject="Окна";break;
-            case "seat":
-                int region=parts.length==3?VoiceNluQuestion.region(parts[1]):0;
-                subject=region==0?"Подогрев кресла":"Подогрев · "+VoiceNluQuestion.seatLabel(region);
-                break;
-            case "camera":subject="Камера";break;
-            case "carplay":subject="CarPlay";break;
-            case "spoiler":subject="Спойлер";break;
-            case "shade":subject="Шторка";break;
-            default:
-                if(kind.equals("delta"))kind="climate";
-                if(kind.equals("fan_delta"))kind="fan";
-                Glyph glyph=new Glyph(row.getContext(),kind,parts[parts.length-1]);
-                if(parts.length==3)glyph.places=VoiceNluQuestion.region(parts[1]);
-                glyph.describe();
-                subject=glyph.caption;
-        }
-        if(subject!=null){
-            if(value.equals("on"))subject+=" → вкл";
-            else if(value.equals("off"))subject+=" → выкл";
-            else if(value.equals("up"))subject+=" → поднять";
-            else if(value.equals("down"))subject+=" → опустить";
-            else if(value.equals("open"))subject+=" → открыть";
-            else if(value.equals("close"))subject+=" → закрыть";
-            else if(kind.equals("window") && value.matches("[0-9]+"))subject+=" → "+value+"%";
-            else if(parts[0].equals("climate"))subject+=" → "+value.replace('.',',')+" °C";
-        }
-        String more=commands.length>1?"  +"+(commands.length-1):"";
-        clear();
-        waitingMeter(row);
-        label(subject==null?"Проверяю команду…":subject+more+"…");
-        if(show(false))animateWait();
     }
 
     void result(String packet,String text){result(packet,text,false);}
@@ -366,13 +315,12 @@ final class VoiceIsland {
         reveal.start();
     }
 
-    /** Amber is waiting. The white microphone uses real samples only. */
+    /** Only live microphone samples draw a waveform. */
     private static final class Meter extends View {
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final VoiceArt art=new VoiceArt();
         private final float[] history=new float[27];
         private boolean waiting, speaking;
-        private float phase;
         Meter(Context context){
             super(context);
             p.setColor(Color.WHITE);
@@ -388,20 +336,8 @@ final class VoiceIsland {
             c.save();
             c.scale(getWidth()/200f,getHeight()/62f);
             if(waiting){
-                if(speaking){
-                    c.save();c.translate(-4,7);
-                    art.draw(c,"audio","",Color.WHITE,0,0,0,1);
-                    c.restore();c.translate(49,0);c.scale(.75f,1);
-                }
-                p.setColor(WARM);
-                p.setStrokeWidth(7);
-                for(int i=-5;i<=5;i++){
-                    float x=100+16*i;
-                    float envelope=1-i*i/30f;
-                    float pulse=(float)Math.cos(2*Math.PI*(phase-i*.095));
-                    float dy=3+envelope*(12+9*pulse);
-                    c.drawLine(x,31-dy,x,31+dy,p);
-                }
+                c.translate(76,7);
+                art.draw(c,speaking?"audio":"mic","",Color.WHITE,0,0,0,1);
                 c.restore();
                 return;
             }
@@ -436,6 +372,7 @@ final class VoiceIsland {
             boolean cool=kind.equals("ventilation") || kind.equals("ac")
                     || kind.equals("fan") || kind.equals("direction") || kind.equals("defog");
             tone=kind.equals("window")?COOL:off?OFF:cool?COOL:WARM;
+            if(kind.equals("mic") || kind.equals("chat"))tone=Color.WHITE;
             if(kind.equals("info"))tone=0xffc7c7cc;
         }
 

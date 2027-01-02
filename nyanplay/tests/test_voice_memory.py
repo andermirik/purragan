@@ -173,7 +173,7 @@ class PlaySettings extends Context {
  }
  void section(String title){}
  boolean pauseShown;
- void voiceVolume(){}
+ void voiceDucking(){pauseShown=true;}
  LinearLayout toggle(String title,String key,boolean fallback){
   if(key.equals(VoiceService.PAUSE)){assert !fallback;pauseShown=true;}return new LinearLayout();
  }
@@ -319,6 +319,8 @@ class VoiceIsland {
  static int questions,messages,hides;
  static boolean visible=true;
  VoiceIsland(Context c){}
+ static int logos;
+ void chatGPT(){logos++;}
  boolean message(String text){messages++;return visible;}
  boolean question(String text,boolean retry,String[] choices,IntConsumer select,boolean speech){
   if(retry){
@@ -348,9 +350,7 @@ class VoiceActions {
  static final class Result {boolean partial;java.util.Map<String,Number> samples;String outcome="OK",packet="wheel:off";}
  static Result dispatch(Context c,CarServiceAdapter car,String packet,BooleanSupplier valid){
   if(VoiceAudio.tapWhen==8){
-   long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
-   while(VoiceIsland.preview==null && System.nanoTime()<until)Thread.yield();
-   assert packet.equals(VoiceIsland.preview):"missing preview before vehicle reply";
+   assert VoiceIsland.preview==null:"unexpected intermediate card";
   }
   Result result=new Result();
   if(VoiceAudio.tapWhen==8){
@@ -512,12 +512,11 @@ public class MemoryTest {
   VoiceSettings.Updates updates=new VoiceSettings.Updates(host);
   ReceiverInstaller.ready=false;
   VoiceSettings page=new VoiceSettings(host);assert host.pauseShown;
-  assert host.musicHint.text.contains("установки приёмника");
   ReceiverInstaller.ready=true;page.resume();
-  assert host.musicHint.text.contains("отправляется в CarPlay") && host.musicHint.text.contains("12 дБ");
+  assert host.rows.size()==3:"duplicate package entry";
   TextView recover=host.rows.get(2),download=host.rows.get(0),discard=host.rows.get(1);
-  host.rows.get(3).parent.tap();host.toggle.tap();
-  assert host.visits==2 && VoicePack.downloads==0;
+  host.toggle.tap();
+  assert host.visits==1 && VoicePack.downloads==0;
   assert download.text.startsWith("Скачать") && !VoiceService.enabled(host);
   VoicePack.files.installed=true;VoicePack.files.bytes=153120;
   page.refresh();updates.refresh();
@@ -740,10 +739,10 @@ public class MemoryTest {
    assert live.onKeyEvent(new KeyEvent(0));
    assert VoiceAudio.recording.await(5,TimeUnit.SECONDS);
    Handler.now+=700;while(Handler.dispatch()){}
-   assert live.chats==(back?0:1);
+   assert live.chats==(back?0:1) && VoiceIsland.logos==live.chats;
    VoiceAudio.resume.countDown();advance(0);
    assert live.onKeyEvent(new KeyEvent(1));
-   assert live.chats==(back?1:2) && live.back==back && VoiceActions.calls==priorActions;
+   assert live.chats==(back?1:2) && VoiceIsland.logos==live.chats && live.back==back && VoiceActions.calls==priorActions;
    VoiceAudio.recording=null;
   }
   key(live);advance(0);assert live.chats==2 && VoiceActions.calls==priorActions+1;
@@ -771,7 +770,15 @@ public class MemoryTest {
  }
  public static void main(String[] args)throws Exception{
   Context volumeOwner=new Context();
-  assert VoiceService.volume(volumeOwner)==100;
+  assert VoiceService.volume(volumeOwner)==100 && VoiceService.duckPercent(volumeOwner)==75;
+  assert VoiceService.outputLevel(volumeOwner,true)==0;
+  volumeOwner.prefs.edit().putBoolean(VoiceService.ABSOLUTE,true).apply();
+  assert VoiceService.outputLevel(volumeOwner,false)==10;
+  volumeOwner.prefs.put(VoiceService.SPEECH_LEVEL,23);
+  volumeOwner.prefs.put(VoiceService.PING_LEVEL,1);
+  assert VoiceService.outputLevel(volumeOwner,false)==20 && VoiceService.outputLevel(volumeOwner,true)==3;
+  volumeOwner.prefs.edit().putBoolean(VoiceService.ABSOLUTE,false).apply();
+  assert VoiceService.outputLevel(volumeOwner,false)==0;
   for(int n:new int[]{0,35,100,150,-1}){
    volumeOwner.prefs.put(VoiceService.VOLUME,n);
    assert VoiceService.volume(volumeOwner)==Math.max(0,Math.min(100,n));

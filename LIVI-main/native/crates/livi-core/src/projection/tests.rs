@@ -446,6 +446,36 @@ async fn the_connection_takes_over_its_placeholder_and_the_cable_takes_over_wire
 }
 
 #[tokio::test]
+async fn assistant_only_ducks_carplay_media_and_preserves_phone_duck() {
+    let mut rig = Rig::new();
+    rig.connect(1, true);
+    rig.drain();
+    let media = AudioKind::Media;
+    let quiet = 0.95 * 0.25;
+    rig.p.assistant_duck(0);
+    assert!(rig.drain().is_empty());
+    rig.p.assistant_duck(50);
+    assert_eq!(rig.drain(), [volume(1, media, 0.475, 120)]);
+    rig.p.assistant_duck(100);
+    assert_eq!(rig.drain(), [volume(1, media, 0.0, 120)]);
+    rig.p.assistant_duck(0);
+    assert_eq!(rig.drain(), [volume(1, media, 0.95, 300)]);
+    rig.p.assistant_duck(75);
+    assert_eq!(rig.drain(), [volume(1, media, quiet, 120)]);
+    rig.p.assistant_duck(75);
+    assert!(rig.drain().is_empty());
+    rig.p.duck(0.1, 200);
+    assert_eq!(rig.drain(), [volume(1, media, 0.95 * 0.1, 200)]);
+    rig.p.assistant_duck(0);
+    rig.p.assistant_duck(75);
+    assert!(rig.drain().is_empty());
+    rig.p.duck(1.0, 100);
+    assert_eq!(rig.drain(), [volume(1, media, quiet, 100)]);
+    rig.p.assistant_duck(0);
+    assert_eq!(rig.drain(), [volume(1, media, 0.95, 300)]);
+}
+
+#[tokio::test]
 async fn levels_follow_the_config_and_the_ducking() {
     let mut rig = Rig::new();
     rig.connect(1, true);

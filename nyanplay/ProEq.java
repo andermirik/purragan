@@ -5,6 +5,10 @@ import java.util.Arrays;
 /** Octave centres on the graph. Android's EqBand expects upper edges, not centres. */
 final class ProEq {
     static final int COUNT=10, LIMIT=24; // half dB
+    static float duckGain(int percent){
+        // Keep the limiter gain finite at the quiet end.
+        return percent>=100?-96f:percent<=0?0f:(float)(20*Math.log10((100-percent)/100.0));
+    }
     // Listening cues for the whole mix. A band cannot isolate an instrument.
     enum Band {
         DEPTH("Глубина","31,5 Гц","глубже бас","меньше рокота"),

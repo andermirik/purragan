@@ -19,8 +19,8 @@ final class MusicProcessor implements ProBinding.Engine,ProEq.Writer {
     private volatile boolean lost;
     private float postGain;
     // Apply after compression. User EQ, loudness compensation and input stay intact.
-    public void duck(boolean enabled){
-        float gain=enabled?-12f:0f;
+    public void duck(int percent){
+        float gain=ProEq.duckGain(percent);
         if(gain==postGain)return;
         require(effect.hasControl());
         effect.setLimiterAllChannelsTo(new Limiter(true,true,0,ATTACK,RELEASE,RATIO,THRESHOLD,gain));
@@ -68,7 +68,8 @@ final class MusicProcessor implements ProBinding.Engine,ProEq.Writer {
             for(int i=0;i<ProEq.GROUPS;i++)guard.setBand(i,compressor(i,ProEq.threshold(i)));
             config.setMbcAllChannelsTo(guard);
         }
-        effect=new DynamicsProcessing(0,id,config.build());
+        // Never outrank another client if the session changed after sampling.
+        effect=new DynamicsProcessing(Integer.MIN_VALUE,id,config.build());
         try{
             effect.setControlStatusListener((e,control)->{
                 if(!control){lost=true;onLost.accept(this);}
@@ -137,6 +138,7 @@ final class MusicProcessor implements ProBinding.Engine,ProEq.Writer {
         return Integer.bitCount(matched);
     }
     private static boolean near(float actual,float expected){return Math.abs(actual-expected)<.01f;}
+    public int handle(){return effect.getId();}
     public boolean ownsEffect(){return !lost && effect.hasControl();}
     public boolean controlled(){return ownsEffect() && effect.getEnabled();}
     public void enable(){require(!lost && effect.hasControl() && effect.setEnabled(true)==AudioEffect.SUCCESS);}

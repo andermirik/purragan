@@ -22,10 +22,10 @@ final class CabinPanel {
     private final PlaySettings host;
     private final NyanHome screen;
     private final Seats seats;
-    private final TextView driver,all,center,reload,status;
+    private final TextView driver,all,status;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private CarServiceAdapter car;
-    private CabinBalance current,draft;
+    private CabinBalance current,draft,afterReconnect;
     private volatile int request;
     private boolean visible,busy,allowed=true;
     private long observed=-1;
@@ -46,43 +46,36 @@ final class CabinPanel {
 
         TextView title=CarMenu.heading(screen,"Баланс салона");
         title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(31));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(25));
         controls.addView(title,-1,px(68));
 
         LinearLayout presets=new LinearLayout(host);
+        presets.setOrientation(LinearLayout.VERTICAL);
         presets.setBackground(new Glass(screen,Glass.Style.TRACK));
         presets.setPadding(px(5),px(5),px(5),px(5));
         driver=preset(presets,"Водитель",CabinBalance.DRIVER);
-        all=preset(presets,"Весь салон",CabinBalance.ALL);
-        controls.addView(presets,-1,px(66));
+        all=preset(presets,"По центру",CabinBalance.ALL);
+        controls.addView(presets,-1,px(132));
         status=screen.label("",20,Glass.SECONDARY);
         status.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         controls.addView(status,-1,px(88));
 
-        LinearLayout footer=new LinearLayout(host);
-        center=button("По центру",()->run(CabinBalance.CENTER));
-        reload=button("Обновить",this::reload);
-        reload.setContentDescription("Обновить данные баланса салона");
-        footer.addView(center,new LinearLayout.LayoutParams(0,-1,1));
-        LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,-1,1);
-        right.leftMargin=px(12);
-        footer.addView(reload,right);
-        controls.addView(footer,-1,px(64));
         render();
     }
 
     private int px(int n){return screen.px(n);}
-    private TextView button(String title,Runnable task){
-        TextView view=Glass.button(screen,title,false,task);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(22));
-        view.setPadding(0,0,0,0);
-        return view;
-    }
     private TextView preset(LinearLayout row,String title,CabinBalance value){
         TextView view=screen.label(title,22,Glass.SECONDARY);
         view.setFocusable(true);
-        view.setOnClickListener(v->run(value));
-        row.addView(view,new LinearLayout.LayoutParams(0,-1,1));
+        view.setOnClickListener(v->{
+            if(!visible || busy || !allowed)return;
+            if(current!=null)run(value);
+            else{
+                reload();
+                if(busy)afterReconnect=value;
+            }
+        });
+        row.addView(view,new LinearLayout.LayoutParams(-1,0,1));
         return view;
     }
     private static String axis(int value,String low,String high){
@@ -98,20 +91,18 @@ final class CabinPanel {
         boolean changed=draft!=null && !draft.same(current);
         Glass.select(screen,driver,draft==CabinBalance.DRIVER);
         Glass.select(screen,all,draft==CabinBalance.ALL);
-        EqPage.enable(driver,ready);
-        EqPage.enable(all,ready);
+        EqPage.enable(driver,allowed && !busy);
+        EqPage.enable(all,allowed && !busy);
         seats.setEnabled(ready);
         seats.setAlpha(ready?1:.52f);
         seats.invalidate();
-        EqPage.enable(reload,allowed && !busy);
-        EqPage.enable(center,ready && !CabinBalance.CENTER.same(draft));
         String detail=message;
         if(!busy && draft!=null){
             detail=changed?label(draft)+"\nОтпустите точку, чтобы задать баланс":
-                    label(current)+"\nКоснитесь схемы или потяните точку";
+                    current==CabinBalance.DRIVER || current==CabinBalance.ALL?"":label(current);
         }
         status.setText(detail);
-        String preset=draft==CabinBalance.DRIVER?"Водитель. ":draft==CabinBalance.ALL?"Весь салон. ":"";
+        String preset=draft==CabinBalance.DRIVER?"Водитель. ":draft==CabinBalance.ALL?"По центру. ":"";
         seats.setContentDescription("Баланс салона. "+preset+detail);
     }
 
@@ -139,7 +130,7 @@ final class CabinPanel {
         if(car!=null)car.close();
         car=null;
         busy=false;
-        current=draft=null;
+        current=draft=afterReconnect=null;
     }
 
     private void reload(){
@@ -151,10 +142,10 @@ final class CabinPanel {
         int id=request;
         try{
             car=CarServiceAdapter.open(host,this::connected);
-            body.postDelayed(()->{if(id==request)fail("ГУ не ответило. Нажмите «Обновить».");},8000);
+            body.postDelayed(()->{if(id==request)fail("ГУ не ответило. Выберите профиль повторно.");},8000);
         }catch(RuntimeException failure){
             Log.w("Purragan","Cabin connect "+failure.getClass().getSimpleName());
-            fail("Не удалось подключиться. Нажмите «Обновить».");
+            fail("Не удалось подключиться. Выберите профиль повторно.");
         }
     }
 
@@ -162,11 +153,11 @@ final class CabinPanel {
         if(car==null || !visible)return;
         if(!car.isConnected()){
             if(car.status()!=CarServiceAdapter.Status.CONNECTING || observed!=-1)
-                fail("Связь с ГУ потеряна. Нажмите «Обновить».");
+                fail("Связь с ГУ потеряна. Выберите профиль повторно.");
         }else if(observed==-1){
             observed=car.generation();
             run(null);
-        }else if(observed!=car.generation())fail("Связь с ГУ изменилась. Нажмите «Обновить».");
+        }else if(observed!=car.generation())fail("Связь с ГУ изменилась. Выберите профиль повторно.");
     }
 
     private void fail(String error){
@@ -179,7 +170,6 @@ final class CabinPanel {
         if(!visible || car==null || (target!=null && (busy || !allowed || current==null)))return;
         if(target!=null){
             seats.cancel();
-            if(target.same(current)){render();return;}
             draft=target;
         }
         busy=true;
@@ -189,7 +179,7 @@ final class CabinPanel {
         int id=++request;
         CarServiceAdapter adapter=car;
         long generation=observed;
-        String error=target==null?"Нет данных о балансе. Нажмите «Обновить».":"ГУ не подтвердило баланс. Нажмите «Обновить».";
+        String error=target==null?"Нет данных о балансе. Выберите профиль повторно.":"ГУ не подтвердило баланс. Выберите профиль повторно.";
         body.postDelayed(()->{if(id==request)fail(error);},8000);
         worker.execute(()->{
             try{
@@ -217,7 +207,11 @@ final class CabinPanel {
                         }
                         public void waitForCallback()throws Exception{Thread.sleep(60);}
                     };
-                    value=target==null?CabinBalance.read(port):CabinBalance.apply(port,expected,target);
+                    if(target==null)value=CabinBalance.read(port);
+                    else{
+                        CabinBalance before=target.same(expected)?CabinBalance.read(port):expected;
+                        value=before.same(target)?before:CabinBalance.apply(port,before,target);
+                    }
                 }
                 host.runOnUiThread(()->{
                     if(id!=request)return;
@@ -225,7 +219,10 @@ final class CabinPanel {
                     request++;
                     current=draft=value;
                     busy=false;
-                    render();
+                    CabinBalance retry=afterReconnect;
+                    afterReconnect=null;
+                    if(retry!=null && allowed && !retry.same(value))run(retry);
+                    else render();
                 });
             }catch(Exception | LinkageError failure){
                 Log.w("Purragan","Cabin "+(target==null?"read ":"apply ")+failure.getClass().getSimpleName());

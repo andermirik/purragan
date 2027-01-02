@@ -242,15 +242,23 @@ public class LiviActivity extends NativeActivity {
     private final Runnable dashboard=()->{
         if(chatWindow())publish("{\"Vehicle.Cabin.Infotainment.HMI.Key\":\"home\"}");
     };
+    // On this iPhone the first Home leaves ChatGPT at the app grid.
+    private final Runnable appGrid=()->{
+        if(!chatWindow())return;
+        dashboard.run();
+        stage.postDelayed(dashboard,650);
+    };
     private void cancelDashboard(){
-        if(stage!=null)stage.removeCallbacks(dashboard);
+        if(stage==null)return;
+        stage.removeCallbacks(appGrid);
+        stage.removeCallbacks(dashboard);
     }
     private void chat(boolean back){
         cancelDashboard();
         if(!chatWindow())return;
         publish("{\"Vehicle.Cabin.Infotainment.HMI.CurrentPage\":\"/projection/chatgpt://\"}");
         // requestUI has no app-specific acknowledgement. Yield to any user interaction.
-        if(back)stage.postDelayed(dashboard,2500);
+        if(back)stage.postDelayed(appGrid,3500);
     }
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
         cancelDashboard();
@@ -278,11 +286,22 @@ public class LiviActivity extends NativeActivity {
         new Thread(()->reply.send(wifiProbeRequest(session),null),"purragan-iap2-check").start();
     }
 
+    private static native void assistantAttenuation(int percent);
+    private final AssistantDuck assistantDuck=new AssistantDuck(LiviActivity::assistantAttenuation,
+            task->runOnUiThread(task));
+
     // Only the signed shell can request projection controls.
     private final BroadcastReceiver voicePause = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if(dev.univ.nyanui.NyanHome.WIFI_PROBE.equals(i.getAction())){
                 wifiProbe(i);
+                return;
+            }
+            if("dev.fio.livi.VOICE_DUCK".equals(i.getAction())){
+                Bundle extras=i.getExtras();
+                if(extras!=null && !externalMusic && projectionKind==1 && !original)
+                    assistantDuck.update(extras.getBinder("session"),
+                            i.getBooleanExtra("begin",false)?i.getIntExtra("attenuation",75):0);
                 return;
             }
             if(dev.univ.nyanui.NyanHome.CHATGPT.equals(i.getAction())){
@@ -327,6 +346,7 @@ public class LiviActivity extends NativeActivity {
     }
 
     private void selectMediaOwner(boolean bluetooth) {
+        if(bluetooth)assistantDuck.clear();
         externalMusic = bluetooth;
         LiviPlayback.activeRoute = activeAudioRoute();
         updateBluetooth();
@@ -387,10 +407,11 @@ public class LiviActivity extends NativeActivity {
         wifiProbeEnabled(getIntent().getBooleanExtra(dev.univ.nyanui.NyanHome.WIFI_PROBE,false));
         super.onCreate(state);
         IntentFilter controls=new IntentFilter("dev.fio.livi.VOICE_PAUSE");
+        controls.addAction(dev.univ.nyanui.NyanHome.WIFI_PROBE);
+        controls.addAction("dev.fio.livi.VOICE_DUCK");
         controls.addAction(dev.univ.nyanui.NyanHome.CHATGPT);
         controls.addAction(dev.univ.nyanui.NyanHome.ANSWER_CALL);
         controls.addAction(dev.univ.nyanui.NyanHome.END_CALL);
-        controls.addAction(dev.univ.nyanui.NyanHome.WIFI_PROBE);
         registerReceiver(voicePause, controls,
                 "dev.fio.livi.NYAN_CONTROL", null);
         raceAudio = new RaceAudio(this, playing -> runOnUiThread(() -> {
@@ -470,6 +491,7 @@ public class LiviActivity extends NativeActivity {
         boolean service = intent.getBooleanExtra("original_ui",false);
         if (service != original) {
             if (mediaSession != null) mediaSession.cancelVoice();
+            assistantDuck.clear();
             original = service;
             applyKiosk();
             connection.cancelAttempt();
@@ -498,6 +520,7 @@ public class LiviActivity extends NativeActivity {
     protected void onDestroy() {
         resumed = false;
         projectionKind = 0;
+        assistantDuck.clear();
         unregisterReceiver(voicePause);
         followPhoneWindows();
         if (splash != null) splash.dismiss();
@@ -739,6 +762,7 @@ public class LiviActivity extends NativeActivity {
             nativeReady = true;
             boolean changed = projectionKind != kind;
             if (changed && mediaSession != null) mediaSession.cancelVoice();
+            if(changed)assistantDuck.clear();
             projectionKind = kind;
             cameraVisible = camera;
             streaming = kind != 0 && video && !camera;

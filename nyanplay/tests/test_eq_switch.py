@@ -117,6 +117,12 @@ class CarServiceAdapter {
  static int[] raw={7,7,7};
  android.car.media.CarAudioManager manager(String key,Class<?> type){
   return new android.car.media.CarAudioManager(){
+   public int getVolumeGroupIdForUsage(int usage){throw new AssertionError();}
+   public int[] getUsagesForVolumeGroupId(int group){throw new AssertionError();}
+   public int getGroupMinVolume(int group){throw new AssertionError();}
+   public int getGroupMaxVolume(int group){throw new AssertionError();}
+   public int getGroupVolume(int group){throw new AssertionError();}
+   public void setGroupVolume(int group,int index,int flags){throw new AssertionError();}
    public int getEqMode(){return mode;}
    public void setEqMode(int n){if(failWrite)throw new IllegalStateException();mode=n;writes++;}
    public float getEqBandFreq(int band){return raw[5-band];}

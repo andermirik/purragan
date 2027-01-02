@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 final class ShellLogin {
     static final Pattern VERIFY=Pattern.compile("(?im)^\\s*please input verify password\\s*[:：]?\\s*\\z");
     static final Pattern FAILED=Pattern.compile("(?i)please input|fail|incorrect|wrong|denied|error|invalid");
-    static final String REQUIRED="Откройте «Сеть CarPlay» и нажмите «Ввести пароль» для входа в ADB.";
+    static final String REQUIRED="Откройте «CarPlay» и нажмите «Ввести пароль» для входа в ADB.";
     static final String CANCELLED="Ввод пароля отменён или истекло время";
     private byte[] answer;
     private boolean closed;

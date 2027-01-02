@@ -116,7 +116,7 @@ class LiviActivity extends Parent {
  boolean isDestroyed(){return false;} boolean isFinishing(){return false;}
  static class Stage {
   Runnable pending;
-  void postDelayed(Runnable r,int ms){assert ms==2500;pending=r;}
+  void postDelayed(Runnable r,int ms){assert ms==3500 || ms==650;pending=r;}
   void removeCallbacks(Runnable r){if(pending==r)pending=null;}
   void run(){Runnable r=pending;pending=null;if(r!=null)r.run();}
  }
@@ -141,9 +141,11 @@ public class WheelKeysTest {
   LiviActivity g=new LiviActivity();
   g.cameraVisible=true;g.openChat(true);assert g.chats==0;
   g.cameraVisible=false;g.openChat(false);g.stage.run();assert g.chats==1 && g.homes==0;
-  g.openChat(true);g.openChat(true);g.stage.run();g.stage.run();assert g.chats==3 && g.homes==1;
-  g.openChat(true);press(g,87);g.stage.run();assert g.homes==1;
-  g.openChat(true);g.streaming=false;g.stage.run();assert g.homes==1;
+  g.openChat(true);g.openChat(true);g.stage.run();g.stage.run();assert g.chats==3 && g.homes==2;
+  g.openChat(true);press(g,87);g.stage.run();assert g.homes==2;
+  g.openChat(true);g.stage.run();press(g,87);g.stage.run();assert g.homes==3;
+  g.openChat(true);g.stage.run();g.openChat(false);g.stage.run();assert g.homes==4;
+  g.openChat(true);g.streaming=false;g.stage.run();assert g.homes==4;
   int[] media={85,87,88,126,127};
   LiviActivity bt=new LiviActivity();bt.externalMusic=true;
   assert bt.dispatchKeyEvent(e(0,6,0)) && bt.dispatchKeyEvent(e(0,6,1)) && bt.calls==0;
