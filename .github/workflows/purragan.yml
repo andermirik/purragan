@@ -50,6 +50,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.mode != 'skip'
     runs-on: ubuntu-24.04
+    env:
+      NDK_VERSION: '30.0.16248370'
+      CARGO_NDK_VERSION: '4.1.2'
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       sha: ${{ steps.digest.outputs.sha }}
@@ -57,15 +60,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Identify Rust toolchain
+        id: rust
+        run: echo "compiler=$(rustc -vV | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache cargo-ndk
+        id: ndk
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: toolchain/cargo-ndk/bin
+          key: cargo-ndk-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_NDK_VERSION }}-${{ steps.rust.outputs.compiler }}
+      - name: Install cargo-ndk
+        if: steps.ndk.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --root toolchain/cargo-ndk --version "=$CARGO_NDK_VERSION" --locked
+      - name: Restore compiled Rust dependencies
+        id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: LIVI-main/native/target
+          key: >-
+            android-arm64-${{ steps.rust.outputs.compiler }}-${{ env.NDK_VERSION }}-${{ env.CARGO_NDK_VERSION }}-${{
+            hashFiles('native.sh', 'LIVI-main/native/Cargo.lock', 'LIVI-main/native/**/Cargo.toml',
+            'LIVI-main/native/.cargo/**', 'LIVI-main/native/vendor/**',
+            'LIVI-main/assets/gstreamer/android-arm64/lib/pkgconfig/**') }}
       - name: Prepare Android build tools
         run: |
           set -euo pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-28' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-28' 'platforms;android-36' 'build-tools;36.0.0' "ndk;$NDK_VERSION"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "$PWD/toolchain/cargo-ndk/bin" >> "$GITHUB_PATH"
           rustup target add aarch64-linux-android
-          cargo install cargo-ndk --version 4.1.2 --locked
           python3 -m venv toolchain/frida-host
           toolchain/frida-host/bin/python -m pip install frida==17.32.3 frida-tools==14.13.2
           file=frida-inject-17.32.3-android-arm64.xz
@@ -76,6 +101,21 @@ jobs:
       - name: Test signing both APKs with a second disposable key
         if: needs.plan.outputs.mode == 'dev'
         run: python3 -B tests/check_ci_sign.py nyanplay/Purragan.apk
+      - name: Remove workspace crates and check cache contents
+        id: clean
+        if: steps.deps.outputs.cache-hit != 'true'
+        continue-on-error: true
+        working-directory: LIVI-main/native
+        run: |
+          set -euo pipefail
+          cargo clean --workspace --locked --release --target aarch64-linux-android
+          python3 ../../tests/check_native_cache.py
+      - name: Save compiled Rust dependencies
+        if: steps.clean.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: LIVI-main/native/target
+          key: ${{ steps.deps.outputs.cache-primary-key }}
       - id: digest
         run: echo "sha=$(sha256sum nyanplay/Purragan.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

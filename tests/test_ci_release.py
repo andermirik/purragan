@@ -2,11 +2,13 @@
 from pathlib import Path
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ci_release as ci
+from check_native_cache import check
 
 MAIN = 'a' * 40
 
@@ -119,6 +121,27 @@ class ReleaseGate(unittest.TestCase):
         self.assertIn("if: needs.plan.outputs.mode == 'release'", publish.split('permissions:')[0])
         self.assertIn('contents: write', publish)
         self.assertNotIn('contents: write', before + sign)
+
+
+class BuildCache(unittest.TestCase):
+    def test_only_dependencies_survive(self):
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work)
+            lib = target/'libtls.rlib'
+            marker = b'-----BEGIN PRIVATE KEY-----'
+            lib.write_bytes(b'library string: ' + marker)
+            check(target)
+            lib.write_bytes(marker + b'\n' + b'A'*64)
+            with self.assertRaises(ValueError):
+                check(target)
+            lib.unlink()
+            for name in ('liblivi.so', 'liblivi_aa-123.rlib', 'app.apk', 'test.p12', 'hu-key.pem'):
+                with self.subTest(name=name):
+                    path = target/name
+                    path.write_bytes(b'fixture')
+                    with self.assertRaises(ValueError):
+                        check(target)
+                    path.unlink()
 
 
 class ReceiverPackaging(unittest.TestCase):
